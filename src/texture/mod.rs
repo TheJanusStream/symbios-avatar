@@ -51,6 +51,8 @@ mod lines_tests;
 pub(crate) mod occlusion;
 pub(crate) mod shade;
 pub mod skin;
+#[cfg(test)]
+mod tone_tests;
 
 pub use bake::{AtlasGeometry, DILATION, Texel, bake, bake_geometry};
 pub use coat::{coat_colour, coat_swatches};

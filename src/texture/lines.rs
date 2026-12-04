@@ -51,18 +51,21 @@ use glam::Vec3;
 
 use crate::face::guides::{Guide, Kind};
 
-/// How much of each channel's headroom above the floor a line takes at its
-/// full mask: see [`super::shade`].
+/// How far toward the skin's dark end a line takes a texel at its full mask:
+/// see [`super::shade::darken`].
 ///
 /// Provenance: **tuned by render** (#502), at the close view on complexion I
 /// under the renderer's key light: raised from zero until the lid's crease and
 /// the nostrils' wings read, and stopped where the parting began to read as
-/// drawn on. On complexion VI the same share takes a full core to 0.79 of the
-/// deepest tone's luminance, against 0.48 on the palest
-/// (`shade::tests::a_line_shows_on_the_deepest_complexion`). The research's 10
-/// to 25 percent value drop is a cavity's, a broad soft term; a line is
-/// narrow, and needs more to be seen at all. The GPU lighting matrix (#502's
-/// evidence) checks it.
+/// drawn on. Kept through #503's tone model, whose depth was tuned so a full
+/// core keeps about what it kept under #502 on the palest stop: 0.485 of
+/// its luminance against 0.48. On complexion VI the floor holds the core's
+/// value and it reads by hue instead, a CIE76 colour difference of 2.9 at a
+/// neutral undertone with its chroma kept, less at a cool one
+/// (`shade::tests::a_line_shows_on_the_deepest_complexion_by_hue_and_keeps_its_chroma`).
+/// The research's 10 to 25 percent value drop is a cavity's, a broad soft
+/// term; a line is narrow, and needs more to be seen at all. The GPU lighting
+/// matrix (#502's and #503's evidence) checks it.
 pub(crate) const K_LINE: f32 = 0.55;
 
 /// How one kind of curve is drawn: its stroke.

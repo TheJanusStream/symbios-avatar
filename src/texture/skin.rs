@@ -19,7 +19,11 @@
 //!
 //! Colours are authored and blended directly in sRGB, the way a texture painter
 //! works, rather than in linear light. [`TextureMap::albedo`] is sRGB-encoded,
-//! so this is also what the container asks for.
+//! so this is also what the container asks for. **The skin's shade and tint
+//! terms go through `texture::shade`** (#503): the mottle, the blood, the
+//! composition's cavity band, the freckles and the crease lines each move a
+//! colour within the room the albedo floor and ceiling leave it, the shade
+//! and tint terms in linear light, so no skin texel leaves sRGB 30 to 240.
 
 use glam::Vec3;
 use noise::{NoiseFn, Simplex};
@@ -95,9 +99,24 @@ pub struct PaintedLayer<'a> {
 /// to `0.94` to fix that. Imperceptible either way, and still worth doing:
 /// dragging melanin up has to darken skin at every point on the axis, and
 /// `the_ramp_runs_dark_monotonically` is what noticed.
-const RAMP: [[f32; 3]; 10] = [
-    [0.960, 0.883, 0.806],
-    [0.950, 0.864, 0.779],
+///
+/// **The two palest stops sit under the albedo ceiling** (#503). Their red
+/// was 0.960 and 0.950, sRGB 245 and 242, over the 240 a physically based
+/// renderer allows a non-metal's base colour ([`super::shade::CEILING`]),
+/// and every lift on top clamped at 255: red read 255 on 82% of complexion
+/// I's head skin, with no variation left. Each is scaled by one factor
+/// across its three channels, 0.9804 and 0.9907, until its red is 240 / 255,
+/// so hue and saturation keep and only value moves, by two and one percent;
+/// the second stop stays a hair lighter than the third (0.9412 against
+/// 0.940), so the ramp still runs dark. Their value is now the same, so from
+/// melanin 0 to 0.11 the tone darkens by luminance alone, green and blue
+/// falling under an unchanged red, which `the_ramp_runs_dark_monotonically`
+/// allows. Provenance: **derived**. The deep end stays where it is, inside
+/// the tolerant floor (blue 32): moving it changes every VI avatar and is the
+/// owner's call.
+pub(crate) const RAMP: [[f32; 3]; 10] = [
+    [0.9412, 0.8657, 0.7902],
+    [0.9412, 0.8560, 0.7718],
     [0.940, 0.877, 0.752],
     [0.920, 0.846, 0.699],
     [0.840, 0.732, 0.571],
@@ -129,13 +148,82 @@ const RAMP: [[f32; 3]; 10] = [
 /// directly costs one conversion. Value and saturation are untouched, so no
 /// channel can clip and no tone can leave the skin range it started in.
 const UNDERTONE_DEGREES: f32 = 15.0;
-/// How blood shifts the skin's colour where it runs close to the surface.
+/// How blood shifts the skin's colour where it runs close to the surface: a
+/// share per unit of blood for each channel, red, green and blue, given to
+/// [`super::shade::shift_linear`].
 ///
 /// A *shift*, not a colour to blend toward: haemoglobin absorbs green and blue
 /// and passes red, so it warms the existing tone rather than replacing it.
 /// Blending toward a red target instead crushes the other channels and turns
 /// every knuckle salmon-pink.
-const SUBDERMAL_TINT: Vec3 = Vec3::new(0.30, -0.10, -0.13);
+///
+/// **Bounded since #503**: green and blue give up a share of their headroom
+/// over the floor, red gains a share of its headroom under the ceiling. It
+/// was a multiply by `1 + (0.30, -0.10, -0.13) * blood`, which on the
+/// default complexion drove red past 255 from a blood of 0.34 of the 0.9 it
+/// reaches, clamped, so a stronger blush showed only by green and blue
+/// falling.
+///
+/// Provenance: **measured**, against that multiply. Green and blue are
+/// fitted on the default complexion over the whole blood range, 0 to 0.9,
+/// within 0.35 of an sRGB unit (on complexion V within 0.5 and 1.3). Red is
+/// fitted where the ceiling is far, on complexion V, whose red lifts by
+/// nearly the share of itself ([`super::shade::shift_linear`]), within 1.3
+/// of a unit; on the default complexion the lift eases under the ceiling,
+/// 235.7 at a blood of 0.1 where the multiply gave 238.4, and 239.1 at the
+/// strongest blood.
+const SUBDERMAL_TINT: Vec3 = Vec3::new(0.805, -0.22, -0.28);
+
+/// How far the skin's broad mottling moves each channel at the noise field's
+/// extremes, as a share for [`super::shade::shift_linear`]: lifted by it toward the
+/// ceiling where the field is positive, darkened toward the floor where it
+/// is negative.
+///
+/// Provenance: **measured**, against the multiply by `1 + noise * 0.035` it
+/// replaces (#503): on the default complexion the darker half matches it
+/// within 0.1 of an sRGB unit in every channel. The lighter half rises
+/// (4.1, 5.9, 5.6) against (8.1, 7.4, 6.1): the lift eases under the ceiling
+/// ([`super::shade::shift_linear`]), and red has 9 units under 240 on that
+/// complexion. So on the palest tones the field darkens a little on average,
+/// by 2.0 units of red on the default complexion and 4.2 on I, where red sits
+/// at the ceiling and only darkens. On complexion VI the lift is the share of
+/// the channel itself, 2.0 units of red against the multiply's 1.7, and the
+/// floor holds the darker half.
+const MOTTLE: f32 = 0.079;
+
+/// How dark the body composition's share of a fold paints, as a share of the
+/// way to the skin's dark end ([`super::shade::darken`]) per unit of that
+/// share.
+///
+/// Provenance: **measured**, against the multiply by
+/// `1 - (crease - fold) * 0.35` it replaces (#503): on the default complexion
+/// the luminance it takes away matches within 0.13 of a percent over the
+/// whole band, 0 to 0.25 (the most [`DEFINITION_INK`] and [`AGE_INK`]
+/// together can add, at a fold of two thirds), 18.6% at the top of it. It
+/// darkens toward a warmer, deeper tone rather than scaling the colour, and
+/// on complexion VI the floor leaves it 4% of the luminance where the
+/// multiply took 15%.
+const K_BAND: f32 = 0.72;
+
+/// What a freckle keeps of each channel at its strongest, in sRGB, red,
+/// green and blue: a freckle is a patch of denser melanin, which absorbs
+/// blue the most and red the least.
+///
+/// Provenance: **chosen** before #503, which recorded none for it and keeps
+/// the value. Since #503 the floor bounds the pigment's end
+/// ([`super::shade::pigment`]): on every tone where `colour * FRECKLE_KEEP`
+/// stays over sRGB 30 a freckle paints as before, and on the deepest it holds
+/// the floor and keeps its colour's saturation, where the lerp ran blue to
+/// sRGB 16 on complexion VI. There a full freckle all but vanishes, a CIE76
+/// colour difference of 1.5 (4.2 at melanin 0.9), as freckles do on the
+/// deepest skin.
+const FRECKLE_KEEP: Vec3 = Vec3::new(0.62, 0.45, 0.34);
+
+/// How far toward [`FRECKLE_KEEP`]'s pigment a freckle's core goes.
+///
+/// Provenance: **chosen** before #503, which recorded none for it and keeps
+/// the value.
+const FRECKLE_REACH: f32 = 0.75;
 
 /// How much of a measured fold the painter is allowed to ink.
 ///
@@ -370,7 +458,7 @@ impl Default for Condition {
 /// below it: what it adds to a crease multiplies the colour as well as the
 /// occlusion, so the ink lands in the albedo the contact sheet samples. The
 /// fold's own share left the albedo at #502 ([`CREASE_INK`]); this gain did
-/// not, and moves onto the headroom rule with the other shade terms at #503.
+/// not, and darkens toward the skin's dark end since #503 ([`K_BAND`]).
 ///
 /// Provenance: **tuned by render**, against the lean end of the body-fat
 /// sweep at a fixed light.
@@ -796,8 +884,8 @@ pub(crate) struct Measured<'a> {
     /// How much ambient light reaches each texel (#501): see
     /// [`paint_skin_with`].
     pub(crate) occlusion: Option<&'a Occlusion>,
-    /// The face's crease lines (#502), darkened into the albedo by a share of
-    /// its headroom above the floor ([`super::shade`]) before the painted hair
+    /// The face's crease lines (#502), darkened into the albedo toward the
+    /// skin's dark end ([`super::shade::darken`]) before the painted hair
     /// is laid, so a beard covers them. The albedo alone: the ORM map, the
     /// roughness and the normal map are the same bytes with them or without.
     pub(crate) lines: Option<&'a Lines>,
@@ -825,6 +913,9 @@ pub(crate) fn paint_skin_measured(
     let mut heights = vec![0.0f64; count];
 
     let base = params.base_tone();
+    // In linear light once a body: the mottle and the blood shift it there,
+    // and each texel encodes it once (see [`super::shade::shift_linear`]).
+    let base_linear = super::shade::linear(base);
     // The body's thickest point, which every other radius is read against.
     let stoutest = rig
         .joints
@@ -863,10 +954,12 @@ pub(crate) fn paint_skin_measured(
         let Some(texel) = sample else { continue };
         let p = texel.position;
 
-        let mut colour = base;
-
-        // Large-scale mottling keeps a broad expanse of skin from reading flat.
-        colour *= 1.0 + noise3(&mottle, p, 9.0) * 0.035;
+        // Large-scale mottling keeps a broad expanse of skin from reading
+        // flat: lifted toward the ceiling and darkened toward the floor
+        // rather than scaled, so pale skin keeps its variation under 240
+        // (see [`MOTTLE`]). In linear light until the blood is in.
+        let mottled =
+            super::shade::shift_linear(base_linear, Vec3::splat(noise3(&mottle, p, 9.0) * MOTTLE));
 
         // Subdermal blood, from how thin the flesh is rather than from which
         // zone this is. A per-zone weight steps abruptly where two zones meet,
@@ -913,25 +1006,30 @@ pub(crate) fn paint_skin_measured(
             * (0.25 + 0.95 * thinness)
             * (0.7 + 0.3 * noise3(&mottle, p, 6.0).abs())
             * (1.0 + crease * 0.8);
-        colour *= Vec3::ONE + SUBDERMAL_TINT * blood.clamp(0.0, 0.9);
+        let mut colour = super::shade::srgb(super::shade::shift_linear(
+            mottled,
+            SUBDERMAL_TINT * blood.clamp(0.0, 0.9),
+        ));
 
         // Cavity shading, the body composition's share of it alone: a lean
         // body's definition and an old one's folds (#165, #228), each tuned by
         // render on its own sweep and zero at a saturated fold by the band.
         // **The fold's own share left the albedo at #502** - see
         // [`CREASE_INK`] - and stays in the occlusion and the roughness below.
-        // Nothing to add on a body whose composition adds nothing, whose
-        // colour keeps its bits.
-        colour *= 1.0 - (crease - fold) * 0.35;
+        // Toward the skin's dark end, never under the floor (#503, see
+        // [`K_BAND`]). Nothing to add on a body whose composition adds
+        // nothing, whose colour keeps its bits.
+        colour = super::shade::darken(colour, K_BAND * (crease - fold));
 
         // Freckles: thresholded so they read as discrete spots rather than a
-        // haze, and only where sun reaches.
+        // haze, and only where sun reaches; toward their pigment, the floor
+        // bounding it ([`super::shade::pigment`]).
         if params.freckles > 0.0 && freckled(texel.zone) {
             let spots = noise3(&freckle_field, p, 120.0);
             let threshold = 1.0 - params.freckles * 0.55;
             if spots > threshold {
                 let strength = ((spots - threshold) / (1.0 - threshold)).clamp(0.0, 1.0);
-                colour = colour.lerp(colour * Vec3::new(0.62, 0.45, 0.34), strength * 0.75);
+                colour = super::shade::pigment(colour, FRECKLE_KEEP, strength * FRECKLE_REACH);
             }
         }
 
@@ -952,13 +1050,13 @@ pub(crate) fn paint_skin_measured(
         let on_a_part = footprints.is_some_and(|all| all.on_a_part(index));
 
         // **The face's crease lines** (#502), before the painted hair so a
-        // beard covers them, and never inside the mouth. Each channel loses a
-        // share of its headroom above its floor in linear light, warm-shifted
-        // ([`super::shade`]); a texel no line reaches keeps its colour to the
-        // bit. A stroke is averaged over the texel's own width across the
-        // curve: its footprint's - a disc one texel across, so twice its
-        // reach - or, on an attached part the bake measured none for, the
-        // steps to its neighbours ([`width_across`]).
+        // beard covers them, and never inside the mouth. Darkened toward the
+        // skin's warmer, deeper dark end in linear light, never under the
+        // floor ([`super::shade::darken`]); a texel no line reaches keeps its
+        // colour to the bit. A stroke is averaged over the texel's own width
+        // across the curve: its footprint's - a disc one texel across, so
+        // twice its reach - or, on an attached part the bake measured none
+        // for, the steps to its neighbours ([`width_across`]).
         if let Some(lines) = lines.filter(|_| texel.mouth <= 0.05) {
             let mask = lines.mask(p, texel.normal, on_a_part, |across| {
                 let footprint = footprints.and_then(|all| all.get(index, texel.normal));
@@ -971,7 +1069,7 @@ pub(crate) fn paint_skin_measured(
                 )
             });
             if mask > 0.0 {
-                colour = super::shade::shade(colour, K_LINE * mask);
+                colour = super::shade::darken(colour, K_LINE * mask);
             }
         }
 
@@ -1840,6 +1938,64 @@ mod tests {
             deep > 0.0,
             "deep skin still warms where it is thin; blush should not vanish"
         );
+    }
+
+    #[test]
+    fn the_tint_terms_paint_as_the_old_multiplies_where_the_ceiling_leaves_room() {
+        // **Calibrated, not re-tuned by eye** (#503). The blood and the
+        // mottle were multiplies in sRGB, `1 + (0.30, -0.10, -0.13) * blood`
+        // and `1 + noise * 0.035`. On the headroom rule they keep that look
+        // wherever the ceiling is far and ease under it only near 240. #503's
+        // builder bounded a lift by the smaller of the channel and its
+        // headroom, and the default complexion's blush lost its red with every
+        // other test passing (#503's critic).
+        use super::super::shade::{linear, shift_linear, srgb};
+        let tone = |melanin: f32| {
+            SkinParams {
+                melanin,
+                undertone: 0.0,
+                ..Default::default()
+            }
+            .base_tone()
+        };
+        let (default, deep) = (tone(0.35), tone(0.75));
+        for step in 0..=90 {
+            let blood = step as f32 / 100.0;
+            let old = |base: Vec3| base * (Vec3::ONE + Vec3::new(0.30, -0.10, -0.13) * blood);
+            let new = |base: Vec3| srgb(shift_linear(linear(base), SUBDERMAL_TINT * blood));
+            // Complexion V, far from the ceiling: every channel within 1.4.
+            let (was, now) = (old(deep) * 255.0, new(deep) * 255.0);
+            assert!(
+                (was - now).abs().max_element() < 1.4,
+                "V at blood {blood}: {now} against {was}"
+            );
+            // The default: green and blue within 0.4; red under 240, and
+            // within 2.5 wherever the multiply left it 2 units under 240.
+            let (was, now) = (old(default) * 255.0, new(default) * 255.0);
+            assert!(
+                (was.y - now.y).abs() < 0.4 && (was.z - now.z).abs() < 0.4,
+                "default at blood {blood}: {now} against {was}"
+            );
+            assert!(now.x < 240.0, "default at blood {blood}: {now}");
+            if was.x <= 238.0 {
+                assert!(
+                    was.x - now.x < 2.5,
+                    "default at blood {blood}: red {} against {}",
+                    now.x,
+                    was.x
+                );
+            }
+        }
+        // The mottle's darker half, on the default complexion.
+        for step in 1..=10 {
+            let noise = -(step as f32) / 10.0;
+            let was = default * (1.0 + noise * 0.035) * 255.0;
+            let now = srgb(shift_linear(linear(default), Vec3::splat(noise * MOTTLE))) * 255.0;
+            assert!(
+                (was - now).abs().max_element() < 0.15,
+                "mottle at {noise}: {now} against {was}"
+            );
+        }
     }
 
     #[test]
