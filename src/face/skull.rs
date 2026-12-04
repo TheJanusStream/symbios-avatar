@@ -1926,7 +1926,7 @@ fn jaw(height: f32, facing: f32, side: f32, traits: &HeadTraits) -> f32 {
     // admits can only touch under-chin material the chin does not own. The
     // midline itself stays excluded so the midline profile (#193's S) is
     // untouched.
-    let window = smooth((side - 0.10) / 0.45) * smooth((facing + 0.30) / 0.30);
+    let window = jaw_window(facing, side);
     if window <= 0.0 {
         return 0.0;
     }
@@ -1948,6 +1948,16 @@ fn jaw(height: f32, facing: f32, side: f32, traits: &HeadTraits) -> f32 {
     let room = (border - JUNCTION).max(f32::EPSILON);
     let along = under / room;
     JAW_DEPTH * window * smooth(under / JAW_RISE) * smooth((1.0 - along) / JAW_RELEASE)
+}
+
+/// How much of [`jaw`]'s hollow an azimuth admits, `0..1`: nothing on the
+/// midline, full from about 53 degrees out, gone by 107 behind. `facing` is
+/// the cosine of the azimuth from dead ahead and `side` its sine's size; see
+/// [`jaw`] for why the window is where it is. Shared with the painter's line
+/// under the jaw (#502), which runs where the border is carved and nowhere
+/// else.
+pub(crate) fn jaw_window(facing: f32, side: f32) -> f32 {
+    smooth((side - 0.10) / 0.45) * smooth((facing + 0.30) / 0.30)
 }
 
 /// Where the lower-jaw region lets go of the throat, as a fraction of the

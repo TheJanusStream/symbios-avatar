@@ -28,6 +28,7 @@ use symbios_texture::generator::TextureMap;
 use symbios_texture::normal::{BoundaryMode, height_to_normal};
 
 use super::bake::{AtlasGeometry, Footprint, Footprints};
+use super::lines::{K_LINE, Lines};
 use super::occlusion::Occlusion;
 use crate::hair::follicle::{Follicle, Follicles};
 use crate::hair::painted::PaintedHair;
@@ -158,6 +159,24 @@ const SUBDERMAL_TINT: Vec3 = Vec3::new(0.30, -0.10, -0.13);
 ///
 /// Provenance: **tuned by render**, closed and open profile shots
 /// against the untouched upper skull.
+///
+/// **And no longer in the albedo** (#502): the fold's share now darkens the
+/// ORM map's occlusion and smooths the roughness, and the colour only by
+/// what a body's composition adds on its band ([`DEFINITION_INK`],
+/// [`AGE_INK`]). The parting, the nostrils and the sockets it was kept for
+/// have crisp lines of their own (`texture::lines`), and with them in, the
+/// fold's albedo share drew nothing a line does not draw better and kept
+/// both of its artifacts: compared by render (`--pass albedo` on the default
+/// person, the mouth, the throat and the jaw), the ladder of bars between the
+/// mouth and the chin and the band across the throat are gone without it
+/// and every line still reads. It was also the only thing taking the head's
+/// skin under the albedo floor: on complexion VI, 15.6% of the head skin's
+/// texels sat under sRGB 30 by the darkest channel with it and none without
+/// it (`skinaudit`, #500's baseline; the body's 0.07% went to none too). At
+/// I the head skin's first percentile of red reads 228 with the lines in and
+/// the fold out, against 239 before #502 and 219 with both; its darkest red,
+/// the lines' cores, 194 against 236 and 181. Kept in the ORM map, which Bevy applies to ambient light alone, it
+/// still says where the face folds without painting it into the colour.
 const CREASE_INK: f32 = 0.30;
 
 /// What a body's skin looks like.
@@ -348,8 +367,10 @@ impl Default for Condition {
 /// would actually show gets the whole of it.
 ///
 /// **This one IS visible to the render**, unlike the two relief constants
-/// below it: a crease multiplies the colour as well as the occlusion, so the
-/// ink lands in the albedo the contact sheet samples.
+/// below it: what it adds to a crease multiplies the colour as well as the
+/// occlusion, so the ink lands in the albedo the contact sheet samples. The
+/// fold's own share left the albedo at #502 ([`CREASE_INK`]); this gain did
+/// not, and moves onto the headroom rule with the other shade terms at #503.
 ///
 /// Provenance: **tuned by render**, against the lean end of the body-fat
 /// sweep at a fixed light.
@@ -501,6 +522,56 @@ fn spacing_at(geometry: &AtlasGeometry, index: usize, position: Vec3) -> f32 {
         }
     }
     widest
+}
+
+/// How far apart two texels may lie and still be one texel and its dilated
+/// clone, in metres: the bake's dilation copies a neighbour's position.
+const CLONE: f32 = 1e-6;
+
+/// How wide the texel at `index`, at `position`, is on the skin across the
+/// unit direction `across`, from the steps to its neighbours: for a texel the
+/// bake measured no footprint for, an attached part's, which is where the
+/// crease lines read it (#502).
+///
+/// **The nearer neighbour along each axis, the two steps read as the texel's
+/// frame.** [`spacing_at`]'s widest step sees through a dilated texel's
+/// clones, which is what the grains want, but on an ear it also reads
+/// straight across a chart's edge: 4.5 to 15 mm at the median, up to 1.67 m
+/// (#502's critic), so every ear texel averaged its fold over the widest
+/// window the lines allow. A chart's edge lies on one side of a texel, so the
+/// nearer of the two neighbours along an axis is the skin's own step; a clone,
+/// at no distance, is passed over; and the width across the curve is the two
+/// steps' reach along it, as a footprint's axes give it. With one axis
+/// measured, its step; with neither, [`spacing_at`]'s.
+pub(super) fn width_across(
+    geometry: &AtlasGeometry,
+    index: usize,
+    position: Vec3,
+    across: Vec3,
+) -> f32 {
+    let x = i64::from((index as u32) % geometry.width);
+    let y = i64::from((index as u32) / geometry.width);
+    let step = |dx: i64, dy: i64| {
+        let (nx, ny) = (x + dx, y + dy);
+        if nx < 0 || ny < 0 {
+            return None;
+        }
+        let step = geometry.get(nx as u32, ny as u32)?.position - position;
+        (step.length_squared() > CLONE * CLONE).then_some(step)
+    };
+    let nearer = |one: Option<Vec3>, other: Option<Vec3>| match (one, other) {
+        (Some(one), Some(other)) if other.length_squared() < one.length_squared() => Some(other),
+        (Some(one), _) => Some(one),
+        (None, other) => other,
+    };
+    match (
+        nearer(step(1, 0), step(-1, 0)),
+        nearer(step(0, 1), step(0, -1)),
+    ) {
+        (Some(one), Some(other)) => (one.dot(across).powi(2) + other.dot(across).powi(2)).sqrt(),
+        (Some(only), None) | (None, Some(only)) => only.length(),
+        (None, None) => spacing_at(geometry, index, position),
+    }
 }
 
 /// How much of a field of `cycles` a metre texels `spacing` apart can carry.
@@ -700,6 +771,54 @@ pub(crate) fn paint_skin_with(
     condition: &Condition,
     hair: Option<&PaintedLayer>,
 ) -> TextureMap {
+    paint_skin_measured(
+        geometry,
+        &Measured {
+            footprints,
+            occlusion,
+            lines: None,
+        },
+        rig,
+        params,
+        condition,
+        hair,
+    )
+}
+
+/// What a build measured beside its bake for the skin's painter: everything
+/// [`paint_skin_measured`] reads that the public [`AtlasGeometry`] does not
+/// carry. `None` in any of them paints as if it were not measured.
+#[derive(Clone, Copy, Debug, Default)]
+pub(crate) struct Measured<'a> {
+    /// How much skin each texel spans, and which an attached part drew: see
+    /// [`paint_skin_with`].
+    pub(crate) footprints: Option<&'a Footprints>,
+    /// How much ambient light reaches each texel (#501): see
+    /// [`paint_skin_with`].
+    pub(crate) occlusion: Option<&'a Occlusion>,
+    /// The face's crease lines (#502), darkened into the albedo by a share of
+    /// its headroom above the floor ([`super::shade`]) before the painted hair
+    /// is laid, so a beard covers them. The albedo alone: the ORM map, the
+    /// roughness and the normal map are the same bytes with them or without.
+    pub(crate) lines: Option<&'a Lines>,
+}
+
+/// [`paint_skin_with`], with the face's crease lines as well (#502): see
+/// [`Measured`].
+#[must_use]
+pub(crate) fn paint_skin_measured(
+    geometry: &AtlasGeometry,
+    measured: &Measured<'_>,
+    rig: &Rig,
+    params: &SkinParams,
+    condition: &Condition,
+    hair: Option<&PaintedLayer>,
+) -> TextureMap {
+    let Measured {
+        footprints,
+        occlusion,
+        lines,
+    } = *measured;
     let count = geometry.texels.len();
     let mut albedo = vec![0u8; count * 4];
     let mut orm = vec![0u8; count * 4];
@@ -780,7 +899,8 @@ pub(crate) fn paint_skin_with(
         // saturated fold, so nothing a composite can do reaches the rows that
         // painted as ladders, and a half-strength fold gets the full gain.
         let band = crease_band(texel.crease);
-        let crease = texel.crease * CREASE_INK * (1.0 + ink_gain * band);
+        let fold = texel.crease * CREASE_INK;
+        let crease = fold * (1.0 + ink_gain * band);
         let thinness = (1.0 - flesh / stoutest).clamp(0.0, 1.0).powf(0.7);
         // Melanin sits above the blood and absorbs what would have shown
         // through it, so the same blush axis has to mean less on deeper skin —
@@ -795,8 +915,14 @@ pub(crate) fn paint_skin_with(
             * (1.0 + crease * 0.8);
         colour *= Vec3::ONE + SUBDERMAL_TINT * blood.clamp(0.0, 0.9);
 
-        // Cavity shading. Creases are darker because less light reaches them.
-        colour *= 1.0 - crease * 0.35;
+        // Cavity shading, the body composition's share of it alone: a lean
+        // body's definition and an old one's folds (#165, #228), each tuned by
+        // render on its own sweep and zero at a saturated fold by the band.
+        // **The fold's own share left the albedo at #502** - see
+        // [`CREASE_INK`] - and stays in the occlusion and the roughness below.
+        // Nothing to add on a body whose composition adds nothing, whose
+        // colour keeps its bits.
+        colour *= 1.0 - (crease - fold) * 0.35;
 
         // Freckles: thresholded so they read as discrete spots rather than a
         // haze, and only where sun reaches.
@@ -820,6 +946,34 @@ pub(crate) fn paint_skin_with(
         // interior spacing.
         let spacing = spacing_at(geometry, index, p);
         let resolvable = |cycles: f32| resolvable_at(spacing, cycles);
+        // Whether an attached part drew this texel rather than the head's own
+        // skin (#471): see the painted layer below, and the lines (#502), which
+        // draw an ear's fold on an ear and every other line on the skin.
+        let on_a_part = footprints.is_some_and(|all| all.on_a_part(index));
+
+        // **The face's crease lines** (#502), before the painted hair so a
+        // beard covers them, and never inside the mouth. Each channel loses a
+        // share of its headroom above its floor in linear light, warm-shifted
+        // ([`super::shade`]); a texel no line reaches keeps its colour to the
+        // bit. A stroke is averaged over the texel's own width across the
+        // curve: its footprint's - a disc one texel across, so twice its
+        // reach - or, on an attached part the bake measured none for, the
+        // steps to its neighbours ([`width_across`]).
+        if let Some(lines) = lines.filter(|_| texel.mouth <= 0.05) {
+            let mask = lines.mask(p, texel.normal, on_a_part, |across| {
+                let footprint = footprints.and_then(|all| all.get(index, texel.normal));
+                footprint.map_or_else(
+                    || width_across(geometry, index, p, across),
+                    |footprint| {
+                        let [major, minor] = footprint.axes;
+                        2.0 * (major.dot(across).powi(2) + minor.dot(across).powi(2)).sqrt()
+                    },
+                )
+            });
+            if mask > 0.0 {
+                colour = super::shade::shade(colour, K_LINE * mask);
+            }
+        }
 
         // **Painted hair, region by region** (#200). What used to be one
         // stubble scalar over a hand-drawn window — the lower half of the head,
@@ -839,7 +993,6 @@ pub(crate) fn paint_skin_with(
         // hair's colour. A lid under a brow took the brow's edge the same way.
         // Only the bake can tell a part's texel from the skin beside it; with
         // no footprints, nothing marks one and the masks reach it as before.
-        let on_a_part = footprints.is_some_and(|all| all.on_a_part(index));
         if let Some(hair) = hair.filter(|_| texel.zone == Zone::Head && !on_a_part) {
             let local = p - hair.follicles.origin();
             // The coarsest grain any region asked for, for the coverage figure
@@ -1015,10 +1168,10 @@ pub(crate) fn paint_skin_with(
         albedo[at + 2] = rgb.z as u8;
         albedo[at + 3] = 255;
 
-        // ORM: occlusion, roughness, metallic. The occlusion is the crease's
-        // until #502 decides it, times how much of the sky the body leaves
-        // this skin (#501): exactly one, and so the same byte, where nothing
-        // was measured.
+        // ORM: occlusion, roughness, metallic. The occlusion is the crease's,
+        // which #502 kept here and took out of the albedo ([`CREASE_INK`]),
+        // times how much of the sky the body leaves this skin (#501): exactly
+        // one, and so the same byte, where nothing was measured.
         let open = occlusion.and_then(|all| all.get(index)).unwrap_or(1.0);
         orm[at] = ((1.0 - crease * 0.7) * open * 255.0) as u8;
         orm[at + 1] = (roughness * 255.0) as u8;
@@ -1718,7 +1871,7 @@ mod tests {
     }
 
     #[test]
-    fn creases_are_darker_and_more_occluded_than_open_skin() {
+    fn creases_are_more_occluded_than_open_skin_and_no_darker_in_the_albedo() {
         // Driven by two texels differing in nothing but their crease, rather
         // than by whichever texels of a body happen to be creased. The earlier
         // version compared "occluded" against "open" texels of the default
@@ -1753,12 +1906,17 @@ mod tests {
             None,
         );
 
-        assert!(
-            map.albedo[4] < map.albedo[0],
-            "a crease must be painted darker than open skin: {} against {}",
-            map.albedo[4],
-            map.albedo[0]
-        );
+        // **The fold's own darkening left the albedo at #502** (see
+        // [`CREASE_INK`]): with no composition to add its share, a crease
+        // paints the colour open skin does, but for the blush that pools in
+        // it, a step or two warmer. It was 35% of the crease darker before.
+        for channel in 0..3 {
+            let (open, fold) = (map.albedo[channel], map.albedo[4 + channel]);
+            assert!(
+                open.abs_diff(fold) <= 2,
+                "channel {channel}: a crease painted {fold} against open skin's {open}"
+            );
+        }
         assert!(
             map.roughness[4] < map.roughness[0],
             "a crease must be more occluded than open skin: {} against {}",

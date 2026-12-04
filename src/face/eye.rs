@@ -1234,6 +1234,42 @@ fn margin(azimuth: f32, side: f32, open: f32, upper: bool, opening: f32) -> f32 
         + CANTHAL_TILT * (azimuth / CANTHUS).clamp(-1.0, 1.0) * side
 }
 
+/// How far a lid's shell stands off its eye's pivot, in globe radii: its
+/// outer surface. See [`eye`] for why 1.08.
+const LID_SHELL: f32 = 1.08;
+
+impl Eye {
+    /// Where the upper lid's margin sits at `azimuth` from the gaze, in
+    /// radians of elevation, on an eye whose lids rest at `aperture` (#502):
+    /// the edge the lid shell is built to, which the painter's lid crease
+    /// searches upward from.
+    #[must_use]
+    pub(crate) fn upper_margin(&self, azimuth: f32, aperture: f32) -> f32 {
+        margin(
+            azimuth,
+            self.side,
+            aperture.clamp(0.0, 1.0),
+            true,
+            self.iris.opening(),
+        )
+    }
+
+    /// How far the lid shells' outer surface stands off [`Eye::pivot`], in
+    /// metres (#502): where the head's skin closes over a lid is where it
+    /// crosses this sphere.
+    #[must_use]
+    pub(crate) fn shell(&self) -> f32 {
+        self.radius * LID_SHELL
+    }
+
+    /// Where the lids meet, as an azimuth either side of the gaze: the canthi
+    /// (#502).
+    #[must_use]
+    pub(crate) const fn canthus() -> f32 {
+        CANTHUS
+    }
+}
+
 /// Builds one eye at `pivot`.
 fn eye(side: f32, pivot: Vec3, rest: Quat, radius: f32, params: &EyeParams, iris: &Iris) -> Eye {
     let placed = Mat4::from_translation(pivot) * Mat4::from_quat(rest);
@@ -1244,7 +1280,7 @@ fn eye(side: f32, pivot: Vec3, rest: Quat, radius: f32, params: &EyeParams, iris
     // between two rings is a chord, and a rim that now reaches 112° instead of
     // 72° puts three rings 37° apart — a chord that sags to 0.947 of the shell,
     // which at 1.06 passes 0.9996 of the globe and z-fights it.
-    let shell = radius * 1.08;
+    let shell = radius * LID_SHELL;
     let thickness = radius * 0.10;
     let open = params.aperture.clamp(0.0, 1.0);
 

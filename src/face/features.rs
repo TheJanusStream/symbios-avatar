@@ -308,7 +308,13 @@ fn ear(canon: &Canon, skull: &Skull, seat: f32, stand: f32) -> PolyMesh {
     // ear on its own, before anything about its outline is considered. #90 named
     // the point and not the size; the size was the larger error of the two.
     let height = canon.frame * 0.3030;
-    let shell = prim::cap_shell(height, height * (0.22 + 0.16 * stand), 1.15, 3, 10);
+    let shell = prim::cap_shell(
+        height,
+        height * (0.22 + 0.16 * stand),
+        1.15,
+        EAR_RINGS,
+        EAR_SEGMENTS,
+    );
 
     // Turned so the hollow faces OUT. `cap_shell` domes around `+Y`, and the
     // quarter turn that carries `+Y` to `+X` points that dome away from the
@@ -354,6 +360,53 @@ fn ear(canon: &Canon, skull: &Skull, seat: f32, stand: f32) -> PolyMesh {
         *point = Vec3::new(point.x + skull.width_across(up, deep) - sink, up, deep);
     }
     placed
+}
+
+/// How many rings an ear's cap shell is built with, pole to rim, on each of
+/// its two surfaces: see [`prim::cap_shell`].
+const EAR_RINGS: usize = 3;
+
+/// How many segments an ear's cap shell is built with round its rim.
+const EAR_SEGMENTS: usize = 10;
+
+/// An ear's helix fold, read off the built ear (#502): see [`helix`].
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct Helix {
+    /// The inner surface's rim ring, where the rim turns into the bowl a
+    /// viewer sees, as a closed loop: its first point repeated at the end.
+    pub(crate) rim: Vec<Vec3>,
+    /// The inner surface's next ring in from the rim, point for point.
+    pub(crate) inside: Vec<Vec3>,
+    /// The inner surface's pole, the bottom of the bowl.
+    pub(crate) inner_pole: Vec3,
+    /// The outer surface's pole, the back of the bowl against the head.
+    pub(crate) outer_pole: Vec3,
+}
+
+/// An ear's helix fold, in the ear's own space: see [`Helix`].
+///
+/// Read by index from [`prim::margin_shell`]'s own layout - the outer pole,
+/// its rings, then the inner pole and its rings - which every step that
+/// places an ear moves but none renumbers. `None` for a mesh that is not an
+/// ear built here, by its vertex count.
+#[must_use]
+pub(crate) fn helix(ear: &PolyMesh) -> Option<Helix> {
+    let surface = 1 + EAR_RINGS * EAR_SEGMENTS;
+    if ear.positions.len() != 2 * surface || EAR_RINGS < 2 {
+        return None;
+    }
+    let ring = |from: usize| {
+        let mut ring: Vec<Vec3> = ear.positions[from..from + EAR_SEGMENTS].to_vec();
+        ring.push(ring[0]);
+        ring
+    };
+    let rim = surface + 1 + (EAR_RINGS - 1) * EAR_SEGMENTS;
+    Some(Helix {
+        rim: ring(rim),
+        inside: ring(rim - EAR_SEGMENTS),
+        inner_pole: ear.positions[surface],
+        outer_pole: ear.positions[0],
+    })
 }
 
 /// Narrows a shape toward its own base, leaving its top alone.

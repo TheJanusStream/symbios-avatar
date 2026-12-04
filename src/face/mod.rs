@@ -30,6 +30,7 @@ mod curve;
 pub mod expression;
 pub mod eye;
 pub mod features;
+pub(crate) mod guides;
 pub mod mouth;
 pub mod neck;
 pub mod relief;

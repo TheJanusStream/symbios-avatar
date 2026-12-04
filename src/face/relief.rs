@@ -741,11 +741,7 @@ impl Face {
         // surface show it.
         let reach = unit * (0.3340 + 0.3712 * self.params.nose);
 
-        // Rebased by 0.6717 with every other height when #78 lengthened the
-        // frame: the nose holds its 49 mm from root to under, which is life's
-        // nasion-to-subnasale. At the old fractions it would have grown to 74.
-        let root = self.level + self.frame * 0.1237;
-        let under = self.nose_foot;
+        let (root, under) = self.nose_span();
         let along = (root - local.y) / (root - under);
         // **Outside its own span, not clamped to the end of it.** A ramp read
         // with a clamped parameter holds its first value forever, so a nose
@@ -761,6 +757,44 @@ impl Face {
         // fullest just above the base, and gone under it. Both ends are zero so
         // the nose begins and ends rather than stepping.
         let height = ramp(&NOSE_RISE, along);
+        let half = self.nose_half(along);
+
+        let across = local.x.abs() / half;
+        let section = nose_section(across);
+
+        // The crease where a wing meets the cheek. Narrow, negative, and only
+        // down at the wings, which is the whole of what makes a nostril read as
+        // a nostril rather than as the end of a bump.
+        //
+        // **It fades out at the bottom as well as the top**, and it did not.
+        // The gate above returns zero outside the nose's span, and this term
+        // used to arrive there at FULL amplitude — so the field fell 0.16 of
+        // the nose's reach across one row of vertices, 2.5 mm on the default
+        // and 3.9 on seed 99, drawing the topmost of the sub-nasal ledges
+        // (#84). A term that ends inside its own window cannot step out of it.
+        let wing = if along > WING_FROM {
+            let outside = (across - 1.0).abs();
+            -ALAR_CREASE * (1.0 - (outside / 0.45).min(1.0)).powi(2) * wing_held(along)
+        } else {
+            0.0
+        };
+
+        reach * (height * section + wing)
+    }
+
+    /// Where the nose runs, head-local: its root between the brows and where
+    /// its relief has finished under its base, the two ends [`Self::nose`]
+    /// counts `along` between.
+    fn nose_span(&self) -> (f32, f32) {
+        // Rebased by 0.6717 with every other height when #78 lengthened the
+        // frame: the nose holds its 49 mm from root to under, which is life's
+        // nasion-to-subnasale. At the old fractions it would have grown to 74.
+        (self.level + self.frame * 0.1237, self.nose_foot)
+    }
+
+    /// The nose's half-width `along` its length, in metres: where its section
+    /// reaches the flank, and where the wing's crease is cut.
+    fn nose_half(&self, along: f32) -> f32 {
         // Across: a narrow bridge opening into the wings, about one eye-width
         // at the nostrils, per the canon of fifths.
         //
@@ -780,31 +814,97 @@ impl Face {
         // to is written down.
         let wings = NOSE_WIDTH_NEUTRAL + NOSE_WIDTH_SPAN * (self.params.nose_width - 0.5) * 2.0;
         let broad = 1.0 + (wings - 1.0) * (0.5 + 0.5 * along);
-        let half = broad * unit * ramp(&NOSE_SPREAD, along);
+        broad * self.unit * ramp(&NOSE_SPREAD, along)
+    }
 
-        let across = local.x.abs() / half;
-        let section = nose_section(across);
+    /// The height `along` the nose's length, head-local: the inverse of the
+    /// `along` [`Self::nose`] reads off a height.
+    fn nose_height(&self, along: f32) -> f32 {
+        let (root, under) = self.nose_span();
+        root - along * (root - under)
+    }
+}
 
-        // The crease where a wing meets the cheek. Narrow, negative, and only
-        // down at the wings, which is the whole of what makes a nostril read as
-        // a nostril rather than as the end of a bump.
-        //
-        // **It fades out at the bottom as well as the top**, and it did not.
-        // The gate above returns zero outside the nose's span, and this term
-        // used to arrive there at FULL amplitude — so the field fell 0.16 of
-        // the nose's reach across one row of vertices, 2.5 mm on the default
-        // and 3.9 on seed 99, drawing the topmost of the sub-nasal ledges
-        // (#84). A term that ends inside its own window cannot step out of it.
-        let wing = if along > 0.68 {
-            let outside = (across - 1.0).abs();
-            let held =
-                smooth(((along - 0.68) / 0.20).min(1.0)) * smooth(((1.0 - along) / 0.14).min(1.0));
-            -ALAR_CREASE * (1.0 - (outside / 0.45).min(1.0)).powi(2) * held
-        } else {
-            0.0
-        };
+/// Where down the nose's length the wing's crease begins, as a share of the
+/// way from the root to under the base: see [`Face::nose`].
+const WING_FROM: f32 = 0.68;
 
-        reach * (height * section + wing)
+/// How much of the wing's crease is cut `along` the nose's length: nothing
+/// at [`WING_FROM`] and under the base, all of it between, eased both ways
+/// so the term ends inside its own window (#84).
+fn wing_held(along: f32) -> f32 {
+    smooth(((along - WING_FROM) / 0.20).min(1.0)) * smooth(((1.0 - along) / 0.14).min(1.0))
+}
+
+/// Which entry of [`LIPS`] is the crease under the lower lip.
+const SULCUS: usize = 3;
+
+/// The landmark curves the relief carves, read off its own arithmetic for the
+/// painter's crease lines (#502): head-local `(x, y)` points, each with how
+/// much of its term the carve cuts there, `0..1`, as the line's weight.
+///
+/// Read here rather than re-derived where the lines are drawn, because a
+/// second copy of where the nose's wing runs is one that stays behind the day
+/// [`NOSE_SPREAD`] moves. Heights and widths only: where the surface stands at
+/// each point is the built head's to say, and the painter finds it there.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct Guides {
+    /// The crease where the nose's wing meets the cheek, on the `+x` side,
+    /// from where [`Face::nose`] begins it down to under the base: at the
+    /// nose's half-width, weighted by how much of the crease is cut.
+    pub(crate) alar: Vec<(glam::Vec2, f32)>,
+    /// The crease under the lower lip, corner to corner: [`LIPS`]' fourth
+    /// lobe on the dipping mouth line, weighted by its own taper across.
+    pub(crate) sulcus: Vec<(glam::Vec2, f32)>,
+    /// The wing at its widest, on the `+x` side: the last knot of
+    /// [`NOSE_SPREAD`], where the fold to the mouth's corner starts.
+    pub(crate) wing: glam::Vec2,
+    /// The mouth's corner on the `+x` side, where the groove between the lips
+    /// ends ([`GROOVE_END`]) on the dipping mouth line.
+    pub(crate) corner: glam::Vec2,
+}
+
+/// How many points [`guides`] samples each of its curves at: 1.5 to 3 mm
+/// apart on the default face. Provenance: **chosen**, against the 0.4 to
+/// 0.8 mm cells under the lips and the wings, where a straight chord between
+/// two samples stands under 0.05 mm off the curve.
+const GUIDE_SAMPLES: usize = 17;
+
+/// The relief's landmark curves on a face carved from `canon` and `params`:
+/// see [`Guides`].
+#[must_use]
+pub(crate) fn guides(canon: &Canon, params: &FaceParams) -> Guides {
+    let face = Face::new(canon, params);
+    let last = (GUIDE_SAMPLES - 1) as f32;
+    let alar = (0..GUIDE_SAMPLES)
+        .map(|at| {
+            let along = WING_FROM + (1.0 - WING_FROM) * at as f32 / last;
+            (
+                glam::Vec2::new(face.nose_half(along), face.nose_height(along)),
+                wing_held(along),
+            )
+        })
+        .collect();
+    let (_, sulcus_up, _, sulcus_across) = LIPS[SULCUS];
+    let sulcus = (0..GUIDE_SAMPLES)
+        .map(|at| {
+            let across = -1.0 + 2.0 * at as f32 / last;
+            let line = face.mouth_line_at(across.abs());
+            (
+                glam::Vec2::new(across * face.mouth_half(), line + sulcus_up * face.plump),
+                sulcus_across.taper(across.abs()),
+            )
+        })
+        .collect();
+    let (widest, _) = NOSE_SPREAD[NOSE_SPREAD.len() - 1];
+    Guides {
+        alar,
+        sulcus,
+        wing: glam::Vec2::new(face.nose_half(widest), face.nose_height(widest)),
+        corner: glam::Vec2::new(
+            face.mouth_half() * GROOVE_END,
+            face.mouth_line_at(GROOVE_END),
+        ),
     }
 }
 

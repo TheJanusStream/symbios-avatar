@@ -969,6 +969,26 @@ impl Avatar {
         } else {
             texture::bake::bake_measured(&body, &charts, &borrowed, &inside, config.atlas)
         };
+        // And the face's crease lines (#502): its landmark curves read off the
+        // build's own face - the mouth's cut, the relief, the lids, the jaw's
+        // border, the ears - and found on the surface that was built. For a
+        // person's skin only, as the footprints and the occlusion are: a beast
+        // and a winged body carry no human face, and their coats no lines.
+        let lines = canon
+            .as_ref()
+            .filter(|_| !coated && rig.anatomy.human_head())
+            .map(|canon| {
+                texture::lines::Lines::of(&face::guides::of(&face::guides::Face {
+                    body: &body,
+                    rig: &rig,
+                    canon,
+                    params: &face_params,
+                    traits: &traits,
+                    mouth: mouth.as_ref(),
+                    eyes: eyes.as_ref(),
+                    features: features.as_ref(),
+                }))
+            });
         // A beast's palate (#367): the head's skin its shut jaw covers, which
         // an open one shows, tinted as the inside of a mouth. **By vertex,
         // not in the atlas**: the palate shares its chart with the cheek and
@@ -1078,10 +1098,13 @@ impl Avatar {
                     texture::coat::paint_coat(&geometry, &rig, &params.coat(), anatomy, None)
                 }
             }
-            _ => texture::skin::paint_skin_with(
+            _ => texture::skin::paint_skin_measured(
                 &geometry,
-                Some(&footprints),
-                Some(&occlusion),
+                &texture::skin::Measured {
+                    footprints: Some(&footprints),
+                    occlusion: Some(&occlusion),
+                    lines: lines.as_ref(),
+                },
                 &rig,
                 &complexion,
                 &texture::Condition::of(&record.composites),

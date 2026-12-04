@@ -45,7 +45,11 @@ pub mod bake;
 #[cfg(test)]
 mod beard_tests;
 pub(crate) mod coat;
+pub(crate) mod lines;
+#[cfg(test)]
+mod lines_tests;
 pub(crate) mod occlusion;
+pub(crate) mod shade;
 pub mod skin;
 
 pub use bake::{AtlasGeometry, DILATION, Texel, bake, bake_geometry};
