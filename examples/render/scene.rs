@@ -91,10 +91,11 @@ pub enum Paint<'a> {
         pixels: &'a [u8],
         /// ORM bytes beside them — occlusion, roughness, metallic — when the
         /// atlas carries a finish of its own. The G channel replaces the
-        /// material's constant roughness per texel; R and B are deliberately
-        /// not consumed (this renderer casts its own occlusion, and nothing on
-        /// a body is metal), which is recorded here so their silence reads as
-        /// a decision rather than an oversight.
+        /// material's constant roughness per texel. R, the baked occlusion
+        /// (#501), is shown by `--pass baked` and kept out of the lit
+        /// picture, which casts its own occlusion; B is not read, as nothing
+        /// on a body is metal. Recorded here so their silence reads as a
+        /// decision rather than an oversight.
         orm: Option<&'a [u8]>,
         /// Tangent-space normal bytes beside them, when the atlas carries a
         /// relief of its own. Linear data, decoded `*2-1` with no sRGB pass;
@@ -240,6 +241,9 @@ pub struct GBuffer {
     pub world: Vec<Vec3>,
     /// Roughness, specular strength and wrap, per pixel.
     pub finish: Vec<Vec3>,
+    /// The atlas's baked occlusion, its ORM red, per pixel: `1` where the
+    /// paint carries no ORM. Read by `--pass baked` alone (#501).
+    pub baked: Vec<f32>,
     /// Whether anything was drawn at all.
     pub covered: Vec<bool>,
     /// The least doubled screen area, in square pixels, a triangle has to
@@ -292,6 +296,7 @@ impl GBuffer {
             normal: vec![Vec3::Y; pixels],
             world: vec![Vec3::ZERO; pixels],
             finish: vec![Vec3::new(1.0, 0.0, 0.0); pixels],
+            baked: vec![1.0; pixels],
             covered: vec![false; pixels],
             floor: 1.0,
             wire: None,
@@ -425,7 +430,7 @@ impl GBuffer {
                 }
 
                 let point = world[0] * bary.x + world[1] * bary.y + world[2] * bary.z;
-                let (albedo, rough, uv) = match &item.paint {
+                let (albedo, texel_orm, uv) = match &item.paint {
                     Paint::Flat => (item.material.albedo, None, None),
                     Paint::Vertex(colours) => (
                         tri.iter()
@@ -449,12 +454,13 @@ impl GBuffer {
                             .fold(Vec2::ZERO, |sum, (&index, weight)| {
                                 sum + uvs[index as usize] * weight
                             });
-                        // ORM is linear data: the `.y` IS the roughness, with
-                        // no sRGB decode — only the albedo goes through
-                        // `to_linear` below.
+                        // ORM is linear data: the `.x` IS the baked
+                        // occlusion and the `.y` the roughness, with no sRGB
+                        // decode - only the albedo goes through `to_linear`
+                        // below.
                         (
                             sample(uv, pixels, *side),
-                            orm.map(|orm| sample(uv, orm, *side).y),
+                            orm.map(|orm| sample(uv, orm, *side)),
                             Some(uv),
                         )
                     }
@@ -479,10 +485,11 @@ impl GBuffer {
                 self.depth[pixel] = depth;
                 // A per-texel finish overrides only the channel the atlas
                 // carries; specular and wrap stay the material's.
-                self.finish[pixel] = match rough {
-                    Some(rough) => Vec3::new(rough, finish.y, finish.z),
+                self.finish[pixel] = match texel_orm {
+                    Some(orm) => Vec3::new(orm.y, finish.y, finish.z),
                     None => finish,
                 };
+                self.baked[pixel] = texel_orm.map_or(1.0, |orm| orm.x);
                 self.albedo[pixel] = to_linear(albedo);
                 let smooth = tri
                     .iter()

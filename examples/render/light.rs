@@ -253,6 +253,11 @@ pub fn inspect(
             // whole life of the tool: the material constant. Per-texel since
             // #45, and this view is what makes that claim checkable.
             "roughness" => Vec3::splat(if covered { buffer.finish[pixel].x } else { 0.0 }),
+            // The atlas's baked occlusion, its ORM red (#501): what the game
+            // multiplies its ambient light by, and nothing the lit picture
+            // here reads, which casts its own (`ao`). White where the paint
+            // carries no ORM.
+            "baked" => Vec3::splat(if covered { buffer.baked[pixel] } else { 0.0 }),
             "shadow" => Vec3::splat(if covered {
                 shadow.lit(
                     buffer.world[pixel],

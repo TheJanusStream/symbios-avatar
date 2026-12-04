@@ -106,7 +106,7 @@ impl Rolled {
                 inside[vertex as usize] = 0.5;
             }
         }
-        let (geometry, footprints) = bake_measured(
+        let (geometry, footprints, _) = bake_measured(
             body,
             &parts.unwrap,
             &borrowed,
@@ -149,6 +149,7 @@ impl Rolled {
         paint_skin_with(
             &self.geometry,
             footprints,
+            None,
             &self.avatar.rig,
             &record.skin,
             &Condition::of(&record.composites),

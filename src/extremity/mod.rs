@@ -835,6 +835,65 @@ pub(crate) fn weld(skin: &mut PolyMesh, hand: &PolyMesh, rig: &Rig, limb: Limb, 
         }
     }
 
+    // 7c. Give the band the hand's texels (#505). Each sliver took its
+    // corners' texture coordinates from their own meshes: the arm rim's from
+    // the forearm's chart, the hand ring's from the hand's region of the
+    // atlas, about 180 texels away on the default body. So every sliver
+    // spanned the gap between the two charts, over texels nothing paints,
+    // and drew a dotted dark ring round the wrist at close range; every term
+    // a later bake puts in the atlas would miss it the same way. The gap
+    // cannot be painted for the band: the painter reads the uncut body and
+    // never sees it, and painting under a sliver would overwrite whatever
+    // lies between the two charts. Instead each arm-rim corner of the band
+    // moves onto a copy of its vertex that carries the hand ring's coordinate
+    // at the vertex's own angle, so the band samples along the hand's own
+    // boundary, inside the texels the hand's faces paint and the gutter
+    // dilation grows. The copy takes position, normal, binding and colour as
+    // they stand after the fairing, the blend and the normal pass, so it
+    // moves and shades as its original does and only the texture coordinate
+    // parts: a UV seam, as the charted body carries everywhere. The hand is
+    // charted by one planar projection (`hand::planar_uvs`), so its ring has
+    // one coordinate per vertex and the interpolation never crosses a seam.
+    if !skin.uvs.is_empty() {
+        let ring_uvs = sorted_curve(
+            hand_ring
+                .iter()
+                .map(|&(_, v)| (angle(skin.positions[v as usize]), skin.uvs[v as usize])),
+        );
+        if !ring_uvs.is_empty() {
+            let arm_side: std::collections::BTreeSet<u32> = arm.iter().map(|&(_, v)| v).collect();
+            let mut copies: BTreeMap<u32, u32> = BTreeMap::new();
+            for face in bridge_from..skin.faces.len() {
+                for corner in 0..skin.faces[face].len() {
+                    let vertex = skin.faces[face][corner];
+                    if !arm_side.contains(&vertex) {
+                        continue;
+                    }
+                    let copy = *copies.entry(vertex).or_insert_with(|| {
+                        let at = skin.positions.len() as u32;
+                        let position = skin.positions[vertex as usize];
+                        skin.positions.push(position);
+                        skin.uvs.push(along_curve(&ring_uvs, angle(position)));
+                        if !skin.normals.is_empty() {
+                            let normal = skin.normals[vertex as usize];
+                            skin.normals.push(normal);
+                        }
+                        if !skin.skin.is_empty() {
+                            let bound = skin.skin[vertex as usize];
+                            skin.skin.push(bound);
+                        }
+                        if !skin.colours.is_empty() {
+                            let colour = skin.colours[vertex as usize];
+                            skin.colours.push(colour);
+                        }
+                        at
+                    });
+                    skin.faces[face][corner] = copy;
+                }
+            }
+        }
+    }
+
     // 8. The cut's faces are gone; their orphaned corners go with them, or
     // every buffer downstream carries 87 dead vertices per hand — the
     // `suppressing_the_covered_skin_leaves_no_vertex_behind` guard is what
@@ -852,17 +911,24 @@ pub(crate) fn weld(skin: &mut PolyMesh, hand: &PolyMesh, rig: &Rig, limb: Limb, 
 /// Provenance: **tuned by render** (#318), against the Greeting clip.
 const WRIST_BLEND: (f32, f32) = (-0.4, 0.8);
 
-/// A ring's samples sorted by angle, duplicates at one angle dropped.
-fn sorted_curve(samples: impl Iterator<Item = (f32, Vec3)>) -> Vec<(f32, Vec3)> {
-    let mut curve: Vec<(f32, Vec3)> = samples.collect();
+/// A ring's samples sorted by angle, duplicates at one angle dropped. A
+/// sample is a position, or a texture coordinate (#505).
+fn sorted_curve<T>(samples: impl Iterator<Item = (f32, T)>) -> Vec<(f32, T)> {
+    let mut curve: Vec<(f32, T)> = samples.collect();
     curve.sort_by(|a, b| a.0.total_cmp(&b.0));
     curve.dedup_by(|a, b| (a.0 - b.0).abs() < 1e-5);
     curve
 }
 
-/// The point of a sorted ring curve at one angle, interpolated between the
-/// two samples either side of it and wrapping round the ring.
-fn along_curve(curve: &[(f32, Vec3)], theta: f32) -> Vec3 {
+/// A sorted ring curve's value at one angle, interpolated between the two
+/// samples either side of it and wrapping round the ring.
+fn along_curve<T>(curve: &[(f32, T)], theta: f32) -> T
+where
+    T: Copy
+        + std::ops::Add<Output = T>
+        + std::ops::Sub<Output = T>
+        + std::ops::Mul<f32, Output = T>,
+{
     let after = curve.iter().position(|&(a, _)| a >= theta).unwrap_or(0);
     let before = if after == 0 {
         curve.len() - 1

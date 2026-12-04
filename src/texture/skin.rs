@@ -28,6 +28,7 @@ use symbios_texture::generator::TextureMap;
 use symbios_texture::normal::{BoundaryMode, height_to_normal};
 
 use super::bake::{AtlasGeometry, Footprint, Footprints};
+use super::occlusion::Occlusion;
 use crate::hair::follicle::{Follicle, Follicles};
 use crate::hair::painted::PaintedHair;
 use crate::plan::{Composites, Zone};
@@ -480,7 +481,7 @@ pub fn paint_skin(
     condition: &Condition,
     hair: Option<&PaintedLayer>,
 ) -> TextureMap {
-    paint_skin_with(geometry, None, rig, params, condition, hair)
+    paint_skin_with(geometry, None, None, rig, params, condition, hair)
 }
 
 /// How far apart the texel at `index`, at `position`, and its neighbours lie
@@ -682,10 +683,18 @@ const SCALP_SPACING_MOST: f32 = 5.0e-2;
 /// [`super::bake::bake_measured`], to feather a beard's edge by - see
 /// [`feathered`] - and which texels an attached part drew, which take no
 /// painted hair (#471). `None` paints the hard edge, and hair on the parts.
+///
+/// And with the [`Occlusion`] the same bake measured (#501), multiplied into
+/// the ORM map's red at full strength: Bevy applies that channel to ambient
+/// light alone, so it cannot contradict the sun or a lamp. It touches nothing
+/// else - the albedo, the roughness and the normal map are the same bytes
+/// with it or without it - and `None`, or a texel it holds nothing for,
+/// leaves the red what the crease alone makes it.
 #[must_use]
 pub(crate) fn paint_skin_with(
     geometry: &AtlasGeometry,
     footprints: Option<&Footprints>,
+    occlusion: Option<&Occlusion>,
     rig: &Rig,
     params: &SkinParams,
     condition: &Condition,
@@ -1006,8 +1015,12 @@ pub(crate) fn paint_skin_with(
         albedo[at + 2] = rgb.z as u8;
         albedo[at + 3] = 255;
 
-        // ORM: occlusion, roughness, metallic.
-        orm[at] = ((1.0 - crease * 0.7) * 255.0) as u8;
+        // ORM: occlusion, roughness, metallic. The occlusion is the crease's
+        // until #502 decides it, times how much of the sky the body leaves
+        // this skin (#501): exactly one, and so the same byte, where nothing
+        // was measured.
+        let open = occlusion.and_then(|all| all.get(index)).unwrap_or(1.0);
+        orm[at] = ((1.0 - crease * 0.7) * open * 255.0) as u8;
         orm[at + 1] = (roughness * 255.0) as u8;
         orm[at + 2] = 0;
         orm[at + 3] = 255;

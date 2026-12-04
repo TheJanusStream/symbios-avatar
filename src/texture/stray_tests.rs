@@ -297,6 +297,7 @@ fn flat(pixels: [Vec2; 3], size: u32) -> Corners {
         creases: [0.0; 3],
         mouths: [0.0, 0.0, 1.0],
         spreads: [Mat3::ZERO; 3],
+        open: [1.0; 3],
     }
 }
 
@@ -308,7 +309,7 @@ fn drawn(size: u32, all: &[Corners]) -> AtlasGeometry {
         height: size,
         texels: vec![None; (size * size) as usize],
     };
-    let mut measured = Footprints::over(size, size);
+    let mut measured = (Footprints::over(size, size), Occlusion::over(size, size));
     let mut ranks = vec![u8::MAX; (size * size) as usize];
     for corners in all {
         rasterize(

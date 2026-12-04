@@ -957,9 +957,15 @@ impl Avatar {
         // fell by as much: winged roll 14 from 95.5 to 83.4 MB, beast 8 from
         // 90.0 to 82.1. (Dropping the bake's buffers as soon as the painter
         // is done buys nothing more: the peak is while it paints.)
-        let (geometry, footprints) = if coated {
+        // And how much ambient light reaches each texel of a skin (#501),
+        // which only the skin's painter reads, so likewise for a skin only.
+        let (geometry, footprints, occlusion) = if coated {
             let geometry = texture::bake::bake(&body, &charts, &borrowed, &inside, config.atlas);
-            (geometry, texture::bake::Footprints::default())
+            (
+                geometry,
+                texture::bake::Footprints::default(),
+                texture::occlusion::Occlusion::default(),
+            )
         } else {
             texture::bake::bake_measured(&body, &charts, &borrowed, &inside, config.atlas)
         };
@@ -1075,6 +1081,7 @@ impl Avatar {
             _ => texture::skin::paint_skin_with(
                 &geometry,
                 Some(&footprints),
+                Some(&occlusion),
                 &rig,
                 &complexion,
                 &texture::Condition::of(&record.composites),

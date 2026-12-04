@@ -25,6 +25,7 @@
 
 use glam::{Mat3, Vec2, Vec3};
 
+use super::occlusion::{self, Occlusion, Surface};
 use crate::mesh::PolyMesh;
 use crate::plan::Zone;
 use crate::uv::UvUnwrap;
@@ -447,18 +448,27 @@ pub fn bake(
 /// body's plumage or coat read no footprint, and their heads, a large share of
 /// their atlases, kept up to 14 MB of them for nothing. Those bake with
 /// [`bake`], which measures nothing, and is the same bake to the bit.
+///
+/// And beside both, how much ambient light reaches each texel (#501): the
+/// [`Occlusion`] measured on the body before its seam split and on each part,
+/// with all of them as occluders, carried across each triangle and out into
+/// the gutters as the texels are. Over the whole atlas, one byte a texel; for
+/// a skin only, as the footprints are, because only the skin's painter reads
+/// it.
 pub(crate) fn bake_measured(
     mesh: &PolyMesh,
     uv: &UvUnwrap,
     parts: &[(&PolyMesh, Zone, &[f32])],
     mouth: &[f32],
     size: u32,
-) -> (AtlasGeometry, Footprints) {
+) -> (AtlasGeometry, Footprints, Occlusion) {
     let (geometry, measured) = baked(mesh, uv, parts, mouth, size, true);
-    (geometry, measured.unwrap_or_default())
+    let (footprints, occlusion) = measured.unwrap_or_default();
+    (geometry, footprints, occlusion)
 }
 
-/// [`bake`], and its [`Footprints`] if it should `measure` them.
+/// [`bake`], and its [`Footprints`] and [`Occlusion`] if it should `measure`
+/// them.
 fn baked(
     mesh: &PolyMesh,
     uv: &UvUnwrap,
@@ -466,7 +476,7 @@ fn baked(
     mouth: &[f32],
     size: u32,
     measure: bool,
-) -> (AtlasGeometry, Option<Footprints>) {
+) -> (AtlasGeometry, Option<(Footprints, Occlusion)>) {
     if size == 0 || (uv.faces.is_empty() && parts.is_empty()) {
         return (AtlasGeometry::default(), None);
     }
@@ -474,7 +484,9 @@ fn baked(
     dilate(&mut geometry, measured.as_mut(), DILATION);
     #[cfg(test)]
     KEPT.with(|kept| {
-        let now = measured.as_ref().map_or(0, Footprints::bytes);
+        let now = measured
+            .as_ref()
+            .map_or(0, |(footprints, _)| footprints.bytes());
         kept.set(Some(kept.get().map_or(now, |was| was.max(now))));
     });
     (geometry, measured)
@@ -505,13 +517,13 @@ fn draw(
     mouth: &[f32],
     size: u32,
     measure: bool,
-) -> (AtlasGeometry, Option<Footprints>) {
+) -> (AtlasGeometry, Option<(Footprints, Occlusion)>) {
     let mut geometry = AtlasGeometry {
         width: size,
         height: size,
         texels: vec![None; (size * size) as usize],
     };
-    let mut measured = measure.then(|| Footprints::over(size, size));
+    let mut measured = measure.then(|| (Footprints::over(size, size), Occlusion::over(size, size)));
     // How far outside the triangle that filled it each texel lies (#472): see
     // `rasterize`. One byte a texel, 1 MB at 1024 texels, dropped before the
     // gutters are dilated, which clone every texel at 36 bytes each.
@@ -541,8 +553,8 @@ struct Drawn {
 /// Hands every triangle of the body's charts, and then of each attached part,
 /// to `visit`, in the order the bake draws them, fanned from each face's first
 /// corner and carrying everything [`rasterize`] reads at its corners - the
-/// stretch tensors of [`spreads`] only if it should `measure`, and nothing
-/// where it should not.
+/// stretch tensors of [`spreads`] and the occlusion of [`occlusion`] only if
+/// it should `measure`, and nothing where it should not.
 fn triangles(
     mesh: &PolyMesh,
     uv: &UvUnwrap,
@@ -552,12 +564,28 @@ fn triangles(
     measure: bool,
     mut visit: impl FnMut(Drawn, &Corners),
 ) {
+    let body_normals = mesh.vertex_normals();
+    let part_normals: Vec<Vec<Vec3>> = parts
+        .iter()
+        .map(|(part, _, _)| part.shading_normals())
+        .collect();
+    // How much ambient light reaches each vertex (#501), the body's first and
+    // then each part's.
+    let mut shades = if measure {
+        occlusion_of(mesh, &body_normals, uv, parts, &part_normals)
+    } else {
+        Vec::new()
+    }
+    .into_iter();
+    let body_shades = shades.next();
+
     if !uv.faces.is_empty() {
-        let normals = uv.gather(&mesh.vertex_normals());
+        let normals = uv.gather(&body_normals);
         let positions = uv.gather(&mesh.positions);
         // Measured on the body before it was split at its seams, so a crease
         // that runs across a chart boundary is the same depth on both sides.
         let creases = uv.gather(&mesh.crease());
+        let open = body_shades.map_or_else(|| vec![1.0; uv.uvs.len()], |all| uv.gather(&all));
         let mouths = if mouth.len() == mesh.vertex_count() {
             uv.gather(mouth)
         } else {
@@ -595,32 +623,145 @@ fn triangles(
                         creases: triangle.map(|v| creases[v as usize]),
                         mouths: triangle.map(|v| mouths[v as usize]),
                         spreads: triangle.map(|v| spreads[v as usize]),
+                        open: triangle.map(|v| open[v as usize]),
                     },
                 );
             }
         }
     }
 
-    for &(part, zone, mouth) in parts {
+    for (&(part, zone, mouth), normals) in parts.iter().zip(&part_normals) {
         let drawn = Drawn { zone, part: true };
-        part_triangles(part, mouth, size, measure, |corners| visit(drawn, corners));
+        let open = shades.next();
+        part_triangles(
+            part,
+            normals,
+            open.as_deref(),
+            mouth,
+            size,
+            measure,
+            |corners| visit(drawn, corners),
+        );
     }
 }
 
+/// How much ambient light reaches each vertex of the body and then of each
+/// attached part (#501): see [`occlusion`], and [`occluders`] for what is
+/// measured and what casts.
+fn occlusion_of(
+    mesh: &PolyMesh,
+    normals: &[Vec3],
+    uv: &UvUnwrap,
+    parts: &[(&PolyMesh, Zone, &[f32])],
+    part_normals: &[Vec<Vec3>],
+) -> Vec<Vec<f32>> {
+    occlusion::per_vertex(&occluders(mesh, normals, uv, parts, part_normals))
+}
+
+/// What [`occlusion_of`] measures on and casts with: the body and then each
+/// attached part, as [`Surface`]s.
+///
+/// **Measured on the body before it was split at its seams**, as the crease
+/// is, so both sides of a seam agree, and on each part, every one of them
+/// casting on every other in body space.
+///
+/// **Less the skin a welded hand replaces.** The body still carries each
+/// wrist's stub here, which `extremity::weld` cuts out of what is drawn later,
+/// and the hand's open weld ring sits inside it: cast, the stub darkened the
+/// drawn wrist of the hand to a fifth of its light. A body face charted with
+/// the zone of a welded hand casts nothing, and nor does any vertex of one:
+/// the arm's rim round the cut stands about six millimetres off the hand's
+/// ring until the weld snaps the two together, and cast from there it still
+/// held the ring at a third of its light. Their vertices still receive.
+///
+/// - **A welded hand is an extremity that arrives skinned** to its own bones,
+///   as the build tells them apart: a foot rides its ankle whole and replaces
+///   nothing, so its zone's skin goes on casting.
+/// - **By chart, not by the weld's own rule**, which cuts each face whose
+///   centre lies nearest the hand's bone and needs the rig. The two differ at
+///   the cut's rim only: measured at #501 on the default person, the charts
+///   take 48 of the weld's 56 faces a hand and nothing it keeps, and with the
+///   8 left over the ring reads 0.998 of the sky at the median and 0.980 at
+///   the least (`the_wrist_ring_is_not_shaded_by_the_stub_the_weld_cuts`).
+pub(super) fn occluders<'a>(
+    mesh: &'a PolyMesh,
+    normals: &'a [Vec3],
+    uv: &UvUnwrap,
+    parts: &[(&'a PolyMesh, Zone, &[f32])],
+    part_normals: &'a [Vec<Vec3>],
+) -> Vec<Surface<'a>> {
+    let replaced: Vec<Zone> = parts
+        .iter()
+        .filter(|&&(part, zone, _)| matches!(zone, Zone::Extremity(_)) && !part.skin.is_empty())
+        .map(|&(_, zone, _)| zone)
+        .collect();
+    let mut cut = vec![false; mesh.faces.len()];
+    for (face, &chart) in uv.chart_of_face.iter().enumerate() {
+        let zone = uv.charts.get(chart as usize).map(|chart| chart.zone);
+        if zone.is_some_and(|zone| replaced.contains(&zone))
+            && let Some(cut) = uv
+                .source_face
+                .get(face)
+                .and_then(|&source| cut.get_mut(source as usize))
+        {
+            *cut = true;
+        }
+    }
+    let mut silent = vec![false; mesh.vertex_count()];
+    for (face, _) in mesh.faces.iter().zip(&cut).filter(|&(_, &cut)| cut) {
+        for &vertex in face {
+            if let Some(silent) = silent.get_mut(vertex as usize) {
+                *silent = true;
+            }
+        }
+    }
+    let mut surfaces = vec![Surface {
+        positions: &mesh.positions,
+        normals,
+        faces: mesh
+            .faces
+            .iter()
+            .zip(&cut)
+            .filter(|&(_, &cut)| !cut)
+            .map(|(face, _)| face.as_slice())
+            .collect(),
+        silent,
+    }];
+    surfaces.extend(
+        parts
+            .iter()
+            .zip(part_normals)
+            .map(|((part, _, _), normals)| Surface {
+                positions: &part.positions,
+                normals,
+                faces: part.faces.iter().map(Vec::as_slice).collect(),
+                silent: Vec::new(),
+            }),
+    );
+    surfaces
+}
+
 /// Hands every triangle of one attached part to `visit`, using the
-/// coordinates it carries and its mouth channel, if it has one, and its
-/// stretch tensors if it should `measure`.
+/// coordinates it carries, its `normals`, its mouth channel, if it has one,
+/// and its stretch tensors if it should `measure`, and its `open` share of
+/// ambient light where it was measured.
 fn part_triangles(
     part: &PolyMesh,
+    normals: &[Vec3],
+    open: Option<&[f32]>,
     mouth: &[f32],
     size: u32,
     measure: bool,
     mut visit: impl FnMut(&Corners),
 ) {
-    if part.uvs.len() != part.positions.len() {
+    if part.uvs.len() != part.positions.len() || normals.len() != part.positions.len() {
         return;
     }
-    let normals = part.shading_normals();
+    let open = |vertex: u32| {
+        open.and_then(|open| open.get(vertex as usize))
+            .copied()
+            .unwrap_or(1.0)
+    };
     let creases = part.crease();
     let mouths = |vertex: u32| {
         if mouth.len() == part.positions.len() {
@@ -651,6 +792,7 @@ fn part_triangles(
                 creases: triangle.map(|v| creases[v as usize]),
                 mouths: triangle.map(mouths),
                 spreads: triangle.map(|v| spreads[v as usize]),
+                open: triangle.map(open),
             });
         }
     }
@@ -800,6 +942,9 @@ struct Corners {
     mouths: [f32; 3],
     /// The stretch tensors of [`spreads`].
     spreads: [Mat3; 3],
+    /// How much ambient light reaches each corner, from [`occlusion`]: `1`
+    /// where nothing was measured.
+    open: [f32; 3],
 }
 
 /// Fills every texel a triangle covers or touches - see [`COVER`] - and, where
@@ -823,9 +968,20 @@ struct Corners {
 /// was drawn first; before, the last drawn did, and where two charts or two
 /// folds of one chart lie within a texel of each other in the atlas it could
 /// be skin from anywhere else on the body.
+///
+/// **Of two triangles that tie, the [`Occlusion`] keeps the lighter** (#501).
+/// A welded hand's palm and back share their texels by design
+/// (`extremity::hand::planar_uvs`), so every texel of a hand is filled at
+/// least twice at the same rank, and the texel itself is the last drawn, as
+/// it always was. Its occlusion is not: taken from the last drawn too, it was
+/// the palm's in some places and the back's in others, and where the palm's
+/// rows and the back's fall a texel apart at a knuckle, the slivers between
+/// them read as dark lines across the fingers. The lighter of the two is the
+/// same whichever is drawn first, and never paints one side's shade onto the
+/// other.
 fn rasterize(
     geometry: &mut AtlasGeometry,
-    mut measured: Option<&mut Footprints>,
+    mut measured: Option<&mut (Footprints, Occlusion)>,
     ranks: &mut [u8],
     zone: Zone,
     part: bool,
@@ -838,6 +994,7 @@ fn rasterize(
         creases,
         mouths,
         spreads,
+        open,
     } = corners;
     let scale = Vec2::new(geometry.width as f32, geometry.height as f32);
     let pixels = uvs.map(|uv| uv * scale);
@@ -898,6 +1055,7 @@ fn rasterize(
             if geometry.texels[at].is_some() && rank > ranks[at] {
                 continue;
             }
+            let tied = geometry.texels[at].is_some() && rank == ranks[at];
             ranks[at] = rank;
 
             let normal = (normals[0] * weights.x + normals[1] * weights.y + normals[2] * weights.z)
@@ -911,7 +1069,16 @@ fn rasterize(
                 mouth: mouths[0] * weights.x + mouths[1] * weights.y + mouths[2] * weights.z,
                 zone,
             });
-            if let Some(measured) = measured.as_deref_mut().filter(|_| zone == Zone::Head) {
+            let Some((measured, occlusion)) = measured.as_deref_mut() else {
+                continue;
+            };
+            let share = open[0] * weights.x + open[1] * weights.y + open[2] * weights.z;
+            if tied {
+                occlusion.lighten(at, share);
+            } else {
+                occlusion.write(at, share);
+            }
+            if zone == Zone::Head {
                 // A part's texel reads no footprint, only that it is a part's.
                 if part {
                     measured.write_part(at);
@@ -961,8 +1128,12 @@ fn edge(a: Vec2, b: Vec2, c: Vec2) -> f32 {
 }
 
 /// Grows filled texels outward into the gutters, each with its [`Footprint`]
-/// or that a part drew it, where it is `measured`.
-fn dilate(geometry: &mut AtlasGeometry, mut measured: Option<&mut Footprints>, passes: u32) {
+/// or that a part drew it, and its [`Occlusion`], where it is `measured`.
+fn dilate(
+    geometry: &mut AtlasGeometry,
+    mut measured: Option<&mut (Footprints, Occlusion)>,
+    passes: u32,
+) {
     let (width, height) = (geometry.width as i64, geometry.height as i64);
 
     for _ in 0..passes {
@@ -990,18 +1161,20 @@ fn dilate(geometry: &mut AtlasGeometry, mut measured: Option<&mut Footprints>, p
                     });
                 if let Some((texel, there)) = found {
                     geometry.texels[here] = Some(texel);
-                    // Filled before this pass, so already what it ends as. The
-                    // head's texels only: nothing reads one elsewhere.
-                    if let Some(measured) =
-                        measured.as_deref_mut().filter(|_| texel.zone == Zone::Head)
-                    {
-                        if measured.on_a_part(there) {
-                            measured.write_part(here);
-                        } else if let Some(ellipse) = measured.ellipse(there) {
-                            measured.write_skin(here, ellipse);
+                    grew = true;
+                    // Filled before this pass, so already what it ends as.
+                    if let Some((measured, occlusion)) = measured.as_deref_mut() {
+                        occlusion.set(here, occlusion.byte(there));
+                        // The head's texels only: nothing reads a footprint
+                        // elsewhere.
+                        if texel.zone == Zone::Head {
+                            if measured.on_a_part(there) {
+                                measured.write_part(here);
+                            } else if let Some(ellipse) = measured.ellipse(there) {
+                                measured.write_skin(here, ellipse);
+                            }
                         }
                     }
-                    grew = true;
                 }
             }
         }
@@ -1097,7 +1270,7 @@ mod tests {
             height: 128,
             texels: vec![None; 128 * 128],
         };
-        let mut measured = Footprints::over(128, 128);
+        let mut measured = (Footprints::over(128, 128), Occlusion::over(128, 128));
         let normals = uv.gather(&mesh.vertex_normals());
         let positions = uv.gather(&mesh.positions);
         for (index, face) in uv.faces.iter().enumerate() {
@@ -1117,6 +1290,7 @@ mod tests {
                         creases: [0.0; 3],
                         mouths: [0.0; 3],
                         spreads: [Mat3::ZERO; 3],
+                        open: [1.0; 3],
                     },
                 );
             }
@@ -1158,7 +1332,7 @@ mod tests {
         let zones = skin::bind(&mesh, &rig, &SkinConfig::default()).zone_map(&mesh, &rig);
         let uv = unwrap(&mesh, &rig, &zones, &UvConfig::default());
         let size = 1024;
-        let (geometry, measured) = bake_measured(&mesh, &uv, &[], &[], size);
+        let (geometry, measured, _) = bake_measured(&mesh, &uv, &[], &[], size);
         // Kept for the head only: measured at #432 on the default head, 410 of
         // the atlas's 4096 tiles, 2.5 MB of footprints where one a texel was 24;
         // 396 on #469's chart, with which texels are a part's (#471) at 32
@@ -1284,7 +1458,7 @@ mod tests {
                 at.x = chart.rect.min.x + (at.x - chart.rect.min.x) * 0.5;
             }
         }
-        let (squeezed_geometry, squeezed_measured) =
+        let (squeezed_geometry, squeezed_measured, _) =
             bake_measured(&mesh, &squeezed, &[], &[], size);
         let (_, (mut coarse, mut fine)) = read(&squeezed_geometry, &squeezed_measured);
         let median = |all: &mut Vec<f32>| {

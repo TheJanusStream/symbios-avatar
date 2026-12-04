@@ -3,8 +3,9 @@
 
 Renders the default person at four complexions (I, III, V, VI: melanin 0, 0.4,
 0.75, 1) under six lights at two framings through Overlands' own render tool,
-draws the engine's albedo, occlusion and roughness passes beside them, and
-lays both out as labelled contact sheets with a manifest of every command.
+draws the engine's albedo, occlusion, baked occlusion and roughness passes
+beside them, and lays both out as labelled contact sheets with a manifest of
+every command.
 Steps #501-#504 rerun it after each change, under their own `--label`.
 
     python3 scripts/skin-matrix.py --build          # patched Overlands render + engine renderer
@@ -231,9 +232,11 @@ FRAMINGS = ["CLOSE", "GAME"]
 BENCH = 1500
 
 # The engine's passes, drawn by examples/render, each at --close head and the
-# albedo also of the whole body.
+# albedo also of the whole body. `baked` is the atlas's own occlusion, its ORM
+# red (#501), where `ao` is the renderer's.
 PASSES = [("albedo-head", ["--pass", "albedo", "--close", "head"]),
           ("ao-head", ["--pass", "ao", "--close", "head"]),
+          ("baked-head", ["--pass", "baked", "--close", "head"]),
           ("roughness-head", ["--pass", "roughness", "--close", "head"]),
           ("albedo-body", ["--pass", "albedo"])]
 

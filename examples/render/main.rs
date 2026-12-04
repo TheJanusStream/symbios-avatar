@@ -73,7 +73,7 @@
 //! cargo run --release --example render -- --head-size -1  # the head's own size axis
 //! cargo run --release --example render -- --mass 1 --fat 0.10  # heavy and lean: muscular
 //! cargo run --release --example render -- --age 80  # the age axis, 18 .. 80 years
-//! cargo run --release --example render -- --pass ao   # or normal, albedo, shadow, roughness
+//! cargo run --release --example render -- --pass ao   # or normal, albedo, shadow, roughness, baked (the atlas's ORM red, #501)
 //! cargo run --release --example render -- --pass wire --close head  # every triangle edge over the lit body (#308)
 //! cargo run --release --example render -- --quadruped
 //! cargo run --release --example render -- --quadruped --gallery 16   # 16 rolls side by side
