@@ -259,7 +259,10 @@ const FRECKLE_REACH: f32 = 0.75;
 /// chroma 21.7 to 14.4, written as (58, 31, 30). The pocket's occlusion is
 /// in the ORM's red (#501, 0.23 to 0.57 over the cavity), which Bevy applies
 /// to ambient light only, so the albedo still carries the darkness the
-/// pocket cannot cast under a direct light.
+/// pocket cannot cast under a direct light. bevy_symbios_avatar's skin
+/// material lays that red on direct light too since its #66, which darkens
+/// the open mouth further under a lamp; in its viewer, by day and under the
+/// lamp at complexions I and VI, it still reads as a mouth.
 ///
 /// Provenance: **derived** from #154's colour and the floor, and held to
 /// both by `the_mouth_s_cavity_sits_on_the_floor_at_its_old_hue_and_value`.
@@ -313,8 +316,10 @@ const MOUTH_CAVITY: Vec3 = Vec3::new(0.23, 0.124_757, super::shade::FLOOR_SRGB);
 /// it (`skinaudit`, #500's baseline; the body's 0.07% went to none too). At
 /// I the head skin's first percentile of red reads 228 with the lines in and
 /// the fold out, against 239 before #502 and 219 with both; its darkest red,
-/// the lines' cores, 194 against 236 and 181. Kept in the ORM map, which Bevy applies to ambient light alone, it
-/// still says where the face folds without painting it into the colour.
+/// the lines' cores, 194 against 236 and 181. Kept in the ORM map, which Bevy
+/// applies to ambient light alone and bevy_symbios_avatar's skin material to
+/// direct light as well (its #66), it still says where the face folds without
+/// painting it into the colour.
 const CREASE_INK: f32 = 0.30;
 
 /// What a body's skin looks like.
@@ -513,6 +518,31 @@ impl Default for Condition {
 /// Provenance: **tuned by render**, against the lean end of the body-fat
 /// sweep at a fixed light.
 const DEFINITION_INK: f32 = 0.55;
+/// The perceptual roughness of plain skin on the ORM map's green, before the
+/// zone, blood, hair, crease, definition and age terms and the face's shine
+/// ([`super::shine`]), which keeps a share of it (#511).
+///
+/// **Rougher than the research's base, by render.** The research gives about
+/// 0.45 to 0.55 (line 169), the researchers' inference anchored on Unreal's
+/// skin roughness of about 0.4, and this was 0.52 until #511. On the GPU
+/// lighting matrix deep skin read as polished bronze, and two diagnostic
+/// renders (on the 0.60 build, one with no reflection of the sky, one with no
+/// specular at all) traced it to specular alone: the sun's broad lobe across
+/// the lit side, 13 to 19% of the cheek patches' luma on VI under SIDE, and
+/// the sky's grey reflection on the shadowed side, 21.5% of the forehead
+/// patch's. With no specular the same face read as warm matte skin; on I and
+/// III specular was under 1% of the patches. Roughness reaches both parts: it
+/// spreads and dims the lobe, and Bevy's environment weight at a glance falls
+/// steeply with it (its polynomial `F_ab` at a cosine of 0.2 and an F0 of
+/// 0.028: 0.133 at 0.52, 0.084 at 0.60, 0.044 at 0.70). At 0.60 a lamp's
+/// highlights softened and the sheen in sunlight stayed. At 0.70 the bronze
+/// turns to a satin sheen on V and VI under SIDE and the spot lamp, I and III
+/// look as they did, and the shine's patches keep their shares of it, so the
+/// T-zone, the nose's tip and the lips stay the glossiest skin (`511-rough70`
+/// against `68-direct`). At the game's camera the face moves a few levels.
+///
+/// Provenance: **chosen by render** (#511).
+const SKIN_ROUGHNESS: f32 = 0.70;
 /// How much rougher the skin is under a crease line at its full mask (#504),
 /// on the ORM map's green: the #502 lines' own mask, which lies on the
 /// landmark creases (`texture::lines`).
@@ -1360,14 +1390,14 @@ pub(crate) fn paint_skin_measured(
         // them under painted hair - a brow on the T-zone is hair, not oil -
         // and inside the mouth, which is not skin. Exactly one, and so the
         // same byte, where no patch reaches.
-        let skin = 0.52 + roughness_bias(texel.zone)
+        let skin = SKIN_ROUGHNESS + roughness_bias(texel.zone)
             - blood * 0.12
             - DEFINITION_SHEEN * condition.definition * f32::from(defined(texel.zone))
             + AGE_DRY * condition.ageing;
         let inside = (texel.mouth / 0.05).clamp(0.0, 1.0);
         let gloss = shine.map_or(1.0, |shine| shine.scale(p));
         let gloss = gloss + (1.0 - gloss) * painted.max(inside);
-        let roughness = (0.52 + roughness_bias(texel.zone) - blood * 0.12
+        let roughness = (SKIN_ROUGHNESS + roughness_bias(texel.zone) - blood * 0.12
             + painted * 0.15
             + CREASE_ROUGH * line
             - DEFINITION_SHEEN * condition.definition * f32::from(defined(texel.zone))

@@ -85,7 +85,9 @@ const COINCIDENT: f32 = 1.0e-5;
 /// which Bevy applies to ambient light only, and sky light comes from above
 /// whatever the key light does (owner's decision (a), 2026-12-04). If renders
 /// show it reading as a painted top light, set this and [`SKY_HEIGHT`] to zero
-/// and the term is gone.
+/// and the term is gone. bevy_symbios_avatar's skin material lays ORM red on
+/// direct light as well since its #66, so a lamp from below now takes this
+/// share too; the lighting matrix's LAMP-BELOW shots showed nothing amiss.
 ///
 /// **Nothing facing sideways or up is darkened**, and nothing above the waist
 /// by [`SKY_HEIGHT`]: a first version darkened everything by its facing and its

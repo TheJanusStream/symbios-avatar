@@ -51,8 +51,9 @@ use crate::face::guides::{Gloss, Patches};
 /// 159 and 169) gives a base of about 0.45 to 0.55, the T-zone about 0.85 of
 /// it, the nose's tip and the lower lids 0.75 to 0.8 and the lips 0.7 to
 /// 0.75: the researchers' inference, anchored on Unreal's skin roughness of
-/// about 0.4 and a Daz lip multiplier of 0.75. The skin's base here is 0.52.
-/// #504 swept these against a stronger cut and a weaker one (0.75, 0.68,
+/// about 0.4 and a Daz lip multiplier of 0.75. The skin's base was 0.52 for
+/// the sweep below and is 0.70 since #511 (`SKIN_ROUGHNESS` in
+/// `texture/skin.rs`), which raised the patches with it. #504 swept these against a stronger cut and a weaker one (0.75, 0.68,
 /// 0.62, 0.70, from 1.4 to 1.7 times the cut, and 0.9, 0.85, 0.8, 0.85,
 /// about two thirds of it) in the CPU renderer with a Bevy-like GGX
 /// highlight, under a noon key and a front spot lamp, complexions I and VI. Under the lamp on VI's face the brightest
