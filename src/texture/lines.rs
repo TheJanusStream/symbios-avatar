@@ -38,6 +38,11 @@
 //! other line on the head's own skin - and never inside the mouth (the
 //! painter's check).
 //!
+//! **The same mask roughens the skin under a line** (#504), on the ORM map's
+//! green (`skin::CREASE_ROUGH`): with nothing to occlude specular light on
+//! WebGL2, a rougher crease at least spreads the glint it cannot remove. The
+//! map's occlusion and the normal map are untouched.
+//!
 //! Crate-private beside the bake's [`super::bake::Footprints`] and
 //! [`super::occlusion::Occlusion`]: built once a person, read only by the
 //! skin's painter, and no field on the public [`super::Texel`]. A texel's line
@@ -60,8 +65,9 @@ use crate::face::guides::{Guide, Kind};
 /// drawn on. Kept through #503's tone model, whose depth was tuned so a full
 /// core keeps about what it kept under #502 on the palest stop: 0.485 of
 /// its luminance against 0.48. On complexion VI the floor holds the core's
-/// value and it reads by hue instead, a CIE76 colour difference of 2.9 at a
-/// neutral undertone with its chroma kept, less at a cool one
+/// value near the colour's and it reads by hue and richness instead, a CIE76
+/// colour difference of 4.7 at a neutral undertone and 3.2 at the coolest,
+/// with its chroma kept, since #508 lifted the deep end (2.9 and 1.2 before)
 /// (`shade::tests::a_line_shows_on_the_deepest_complexion_by_hue_and_keeps_its_chroma`).
 /// The research's 10 to 25 percent value drop is a cavity's, a broad soft
 /// term; a line is narrow, and needs more to be seen at all. The GPU lighting

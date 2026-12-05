@@ -50,6 +50,9 @@ pub(crate) mod lines;
 mod lines_tests;
 pub(crate) mod occlusion;
 pub(crate) mod shade;
+pub(crate) mod shine;
+#[cfg(test)]
+mod shine_tests;
 pub mod skin;
 #[cfg(test)]
 mod tone_tests;

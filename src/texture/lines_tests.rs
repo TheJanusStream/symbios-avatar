@@ -418,24 +418,24 @@ fn placed(avatar: &Avatar) -> Vec<(PolyMesh, Zone, Vec<f32>)> {
 }
 
 #[test]
-fn the_lines_only_darken_the_albedo_and_take_nothing_under_the_floor() {
-    // **The ORM map, the roughness and the normal map are the same bytes
-    // with the lines or without them**, and the albedo only darkens, never
-    // into the floor: a channel the lines touch stays at sRGB 30 or above,
-    // and no texel gains a channel under it. A texel that changes is never
+fn the_lines_darken_the_albedo_roughen_the_skin_and_take_nothing_under_the_floor() {
+    // **The ORM map's occlusion and the normal map are the same bytes with
+    // the lines or without them**, the roughness only rises (#504), and the
+    // albedo only darkens, never into the floor: a channel the lines touch
+    // stays at sRGB 30 or above, and no texel gains a channel under it. A texel that changes is never
     // inside the mouth, and one an attached part drew is an ear's, near its
     // fold: never a lid. On the lightest complexion and on the deepest, whose
     // skin has the least headroom over the floor.
     for melanin in [0.0, 1.0] {
         let mut record = person();
         record.skin.melanin = melanin;
-        lines_only_darken(&record);
+        lines_darken_and_roughen(&record);
     }
 }
 
-/// [`the_lines_only_darken_the_albedo_and_take_nothing_under_the_floor`], on
-/// one record.
-fn lines_only_darken(record: &AvatarRecord) {
+/// [`the_lines_darken_the_albedo_roughen_the_skin_and_take_nothing_under_the_floor`],
+/// on one record.
+fn lines_darken_and_roughen(record: &AvatarRecord) {
     let (avatar, lines) = built(record);
     let parts = &avatar.parts;
     let placed = placed(&avatar);
@@ -453,6 +453,7 @@ fn lines_only_darken(record: &AvatarRecord) {
                 footprints: Some(&footprints),
                 occlusion: Some(&occlusion),
                 lines,
+                shine: None,
             },
             &avatar.rig,
             &record.skin,
@@ -461,8 +462,39 @@ fn lines_only_darken(record: &AvatarRecord) {
         )
     };
     let (with, without) = (paint(Some(&lines)), paint(None));
-    assert_eq!(with.roughness, without.roughness, "the ORM map moved");
     assert_eq!(with.normal, without.normal, "the normal map moved");
+    // The ORM map's red, blue and alpha hold; its green, the roughness, only
+    // rises under a line (`skin::CREASE_ROUGH`), never inside the mouth.
+    let mut roughened = 0usize;
+    for (index, (lined, bare)) in with
+        .roughness
+        .as_chunks::<4>()
+        .0
+        .iter()
+        .zip(without.roughness.as_chunks::<4>().0)
+        .enumerate()
+    {
+        assert_eq!(
+            [lined[0], lined[2], lined[3]],
+            [bare[0], bare[2], bare[3]],
+            "texel {index}: the ORM map's occlusion, blue or alpha moved"
+        );
+        assert!(
+            lined[1] >= bare[1],
+            "texel {index}: a line smoothed the skin from {} to {}",
+            bare[1],
+            lined[1]
+        );
+        if lined[1] != bare[1] {
+            roughened += 1;
+            let texel = geometry.texels[index].as_ref().expect("a painted texel");
+            assert!(
+                texel.mouth <= 0.05,
+                "texel {index} inside the mouth roughened"
+            );
+        }
+    }
+    assert!(roughened > 1000, "only {roughened} texels roughened");
 
     let ears: Vec<[Vec3; 2]> = lines
         .segments()

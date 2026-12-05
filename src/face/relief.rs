@@ -618,7 +618,7 @@ impl Face {
         // 18.2 mm above the eye line, where a brow ridge is about 20. A fraction
         // fitted against a frame that was 39% short does not survive that frame
         // being corrected; the millimetres do.
-        let rise = self.frame * (0.1394 + 0.0674 * weight);
+        let rise = self.brow_rise();
         let span = unit * 0.8536;
         let thick = self.frame * (0.0764 + 0.0360 * weight);
         let reach = unit * (0.1039 + 0.1336 * weight);
@@ -644,6 +644,12 @@ impl Face {
         let ends =
             smooth(((side + 1.15) / 0.35).min(1.0)) * smooth(((1.15 - side) / 0.35).min(1.0));
         reach * ledge * ends * smooth((2.60 - up.abs()) / 0.7)
+    }
+
+    /// How far above the eye line the brow's crest rides at the top of its
+    /// arch, in metres: see [`Self::brow`], which reads it.
+    fn brow_rise(&self) -> f32 {
+        self.frame * (0.1394 + 0.0674 * self.params.brow)
     }
 
     /// Two lips with a line between them, and the philtrum above.
@@ -841,7 +847,9 @@ const SULCUS: usize = 3;
 
 /// The landmark curves the relief carves, read off its own arithmetic for the
 /// painter's crease lines (#502): head-local `(x, y)` points, each with how
-/// much of its term the carve cuts there, `0..1`, as the line's weight.
+/// much of its term the carve cuts there, `0..1`, as the line's weight. And
+/// the landmarks the skin's shine is placed by (#504): the nose's root and
+/// tip, the brow's crest and the middle of each lip.
 ///
 /// Read here rather than re-derived where the lines are drawn, because a
 /// second copy of where the nose's wing runs is one that stays behind the day
@@ -862,6 +870,22 @@ pub(crate) struct Guides {
     /// The mouth's corner on the `+x` side, where the groove between the lips
     /// ends ([`GROOVE_END`]) on the dipping mouth line.
     pub(crate) corner: glam::Vec2,
+    /// The nose's root between the brows, on the midline: where
+    /// [`Face::nose`] begins (#504).
+    pub(crate) root: glam::Vec2,
+    /// The nose's tip on the midline: where its rise down its length peaks,
+    /// [`NOSE_RISE`]'s highest knot (#504).
+    pub(crate) tip: glam::Vec2,
+    /// The brow's crest over the `+x` pupil, where its arch stands within 2%
+    /// of its peak (at side 0.15) ([`Face::brow`]) (#504).
+    pub(crate) crest: glam::Vec2,
+    /// The middle of each lip, upper then lower, from the midline to the
+    /// mouth's corner on the `+x` side: [`LIPS`]' two lobes on the dipping
+    /// mouth line, weighted by the lobe's own taper across (#504).
+    pub(crate) lips: [Vec<(glam::Vec2, f32)>; 2],
+    /// How tall the lip stack is, from the mouth line to a lobe's centre, in
+    /// metres: the ruler [`LIPS`] is written in (#504).
+    pub(crate) plump: f32,
 }
 
 /// How many points [`guides`] samples each of its curves at: 1.5 to 3 mm
@@ -897,6 +921,27 @@ pub(crate) fn guides(canon: &Canon, params: &FaceParams) -> Guides {
         })
         .collect();
     let (widest, _) = NOSE_SPREAD[NOSE_SPREAD.len() - 1];
+    // The tip: the knot where the nose stands out farthest down its length.
+    let (tip, _) =
+        NOSE_RISE.iter().copied().fold(
+            (0.0, f32::MIN),
+            |best, knot| if knot.1 > best.1 { knot } else { best },
+        );
+    let lip = |term: usize| {
+        let (_, up, _, across_the_face) = LIPS[term];
+        (0..GUIDE_SAMPLES)
+            .map(|at| {
+                let across = at as f32 / last;
+                (
+                    glam::Vec2::new(
+                        across * face.mouth_half(),
+                        face.mouth_line_at(across) + up * face.plump,
+                    ),
+                    across_the_face.taper(across),
+                )
+            })
+            .collect()
+    };
     Guides {
         alar,
         sulcus,
@@ -905,8 +950,20 @@ pub(crate) fn guides(canon: &Canon, params: &FaceParams) -> Guides {
             face.mouth_half() * GROOVE_END,
             face.mouth_line_at(GROOVE_END),
         ),
+        root: glam::Vec2::new(0.0, face.nose_span().0),
+        tip: glam::Vec2::new(0.0, face.nose_height(tip)),
+        crest: glam::Vec2::new(
+            face.apart,
+            face.level + face.brow_rise() * ramp(&BROW_ARCH, 0.0),
+        ),
+        lips: [lip(UPPER_LIP), lip(LOWER_LIP)],
+        plump: face.plump,
     }
 }
+
+/// Which entries of [`LIPS`] are the upper and the lower lip's own lobes.
+const UPPER_LIP: usize = 1;
+const LOWER_LIP: usize = 0;
 
 /// How deep the crease at the wing of the nose is cut, as a share of the nose's
 /// own reach.

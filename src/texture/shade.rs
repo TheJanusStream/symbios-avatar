@@ -4,10 +4,11 @@
 //! non-metal's base colour inside sRGB 30 to 240 (Filament's tolerant range,
 //! the research's section 4): under the floor a texel reads as mud rather
 //! than shade, over the ceiling as a light source. The melanin ramp's deepest
-//! stop sits a hair above that floor in blue, (48, 39, 32), and before this
-//! module its palest stop sat over the ceiling in red, with every lift
-//! clamped at 255 (#503's baseline: red at 255 on 82% of complexion I's head
-//! skin, no variation left). So no term here moves a channel by a fixed share
+//! stop sat a hair above that floor in blue, (48, 39, 32), until #508 lifted
+//! it to the strict floor's luminance, and before this module its palest stop
+//! sat over the ceiling in red, with every lift clamped at 255 (#503's
+//! baseline: red at 255 on 82% of complexion I's head skin, no variation
+//! left). So no term here moves a channel by a fixed share
 //! of itself: every one moves it within the room the floor and the ceiling
 //! leave it.
 //!
@@ -44,23 +45,25 @@
 //! and blue the most, and on the deepest stop blue sat at that floor already,
 //! so the darkening came from red alone: at the lines' full share, 0.55,
 //! (48, 39, 32) went to (40, 34, 30), its saturation from 0.34 to 0.25, the
-//! grey "muddy" #503's done-when names. Here the deepest stop, (48.5, 39.3,
-//! 31.9) in sRGB units, goes to (48.5, 35.5, 30.9), which the painter writes
-//! as (48, 35, 30): saturation 0.34 to 0.36 and CIE76 chroma 7.1 to 7.6, a
-//! colour difference of 2.9.
+//! grey "muddy" #503's done-when names. Here that stop went to (48, 35, 30),
+//! saturation 0.34 to 0.36, a colour difference of 2.9. The deepest stop
+//! since #508, (59.2, 47.9, 38.9) in sRGB units, goes to (58.3, 40.4, 34.0),
+//! which the painter writes as (58, 40, 33): saturation 0.34 to 0.42 and
+//! CIE76 chroma 8.4 to 10.5, a colour difference of 4.7.
 //!
-//! **The deep end's limit.** On complexion VI the floor leaves a line a
-//! little over one L* unit of darkness (16.6 to 15.3) and the rest as a turn
-//! toward red (a* 2.9 to 5.3), a colour difference of 2.9 at a neutral
-//! undertone. A cool undertone has already turned the hue toward the red
-//! limit, so the line has less to turn: 2.6 at undertone -0.25, 2.1 at -0.5
-//! and 1.2 at -1, under the 2.3 a viewer notices side by side. A warm one
-//! turns its full 20 degrees but the floor caps the saturation, so the core
-//! keeps 0.93 of the colour's chroma at undertone 1. That is what the
-//! tolerant floor allows on the ramp as it stands; lifting the deep end,
-//! which would give VI's creases room, changes how every VI avatar looks and
-//! is the owner's call (#503's scope). The research expects deep skin's
-//! creases to read by roughness as much as by colour (#504).
+//! **The deep end.** On the ramp as #503 left it, the floor left complexion
+//! VI's line a little over one L* unit of darkness (16.6 to 15.3) and the
+//! rest as a turn toward red, a colour difference of 2.9 at a neutral
+//! undertone and 1.2 at undertone -1, where a cool hue has already turned
+//! toward the red limit: under the 2.3 a viewer notices side by side. #508
+//! (the owner's call) lifted the deepest stop, hue and saturation kept,
+//! until its luminance reached the strict floor, sRGB 50: the floor then
+//! leaves a line's dark end room to grow richer, and the line takes 2.6 L*
+//! units (20.8 to 18.2) and turns a* from 3.4 to 7.4, a colour difference of
+//! 4.7 at a neutral undertone, 3.2 at -1 and 3.9 at +1, with its core at
+//! least 1.06 times as chromatic as the colour at every undertone. The
+//! research expects deep skin's creases to read by roughness as much as by
+//! colour (#504).
 //!
 //! **[`pigment`] is the painter's own lerp, bounded.** A freckle mixes in
 //! sRGB toward the colour times a pigment's keep, as it did before #503, so
@@ -70,8 +73,9 @@
 //! darker before it is redder. The lerp ran blue to sRGB 16 on complexion
 //! VI; a per-channel share of the headroom (#503's builder) held the floor
 //! but greyed the spot, saturation 0.34 to 0.25. Under the floor's bound a
-//! full freckle on VI all but vanishes, a colour difference of 1.5, as
-//! freckles do on the deepest skin.
+//! full freckle on VI is the faintest on the ramp, a colour difference of
+//! 4.6 (1.5 before #508 lifted the deep end), as freckles are on the deepest
+//! skin.
 //!
 //! **[`shift_linear`] is signed, per channel.** A negative share darkens a
 //! channel by that share of its headroom over [`FLOOR`]. A positive one lifts
@@ -80,8 +84,8 @@
 //! never reaching it: the lift `d = share * x` is taken as `d * h / (d + h)`,
 //! with `h` the headroom under the ceiling, which is close to `d` while `d`
 //! is small against `h` and close to `h` while `h` is small against `d`. A
-//! lift by a share of the headroom alone took complexion VI's red from 48 to
-//! 87 at the mottle's full share, where the multiply moved it by 2; one
+//! lift by a share of the headroom alone took complexion VI's red, then 48,
+//! to 87 at the mottle's full share, where the multiply moved it by 2; one
 //! bounded by the smaller of the two (#503's builder) gave the default
 //! complexion's blush almost no red, because every channel over sRGB 176 has
 //! less headroom than itself. Nothing passes 240, and light skin keeps its
@@ -102,7 +106,8 @@ use glam::Vec3;
 /// decodes to 0.012983; 0.013 sits a hair above it, so a channel shaded down
 /// to the floor still encodes to 30 when the painter truncates it to a byte.
 /// The tolerant floor rather than the strict 50 because the melanin ramp's
-/// deepest stop sits under 50 in every channel but red (#503's scope).
+/// deepest stop sits under 50 in green and blue: #508 lifted it until its
+/// luminance, not its smallest channel, reached the strict floor.
 pub(crate) const FLOOR: f32 = 0.013;
 
 /// The albedo ceiling, in linear light: sRGB 240, Filament's upper bound for
@@ -127,10 +132,11 @@ pub(crate) const FLOOR_SRGB: f32 = 0.117_741_04;
 /// How far a dark end's hue turns toward red, in degrees.
 ///
 /// Provenance: **measured** against a target (#503), from 12: on complexion
-/// VI, where the floor leaves the dark end the colour's own value, the turn
-/// is all that draws a line, and at 12 the deepest stop's line core differed
-/// from it by a CIE76 colour difference of 1.8, under the 2.3 a viewer
-/// notices side by side; at 20 it is 2.9. Checked in the CPU close renders;
+/// VI as it then was, where the floor left the dark end the colour's own
+/// value, the turn was all that drew a line, and at 12 the deepest stop's
+/// line core differed from it by a CIE76 colour difference of 1.8, under the
+/// 2.3 a viewer notices side by side; at 20 it was 2.9, and on the deepest
+/// stop #508 lifted it is 4.7. Checked in the CPU close renders;
 /// the lit matrix judges it. A shade turns its hue in step with its share,
 /// so the palest stop's line core turns from 30 degrees to 19.
 pub(crate) const TURN: f32 = 20.0;
@@ -153,16 +159,18 @@ pub(crate) const RED_LIMIT: f32 = 6.0;
 /// linear light): a hue turned toward red at an unchanged saturation is a
 /// little greyer than that, so the turn alone made a warm shade a grey one.
 /// At 0.15 the default complexion's line core had chroma 16.2 against a plain
-/// shadow's 16.6 (#503's critic); at 0.4 it is 18.6, against #502's 22.0. The
-/// one exception is complexion VI at a warm undertone, where the floor caps
-/// the saturation (the module's docs).
+/// shadow's 16.6 (#503's critic); at 0.4 it is 18.6, against #502's 22.0.
+/// Before #508 lifted the deep end, complexion VI at a warm undertone fell
+/// short of a plain shadow by up to 0.3, the floor capping its saturation;
+/// since, no shade does.
 ///
 /// **The floor trades it for depth.** A dark end gives up depth where the
 /// floor bounds it ([`Yield::Depth`]), so on the deep middle of the ramp a
 /// richer end has its value held up sooner: the line core of melanin 0.7
 /// keeps 0.57 of its luminance, against 0.52 at 0.15. A core keeps 0.485 of
 /// the palest stop's luminance, dips to 0.43 on the middle of the ramp
-/// (melanin 0.5), and climbs from there to 0.89 at the deepest.
+/// (melanin 0.5), and climbs from there to 0.805 at the deepest (0.89 before
+/// #508 lifted the deep end).
 ///
 /// Provenance: **measured** against that target (#503), from 0.15: at 0.3
 /// the warm undertones of melanin 0 to 0.4 still fell under a plain shadow,
@@ -689,20 +697,15 @@ mod tests {
         // red at an unchanged saturation is a little greyer than a plain
         // shadow of the same luminance, so a shade must gain enough
         // saturation (`RICHER`) to stay at least as chromatic as that shadow,
-        // on every complexion at every share. The one exception is the
-        // deepest tone at a warm undertone, where the floor caps the
-        // saturation (the module's docs): held there to within 0.35.
+        // on every complexion at every share. Before #508 lifted the deep
+        // end, the deepest tone at a warm undertone needed a slack of 0.35
+        // here, the floor capping its saturation; none does now.
         for (melanin, undertone, tone) in complexions() {
             for share in [0.1f32, 0.3, crate::texture::lines::K_LINE, 0.8, 1.0] {
                 let shade = darken(tone, share);
                 let (got, plain) = (chroma(shade), chroma(plain_shadow(tone, shade)));
-                let slack = if melanin > 0.95 && undertone > 0.25 {
-                    0.35
-                } else {
-                    1e-3
-                };
                 assert!(
-                    got >= plain - slack,
+                    got >= plain - 1e-3,
                     "melanin {melanin}, undertone {undertone}, share {share}: \
                      chroma {got} against a plain shadow's {plain}"
                 );
@@ -831,15 +834,15 @@ mod tests {
         // #502's per-channel floor then drew it by taking red down alone,
         // greyer than the skin (saturation 0.34 to 0.25). Here the core must
         // differ from the deepest tone by a colour difference a viewer sees
-        // side by side, CIE76 2.5 (2.3 is the usual just-noticeable figure;
-        // the model gives 2.9 at a neutral undertone), with chroma no lower
-        // than the tone's.
+        // side by side, CIE76 3.0 (2.3 is the usual just-noticeable figure),
+        // with chroma no lower than the tone's, at every undertone.
         //
-        // **Where the floor leaves less** (the module's docs, #503's critic):
-        // a cool undertone has turned the hue toward the red limit already,
-        // so its line turns less, 1.2 at undertone -1; it must still show at
-        // all, 1.0. A warm one keeps at least 0.92 of the tone's chroma, the
-        // floor capping the saturation its turn would need.
+        // **What the floor leaves** (the module's docs): on the deep end
+        // #503 left, a cool undertone's line turned only toward the red
+        // limit, 1.2 at undertone -1, and a warm one kept 0.93 of its chroma.
+        // Since #508 lifted the deepest stop to the strict floor's luminance
+        // the model gives 3.2 at -1, 4.7 at a neutral undertone and 3.9 at
+        // +1, and at least 1.069 of the chroma.
         for undertone in [-1.0f32, -0.5, -0.25, 0.0, 0.25, 0.5, 1.0] {
             let deep = crate::texture::skin::SkinParams {
                 melanin: 1.0,
@@ -854,14 +857,12 @@ mod tests {
                 "undertone {undertone}: {deep} -> {core}: lab {before} -> {after}, \
                  delta E {difference}"
             );
-            let least = if undertone >= -0.25 { 2.5 } else { 1.0 };
             assert!(
-                difference >= least,
+                difference >= 3.0,
                 "undertone {undertone}: the deepest tone's line differs by {difference}"
             );
-            let keeps = if undertone <= 0.0 { 1.0 } else { 0.92 };
             assert!(
-                chroma(core) >= keeps * chroma(deep),
+                chroma(core) >= chroma(deep),
                 "undertone {undertone}: the deepest tone's line lost chroma: {} -> {}",
                 chroma(deep),
                 chroma(core)

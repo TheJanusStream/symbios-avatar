@@ -28,6 +28,11 @@
 //! the painter holds a texel's own normal against so that the far side of a
 //! fold, the inside of the mouth or a lid is not mistaken for the skin the
 //! curve lies on.
+//!
+//! **And the face's shine patches** (#504, [`patches`]): where the skin's
+//! painter lowers the roughness, read off the same build and found on the
+//! same surface - the nose's bridge and tip, the forehead over the brow's
+//! crest, the lips, the lower lids and the cheekbones.
 
 use glam::{Vec2, Vec3};
 
@@ -748,4 +753,266 @@ fn crossing(origin: Vec3, ray: Vec3, a: Vec3, b: Vec3, c: Vec3) -> Option<f32> {
     }
     let distance = two.dot(q) * inverse;
     (distance > 1e-7).then_some(distance)
+}
+
+/// Which of the face's shine patches a [`Patch`] is (#504): where the skin's
+/// painter makes the skin smoother, so the real lights place a highlight
+/// there (`texture::shine`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub(crate) enum Gloss {
+    /// The forehead and the nose's bridge: the T-zone.
+    Tzone,
+    /// The nose's tip.
+    Tip,
+    /// The lips.
+    Lips,
+    /// The lower lids.
+    Lids,
+    /// The cheekbones.
+    Cheeks,
+}
+
+impl Gloss {
+    /// Every kind, in the order the painter's factors are listed.
+    pub(crate) const ALL: [Self; 5] =
+        [Self::Tzone, Self::Tip, Self::Lips, Self::Lids, Self::Cheeks];
+}
+
+/// One point of a [`Patch`], in body space at rest.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct Spot {
+    /// Where it is, on the skin.
+    pub(crate) at: Vec3,
+    /// How much of the patch is laid here, `0..1`.
+    pub(crate) weight: f32,
+    /// How far round it the patch is laid at full strength, in metres.
+    pub(crate) core: f32,
+    /// How far past the core it fades to nothing, in metres.
+    pub(crate) falloff: f32,
+}
+
+/// One shine patch: a polyline on the skin, or a single point, on the `+x`
+/// half of the face and its midline, which the painter mirrors to the other
+/// half by folding the texel it asks about across [`Patches::middle`].
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct Patch {
+    /// What it is.
+    pub(crate) kind: Gloss,
+    /// Its points, in order along it.
+    pub(crate) spots: Vec<Spot>,
+}
+
+/// The face's shine patches and the plane they mirror across: see
+/// [`patches`].
+#[derive(Clone, Debug, Default, PartialEq)]
+pub(crate) struct Patches {
+    /// Every patch, kind by kind.
+    pub(crate) patches: Vec<Patch>,
+    /// The head's midline, `x` in body space.
+    pub(crate) middle: f32,
+}
+
+/// How far round the T-zone's line it is laid at full strength and then how
+/// far it fades, in eye-widths: down the nose's bridge, and over the
+/// forehead. Provenance: **chosen** (#504), from the anatomy the research
+/// names (the forehead and the bridge, lines 18 to 22): on the default face
+/// (an eye-width of 27.6 mm) the bridge's core is 2.8 mm and its fade
+/// 6.9 mm, so the patch stays on the bridge's ridge, whose half-width is
+/// 7.5 to 8 mm; the forehead's core is 9.7 mm and its fade 15 mm, so its
+/// band reaches from about 11 mm to 61 mm above the eye line, the brow's
+/// crest to the hairline. **Judged by render.**
+const TZONE_BRIDGE: (f32, f32) = (0.10, 0.25);
+/// See [`TZONE_BRIDGE`].
+const TZONE_BROW: (f32, f32) = (0.35, 0.55);
+
+/// How high over the eye line the forehead's band runs, in the brow crest's
+/// own rise above it: once more above the crest. Provenance: **chosen**
+/// (#504): 36 mm above the eye line on the default face, the middle of the
+/// forehead between the crest (18 mm) and the hairline.
+const TZONE_HEIGHT: f32 = 2.0;
+
+/// How many points the T-zone's line takes down the bridge, up the
+/// forehead's middle and across its band, each. Provenance: **chosen**: a
+/// chord between two cast points stands under a millimetre off the skin.
+const TZONE_SAMPLES: usize = 7;
+
+/// The nose's tip's core and fade, in eye-widths: 3.3 mm and 8.3 mm on the
+/// default face, about the lobule over the alar cartilages. Provenance:
+/// **chosen** (#504), **judged by render**.
+const TIP_REACH: (f32, f32) = (0.12, 0.30);
+
+/// Each lip's core and fade round its middle, in the lip stack's own height
+/// (the relief's `plump`, 13.7 mm on the default face): 2.7 mm and 4.8 mm,
+/// so a lip's patch fades out before the parting's groove, which the crease
+/// lines roughen instead, and runs a little past its vermilion border: by
+/// head height on the default face the upper patch stands at about 0.6 of
+/// its mask on its border and reaches about 2.5 mm onto the skin above it,
+/// the lower at about 0.9 and 3.7 mm onto the chin, less where the lip
+/// curves back. Provenance: **chosen** (#504), **judged by render**.
+const LIP_REACH: (f32, f32) = (0.20, 0.35);
+
+/// The lower lid's core and fade round its line, in eye-widths: 1.1 mm and
+/// 5 mm on the default face, the lid's own skin below its margin and no
+/// farther than the upper lid. Provenance: **chosen** (#504), **judged by
+/// render**.
+const LID_REACH: (f32, f32) = (0.04, 0.18);
+
+/// How far under the lower lid's margin its line runs, in radians of the
+/// eye's elevation: about 2 mm on the lid shell's outer face. Provenance:
+/// **chosen** (#504).
+const LID_BELOW: f32 = 0.15;
+
+/// Where the cheekbone's patch sits, in eye-widths out from the pupil and as
+/// a share of the way from the eye line down to the nose's wing; and its
+/// core and fade, in eye-widths: 7 mm out from the pupil, under the outer
+/// half of the eye and a little under halfway down to the wing, the malar
+/// eminence, with a core of 5.5 mm and a fade of 14 mm on the default face.
+/// Provenance: **chosen** (#504); the research names the cheekbones among
+/// the places that shine (line 3) and gives no number. The painter leaves
+/// the patch at a factor of one (`texture::shine::FACTOR`).
+const CHEEK_OUT: f32 = 0.25;
+/// See [`CHEEK_OUT`].
+const CHEEK_DOWN: f32 = 0.45;
+/// See [`CHEEK_OUT`].
+const CHEEK_REACH: (f32, f32) = (0.20, 0.50);
+
+/// The face's shine patches in body space (#504): the T-zone down the nose's
+/// bridge and over the forehead, the nose's tip, the middle of each lip, the
+/// lower lids and the cheekbones, each on the `+x` half and its midline.
+///
+/// **Read off the face build, never placed by hand**, as the crease lines
+/// are: the bridge runs from the relief's root to its tip, the forehead's
+/// band rides the brow's own crest, the lips follow the relief's two lobes
+/// on its dipping mouth line, the lids their own margin on the lid shell,
+/// and the cheekbone sits off the pupil and the nose's wing. Every point but
+/// the lids' is cast onto the built surface from in front; the lids' lie on
+/// the shell, which the head's skin closes over. Sizes are in the face's
+/// own rulers, so a patch is the same share of every face the sliders make.
+///
+/// Empty for a head with no surface near its joint to cast at.
+#[must_use]
+pub(crate) fn patches(face: &Face<'_>) -> Patches {
+    let head = &face.rig.joints[face.canon.head];
+    let centre = head.position;
+    let caster = Caster::of(face.body, centre, CAST_REACH * head.radius);
+    if caster.triangles.is_empty() {
+        return Patches::default();
+    }
+    let unit = face.canon.unit;
+    let relief = super::relief::guides(face.canon, face.params);
+    let far = 2.0 * CAST_REACH * head.radius;
+    let front = |local: Vec2| {
+        caster
+            .cast(
+                centre + Vec3::new(local.x, local.y, far * 0.5),
+                Vec3::NEG_Z,
+                far,
+                false,
+            )
+            .map(|(at, _)| at)
+    };
+    let spot = |at: Vec3, weight: f32, (core, falloff): (f32, f32)| Spot {
+        at,
+        weight,
+        core,
+        falloff,
+    };
+    let mut patches = Vec::new();
+    let mut add = |kind: Gloss, spots: Vec<Spot>| {
+        if !spots.is_empty() {
+            patches.push(Patch { kind, spots });
+        }
+    };
+
+    // The T-zone: up the bridge from the tip to the root, up the forehead's
+    // middle to its band, and out along the band over the pupil.
+    let (root, tip) = (relief.root, relief.tip);
+    let band = face.canon.level + TZONE_HEIGHT * (relief.crest.y - face.canon.level);
+    let last = (TZONE_SAMPLES - 1) as f32;
+    let narrow = (unit * TZONE_BRIDGE.0, unit * TZONE_BRIDGE.1);
+    let wide = (unit * TZONE_BROW.0, unit * TZONE_BROW.1);
+    let mut tzone = Vec::new();
+    for at in 0..TZONE_SAMPLES {
+        let along = at as f32 / last;
+        let local = Vec2::new(0.0, tip.y + (root.y - tip.y) * along);
+        tzone.extend(front(local).map(|at| spot(at, 1.0, narrow)));
+    }
+    for at in 1..TZONE_SAMPLES {
+        let along = at as f32 / last;
+        let local = Vec2::new(0.0, root.y + (band - root.y) * along);
+        let reach = (
+            narrow.0 + (wide.0 - narrow.0) * along,
+            narrow.1 + (wide.1 - narrow.1) * along,
+        );
+        tzone.extend(front(local).map(|at| spot(at, 1.0, reach)));
+    }
+    for at in 1..TZONE_SAMPLES {
+        let along = at as f32 / last;
+        let local = Vec2::new(relief.crest.x * along, band);
+        tzone.extend(front(local).map(|at| spot(at, 1.0, wide)));
+    }
+    add(Gloss::Tzone, tzone);
+
+    add(
+        Gloss::Tip,
+        front(tip)
+            .map(|at| spot(at, 1.0, (unit * TIP_REACH.0, unit * TIP_REACH.1)))
+            .into_iter()
+            .collect(),
+    );
+
+    // Each lip along its middle, weighted by its own taper to the corner.
+    let plump = relief.plump;
+    for lip in &relief.lips {
+        add(
+            Gloss::Lips,
+            lip.iter()
+                .filter_map(|&(local, weight)| {
+                    front(local)
+                        .map(|at| spot(at, weight, (plump * LIP_REACH.0, plump * LIP_REACH.1)))
+                })
+                .collect(),
+        );
+    }
+
+    // The lower lid, on the `+x` eye's shell, eased to nothing at the canthi
+    // where the two lids meet.
+    if let Some(eyes) = face.eyes {
+        let eye = &eyes.left;
+        let pivot = centre + eye.pivot;
+        let shell = eye.shell();
+        let canthus = Eye::canthus();
+        let reach = (unit * LID_REACH.0, unit * LID_REACH.1);
+        let spots = (0..LID_SAMPLES)
+            .map(|sample| {
+                let azimuth = canthus * (2.0 * sample as f32 / (LID_SAMPLES - 1) as f32 - 1.0);
+                let elevation = eye.lower_margin(azimuth, eyes.params.aperture) - LID_BELOW;
+                let (sin, cos) = azimuth.sin_cos();
+                let band = elevation.cos();
+                let toward = eye.rest * Vec3::new(sin * band, elevation.sin(), cos * band);
+                let weight = super::step(canthus, 0.6 * canthus, azimuth.abs());
+                spot(pivot + toward * shell, weight, reach)
+            })
+            .collect();
+        add(Gloss::Lids, spots);
+    }
+
+    // The cheekbone, under the outer half of the `+x` eye.
+    let level = face.canon.level;
+    let cheek = Vec2::new(
+        face.canon.apart + CHEEK_OUT * unit,
+        level + CHEEK_DOWN * (relief.wing.y - level),
+    );
+    add(
+        Gloss::Cheeks,
+        front(cheek)
+            .map(|at| spot(at, 1.0, (unit * CHEEK_REACH.0, unit * CHEEK_REACH.1)))
+            .into_iter()
+            .collect(),
+    );
+
+    Patches {
+        patches,
+        middle: centre.x,
+    }
 }

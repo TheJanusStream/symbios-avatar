@@ -123,6 +123,7 @@ fn out_of_range(record: &AvatarRecord) -> (usize, usize, usize, usize) {
             footprints: Some(&footprints),
             occlusion: Some(&occlusion),
             lines: drawn.as_ref(),
+            shine: None,
         },
         &avatar.rig,
         &record.skin,

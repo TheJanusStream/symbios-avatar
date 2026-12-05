@@ -34,6 +34,7 @@ use symbios_texture::normal::{BoundaryMode, height_to_normal};
 use super::bake::{AtlasGeometry, Footprint, Footprints};
 use super::lines::{K_LINE, Lines};
 use super::occlusion::Occlusion;
+use super::shine::Shine;
 use crate::hair::follicle::{Follicle, Follicles};
 use crate::hair::painted::PaintedHair;
 use crate::plan::{Composites, Zone};
@@ -87,9 +88,10 @@ pub struct PaintedLayer<'a> {
 /// `0.70` measured 0.52 and read as skin immediately.
 ///
 /// So the ends are lifted to 0.16 and 0.34, and the deepest value is raised
-/// from `0.16` to `0.19`. That is a deliberate move from a colorimetric scale
-/// toward the stylised semi-realistic target the project is aimed at, and it
-/// keeps everything the reference is actually being used for: the hue curve,
+/// from `0.16` to `0.19` (and to `0.232` since #508, below). That is a
+/// deliberate move from a colorimetric scale toward the stylised
+/// semi-realistic target the project is aimed at, and it keeps everything
+/// the reference is actually being used for: the hue curve,
 /// and saturation that *peaks* in the deep middle and falls away either side
 /// rather than climbing into the dark.
 ///
@@ -111,9 +113,26 @@ pub struct PaintedLayer<'a> {
 /// 0.940), so the ramp still runs dark. Their value is now the same, so from
 /// melanin 0 to 0.11 the tone darkens by luminance alone, green and blue
 /// falling under an unchanged red, which `the_ramp_runs_dark_monotonically`
-/// allows. Provenance: **derived**. The deep end stays where it is, inside
-/// the tolerant floor (blue 32): moving it changes every VI avatar and is the
-/// owner's call.
+/// allows. Provenance: **derived**.
+///
+/// **The deepest stop's luminance sits on the strict albedo floor** (#508,
+/// the owner's call). At (0.190, 0.154, 0.125), sRGB (48, 39, 32), its
+/// luminance was sRGB 41 and its blue a hair over the tolerant floor 30, so
+/// the shade terms had nothing to take: a crease line's core differed from it
+/// by a CIE76 colour difference of 2.9 at a neutral undertone and 1.2 at
+/// undertone -1, under the 2.3 a viewer notices. It is scaled by one factor,
+/// 1.2209, until its luminance is sRGB 50, the strict floor (Filament), so
+/// hue and saturation keep; the line's core now differs by 3.2 to 4.7 across
+/// the undertones. Stop 8 is scaled by 1.1290 to keep its place between
+/// stops 7 and 9, a quarter of the way up in value from stop 9 as before, so
+/// the last stretch of the slider still darkens. Deep skin goes from L* 16.6
+/// to 20.8, still under the measured albedo of the deepest skin, sRGB
+/// (85, 63, 39).
+/// Provenance: **derived** from that target, chosen by render among a lift
+/// to blue 40, to blue 50 and to the measured albedo (#503's evidence,
+/// `exports/skin-matrix/findings/503-tone/deep-*`): this one, within a unit
+/// of blue 40, is the largest that still reads as the deepest complexion
+/// rather than as V.
 pub(crate) const RAMP: [[f32; 3]; 10] = [
     [0.9412, 0.8657, 0.7902],
     [0.9412, 0.8560, 0.7718],
@@ -123,8 +142,8 @@ pub(crate) const RAMP: [[f32; 3]; 10] = [
     [0.630, 0.497, 0.340],
     [0.510, 0.362, 0.265],
     [0.380, 0.257, 0.205],
-    [0.240, 0.189, 0.149],
-    [0.190, 0.154, 0.125],
+    [0.2709, 0.2134, 0.1682],
+    [0.232, 0.188, 0.1526],
 ];
 
 /// How far each end of the undertone axis rotates the hue, in degrees.
@@ -186,9 +205,9 @@ const SUBDERMAL_TINT: Vec3 = Vec3::new(0.805, -0.22, -0.28);
 /// ([`super::shade::shift_linear`]), and red has 9 units under 240 on that
 /// complexion. So on the palest tones the field darkens a little on average,
 /// by 2.0 units of red on the default complexion and 4.2 on I, where red sits
-/// at the ceiling and only darkens. On complexion VI the lift is the share of
-/// the channel itself, 2.0 units of red against the multiply's 1.7, and the
-/// floor holds the darker half.
+/// at the ceiling and only darkens. On complexion VI (since #508) the lift is
+/// the share of the channel itself, 2.4 units of red against the multiply's
+/// 2.1, and the floor eases the darker half, 1.7 against 2.1.
 const MOTTLE: f32 = 0.079;
 
 /// How dark the body composition's share of a fold paints, as a share of the
@@ -201,8 +220,8 @@ const MOTTLE: f32 = 0.079;
 /// whole band, 0 to 0.25 (the most [`DEFINITION_INK`] and [`AGE_INK`]
 /// together can add, at a fold of two thirds), 18.6% at the top of it. It
 /// darkens toward a warmer, deeper tone rather than scaling the colour, and
-/// on complexion VI the floor leaves it 4% of the luminance where the
-/// multiply took 15%.
+/// on complexion VI the floor leaves it 6.4% of the luminance where the
+/// multiply took 15.6% (3.6% before #508 lifted the deep end).
 const K_BAND: f32 = 0.72;
 
 /// What a freckle keeps of each channel at its strongest, in sRGB, red,
@@ -214,9 +233,10 @@ const K_BAND: f32 = 0.72;
 /// ([`super::shade::pigment`]): on every tone where `colour * FRECKLE_KEEP`
 /// stays over sRGB 30 a freckle paints as before, and on the deepest it holds
 /// the floor and keeps its colour's saturation, where the lerp ran blue to
-/// sRGB 16 on complexion VI. There a full freckle all but vanishes, a CIE76
-/// colour difference of 1.5 (4.2 at melanin 0.9), as freckles do on the
-/// deepest skin.
+/// sRGB 16 on complexion VI. There a full freckle is the faintest on the
+/// ramp, a CIE76 colour difference of 4.6 (6.5 at melanin 0.9, 32 on the
+/// default complexion), as freckles are on the deepest skin; before #508
+/// lifted the deep end it all but vanished, at 1.5.
 const FRECKLE_KEEP: Vec3 = Vec3::new(0.62, 0.45, 0.34);
 
 /// How far toward [`FRECKLE_KEEP`]'s pigment a freckle's core goes.
@@ -249,9 +269,10 @@ const FRECKLE_REACH: f32 = 0.75;
 /// against the untouched upper skull.
 ///
 /// **And no longer in the albedo** (#502): the fold's share now darkens the
-/// ORM map's occlusion and smooths the roughness, and the colour only by
-/// what a body's composition adds on its band ([`DEFINITION_INK`],
-/// [`AGE_INK`]). The parting, the nostrils and the sockets it was kept for
+/// ORM map's occlusion, and the colour only by what a body's composition
+/// adds on its band ([`DEFINITION_INK`], [`AGE_INK`]). It smoothed the
+/// roughness as well until #504 gave the creases the lines' mask instead
+/// ([`CREASE_ROUGH`]). The parting, the nostrils and the sockets it was kept for
 /// have crisp lines of their own (`texture::lines`), and with them in, the
 /// fold's albedo share drew nothing a line does not draw better and kept
 /// both of its artifacts: compared by render (`--pass albedo` on the default
@@ -463,17 +484,55 @@ impl Default for Condition {
 /// Provenance: **tuned by render**, against the lean end of the body-fat
 /// sweep at a fixed light.
 const DEFINITION_INK: f32 = 0.55;
+/// How much rougher the skin is under a crease line at its full mask (#504),
+/// on the ORM map's green: the #502 lines' own mask, which lies on the
+/// landmark creases (`texture::lines`).
+///
+/// **Rougher, where it was smoother.** A crease was `0.05` of the fold
+/// measure smoother, for moisture held in it - at most 0.015 once the fold
+/// measure was held at [`CREASE_INK`] (0.023 at full definition and age),
+/// so it did next to nothing either way. The
+/// research argues the other way (lines 76, 105 and 170): WebGL2 has no
+/// specular occlusion, so a lamp's highlight and the environment's
+/// reflection stay at full strength inside a fold, and a rougher cavity at
+/// least spreads the glint it cannot remove; on deep skin, whose albedo has
+/// little room to darken, roughness carries the crease. The research gives
+/// +0.05 to +0.1 on a cavity mask.
+///
+/// **On the lines' mask, not the fold measure nor the macro occlusion**,
+/// judged by render (#504, the CPU renderer with a Bevy-like GGX highlight
+/// under a noon key and a front spot lamp, complexion VI). The fold measure
+/// at 0.08 drew the lower face's refinement rows as ladders in `--pass
+/// roughness`, the trap #502 met in the albedo. #501's occlusion at 0.30 cut
+/// the parting's corner glint the most (0.321 to 0.167 of linear specular
+/// under the lamp), but it is broad and the lips and the lower lids sit in
+/// it: it took the upper lip's highlight from 0.469 to 0.377 and gave the
+/// lower lids back 0.071 of the 0.088 their shine takes off (0.420 to 0.491,
+/// against 0.508 with no shine), undoing the very patches the shine lays.
+/// The lines' mask reaches the parting, the wings' creases, the fold, the
+/// crease under the lip, the lid's crease, the jaw's border and the ears'
+/// rims, and nothing the shine lays: at 0.10 the corner glint fell from
+/// 0.321 to 0.252 under the lamp and from 0.316 to 0.245 at noon, with the
+/// lips' highlights to the third decimal what they were. 0.05 kept 0.271
+/// and 0.264, 0.20 0.242 and 0.234: past 0.10 a doubling buys a hundredth.
+/// On the GPU lighting matrix (`504-roughness` against `508-deep`) no crease
+/// sparkles, close up or at the game's camera.
+///
+/// Provenance: **the research's range, its top end settled by render**.
+const CREASE_ROUGH: f32 = 0.10;
+
 /// How much less rough taut skin over a muscle belly is.
 ///
 /// Small: skin is skin, and this is the difference between a highlight that
 /// finds an edge and one that does not.
 ///
-/// **NOT judged by render, and it cannot be**: `examples/render` samples
-/// the albedo of this atlas and nothing else, so every roughness term in this
-/// file — `roughness_bias` included — has never
-/// been drawn. Sized instead against the span of the roughness axis it moves,
-/// which is 0.25 to 0.85, and left deliberately at a sixteenth of it until an
-/// instrument exists to look.
+/// **NOT judged by render yet.** This said it could not be: the render
+/// example once sampled the albedo of this atlas alone. Its lit shading has
+/// read the ORM map's green per texel since #45 and `--pass roughness` draws
+/// it, and #504 settled the face's shine and the crease's roughness on it, but
+/// nobody has swept this term. Sized instead against the span of the
+/// roughness axis it moves, which is 0.25 to 0.85, and left at a sixteenth of
+/// it until somebody looks.
 ///
 /// Provenance: **sized against the axis it moves**.
 const DEFINITION_SHEEN: f32 = 0.05;
@@ -514,7 +573,7 @@ const AGE_INK: f32 = 0.85;
 /// roughness axis in this painter spans 0.25 to 0.85, so this is about a
 /// twelfth of it end to end.
 ///
-/// **NOT judged by render** — see [`DEFINITION_SHEEN`].
+/// **NOT judged by render yet** - see [`DEFINITION_SHEEN`].
 ///
 /// Provenance: **looked up for the direction, sized against the axis it
 /// moves**.
@@ -865,6 +924,7 @@ pub(crate) fn paint_skin_with(
             footprints,
             occlusion,
             lines: None,
+            shine: None,
         },
         rig,
         params,
@@ -886,13 +946,19 @@ pub(crate) struct Measured<'a> {
     pub(crate) occlusion: Option<&'a Occlusion>,
     /// The face's crease lines (#502), darkened into the albedo toward the
     /// skin's dark end ([`super::shade::darken`]) before the painted hair
-    /// is laid, so a beard covers them. The albedo alone: the ORM map, the
-    /// roughness and the normal map are the same bytes with them or without.
+    /// is laid, so a beard covers them; and, since #504, rougher in the ORM
+    /// map's green by [`CREASE_ROUGH`] at their full mask. The ORM map's
+    /// occlusion and the normal map are the same bytes with them or without.
     pub(crate) lines: Option<&'a Lines>,
+    /// The face's shine (#504), which scales the skin's roughness down over
+    /// the T-zone, the nose's tip, the lips, the lower lids and the
+    /// cheekbones ([`Shine::scale`]). The roughness alone: the albedo, the
+    /// occlusion and the normal map are the same bytes with it or without.
+    pub(crate) shine: Option<&'a Shine>,
 }
 
-/// [`paint_skin_with`], with the face's crease lines as well (#502): see
-/// [`Measured`].
+/// [`paint_skin_with`], with the face's crease lines (#502) and its shine
+/// (#504) as well: see [`Measured`].
 #[must_use]
 pub(crate) fn paint_skin_measured(
     geometry: &AtlasGeometry,
@@ -906,6 +972,7 @@ pub(crate) fn paint_skin_measured(
         footprints,
         occlusion,
         lines,
+        shine,
     } = *measured;
     let count = geometry.texels.len();
     let mut albedo = vec![0u8; count * 4];
@@ -1015,7 +1082,8 @@ pub(crate) fn paint_skin_measured(
         // body's definition and an old one's folds (#165, #228), each tuned by
         // render on its own sweep and zero at a saturated fold by the band.
         // **The fold's own share left the albedo at #502** - see
-        // [`CREASE_INK`] - and stays in the occlusion and the roughness below.
+        // [`CREASE_INK`] - and stays in the occlusion below; the roughness
+        // takes the lines' mask instead (#504, [`CREASE_ROUGH`]).
         // Toward the skin's dark end, never under the floor (#503, see
         // [`K_BAND`]). Nothing to add on a body whose composition adds
         // nothing, whose colour keeps its bits.
@@ -1057,8 +1125,10 @@ pub(crate) fn paint_skin_measured(
         // across the curve: its footprint's - a disc one texel across, so
         // twice its reach - or, on an attached part the bake measured none
         // for, the steps to its neighbours ([`width_across`]).
-        if let Some(lines) = lines.filter(|_| texel.mouth <= 0.05) {
-            let mask = lines.mask(p, texel.normal, on_a_part, |across| {
+        // The same mask roughens the skin under the line (#504): see
+        // [`CREASE_ROUGH`].
+        let line = lines.filter(|_| texel.mouth <= 0.05).map_or(0.0, |lines| {
+            lines.mask(p, texel.normal, on_a_part, |across| {
                 let footprint = footprints.and_then(|all| all.get(index, texel.normal));
                 footprint.map_or_else(
                     || width_across(geometry, index, p, across),
@@ -1067,10 +1137,10 @@ pub(crate) fn paint_skin_measured(
                         2.0 * (major.dot(across).powi(2) + minor.dot(across).powi(2)).sqrt()
                     },
                 )
-            });
-            if mask > 0.0 {
-                colour = super::shade::darken(colour, K_LINE * mask);
-            }
+            })
+        });
+        if line > 0.0 {
+            colour = super::shade::darken(colour, K_LINE * line);
         }
 
         // **Painted hair, region by region** (#200). What used to be one
@@ -1251,12 +1321,28 @@ pub(crate) fn paint_skin_measured(
             + f64::from(striation + wrinkle) * 0.35
             + f64::from(painted) * f64::from(grain_bias(pore));
 
-        // Roughness: an oily face against calloused hands, plus creases holding
-        // moisture. Metallic is zero — skin is a dielectric.
-        let roughness = (0.52 + roughness_bias(texel.zone) - blood * 0.12 + painted * 0.15
-            - crease * 0.05
+        // Roughness: calloused hands, flushed skin a little smoother, hair
+        // standing out of it rougher, the face's creases rougher and its shine
+        // smoother (#504). Metallic is zero - skin is a dielectric.
+        //
+        // **The shine scales the skin's own roughness, not the hair's**: a
+        // texel keeps [`Shine::scale`] of its skin terms, eased back to all of
+        // them under painted hair - a brow on the T-zone is hair, not oil -
+        // and inside the mouth, which is not skin. Exactly one, and so the
+        // same byte, where no patch reaches.
+        let skin = 0.52 + roughness_bias(texel.zone)
+            - blood * 0.12
             - DEFINITION_SHEEN * condition.definition * f32::from(defined(texel.zone))
-            + AGE_DRY * condition.ageing)
+            + AGE_DRY * condition.ageing;
+        let inside = (texel.mouth / 0.05).clamp(0.0, 1.0);
+        let gloss = shine.map_or(1.0, |shine| shine.scale(p));
+        let gloss = gloss + (1.0 - gloss) * painted.max(inside);
+        let roughness = (0.52 + roughness_bias(texel.zone) - blood * 0.12
+            + painted * 0.15
+            + CREASE_ROUGH * line
+            - DEFINITION_SHEEN * condition.definition * f32::from(defined(texel.zone))
+            + AGE_DRY * condition.ageing
+            - (1.0 - gloss) * skin)
             .clamp(0.25, 0.85);
 
         let at = index * 4;
@@ -1636,10 +1722,15 @@ fn freckled(zone: Zone) -> bool {
 /// in `--pass ao`, present in the lit sheet — which leaves the specular
 /// response. Calloused knuckles, if they come back, come back as a smooth
 /// field, not as a zone constant.
+///
+/// **The head's own -0.08, an oily face, went the same way at #504**: a zone
+/// constant, it drew the head-to-neck boundary in `--pass roughness` as a
+/// step, jagged where the zones interleave down the neck. The face's shine is
+/// now a smooth field over the features that shine ([`Shine`]), and the rest
+/// of the head is skin like the neck under it.
 fn roughness_bias(zone: Zone) -> f32 {
     match zone {
         Zone::Extremity(_) | Zone::LowerLimb(_) => 0.06,
-        Zone::Head => -0.08,
         _ => 0.0,
     }
 }

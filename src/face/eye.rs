@@ -1254,6 +1254,21 @@ impl Eye {
         )
     }
 
+    /// Where the lower lid's margin sits at `azimuth` from the gaze, in
+    /// radians of elevation, on an eye whose lids rest at `aperture` (#504):
+    /// the edge the lid shell is built to, which the skin's shine on the
+    /// lower lid follows.
+    #[must_use]
+    pub(crate) fn lower_margin(&self, azimuth: f32, aperture: f32) -> f32 {
+        margin(
+            azimuth,
+            self.side,
+            aperture.clamp(0.0, 1.0),
+            false,
+            self.iris.opening(),
+        )
+    }
+
     /// How far the lid shells' outer surface stands off [`Eye::pivot`], in
     /// metres (#502): where the head's skin closes over a lid is where it
     /// crosses this sphere.

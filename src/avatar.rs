@@ -974,11 +974,14 @@ impl Avatar {
         // border, the ears - and found on the surface that was built. For a
         // person's skin only, as the footprints and the occlusion are: a beast
         // and a winged body carry no human face, and their coats no lines.
-        let lines = canon
+        // And the face's shine (#504): its patches read off the same face -
+        // the relief's nose, brow and lips, the lids' margins - and laid in
+        // the roughness alone.
+        let (lines, shine) = canon
             .as_ref()
             .filter(|_| !coated && rig.anatomy.human_head())
             .map(|canon| {
-                texture::lines::Lines::of(&face::guides::of(&face::guides::Face {
+                let face = face::guides::Face {
                     body: &body,
                     rig: &rig,
                     canon,
@@ -987,8 +990,13 @@ impl Avatar {
                     mouth: mouth.as_ref(),
                     eyes: eyes.as_ref(),
                     features: features.as_ref(),
-                }))
-            });
+                };
+                (
+                    texture::lines::Lines::of(&face::guides::of(&face)),
+                    texture::shine::Shine::of(&face::guides::patches(&face)),
+                )
+            })
+            .unzip();
         // A beast's palate (#367): the head's skin its shut jaw covers, which
         // an open one shows, tinted as the inside of a mouth. **By vertex,
         // not in the atlas**: the palate shares its chart with the cheek and
@@ -1104,6 +1112,7 @@ impl Avatar {
                     footprints: Some(&footprints),
                     occlusion: Some(&occlusion),
                     lines: lines.as_ref(),
+                    shine: shine.as_ref(),
                 },
                 &rig,
                 &complexion,
