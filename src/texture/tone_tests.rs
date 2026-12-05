@@ -49,8 +49,10 @@ fn no_skin_texel_leaves_the_albedo_range() {
     // channel**, at the palest complexion and at the deepest, on bodies that
     // each push a different term: the composition's band (old and lean), the
     // freckles, the blood at full blush, and the lines every person has. Skin as
-    // `examples/skinaudit` counts it: painted with no hair layer, and never
-    // inside the mouth, whose interior is a palette of its own.
+    // `examples/skinaudit` counts it: painted with no hair layer, the mouth's
+    // interior counted apart. That interior is a palette of its own, the
+    // cavity's dark and the teeth's ivory, and keeps to the same range since
+    // #507, whose cavity sat under the floor in green and blue.
     for (name, mut record) in bodies() {
         for melanin in [0.0, 1.0] {
             record.skin.melanin = melanin;
@@ -69,22 +71,52 @@ fn no_skin_texel_leaves_the_albedo_range() {
                     condition.definition
                 );
             }
-            let (under, over, counted, mouth) = out_of_range(&record);
+            let (skin, mouth) = out_of_range(&record);
             println!(
-                "{name} at melanin {melanin}: {counted} skin texels, {under} under {FLOOR}, \
-                 {over} over {CEILING}; {mouth} inside the mouth left out"
+                "{name} at melanin {melanin}: {} skin texels, {} under {FLOOR}, {} over \
+                 {CEILING}; {} inside the mouth, {} under, {} over",
+                skin.counted, skin.under, skin.over, mouth.counted, mouth.under, mouth.over
             );
-            assert!(counted > 100_000, "{name}: only {counted} skin texels");
-            assert!(mouth > 0, "{name}: no texel inside the mouth");
-            assert_eq!((under, over), (0, 0), "{name} at melanin {melanin}");
+            assert!(
+                skin.counted > 100_000,
+                "{name}: only {} skin texels",
+                skin.counted
+            );
+            assert!(mouth.counted > 0, "{name}: no texel inside the mouth");
+            assert_eq!(
+                (skin.under, skin.over),
+                (0, 0),
+                "{name} at melanin {melanin}"
+            );
+            assert_eq!(
+                (mouth.under, mouth.over),
+                (0, 0),
+                "{name} at melanin {melanin}, inside the mouth"
+            );
         }
     }
 }
 
-/// How many of `record`'s skin texels have a channel under the floor, how
-/// many one over the ceiling, how many were counted, and how many inside the
-/// mouth were left out.
-fn out_of_range(record: &AvatarRecord) -> (usize, usize, usize, usize) {
+/// How many texels were counted, how many have a channel under the floor and
+/// how many one over the ceiling.
+#[derive(Default)]
+struct Tally {
+    counted: usize,
+    under: usize,
+    over: usize,
+}
+
+impl Tally {
+    fn add(&mut self, rgb: &[u8]) {
+        self.counted += 1;
+        self.under += usize::from(rgb.iter().any(|&channel| channel < FLOOR));
+        self.over += usize::from(rgb.iter().any(|&channel| channel > CEILING));
+    }
+}
+
+/// `record`'s skin texels against the floor and the ceiling, and apart from
+/// them the texels inside its mouth.
+fn out_of_range(record: &AvatarRecord) -> (Tally, Tally) {
     let _ = lines::last();
     let avatar = Avatar::build(record).expect("a person builds");
     let drawn: Option<Lines> = lines::last();
@@ -104,7 +136,7 @@ fn out_of_range(record: &AvatarRecord) -> (usize, usize, usize, usize) {
         .collect();
     // The mouth's channel as the build bakes it (#154): the pocket's roof
     // and floor at one, the teeth at a half, so the painter paints its
-    // interior and the count below can leave it out.
+    // interior and the count below can tally it apart.
     let mut inside = vec![0.0f32; parts.body.vertex_count()];
     if let Some(mouth) = &parts.mouth {
         for &vertex in mouth.roof.iter().chain(&mouth.floor) {
@@ -130,16 +162,14 @@ fn out_of_range(record: &AvatarRecord) -> (usize, usize, usize, usize) {
         &Condition::of(&record.composites),
         None,
     );
-    let (mut under, mut over, mut counted, mut mouth) = (0, 0, 0, 0);
+    let (mut skin, mut mouth) = (Tally::default(), Tally::default());
     for (texel, rgba) in geometry.texels.iter().zip(map.albedo.as_chunks::<4>().0) {
         let Some(texel) = texel else { continue };
         if texel.mouth > 0.05 {
-            mouth += 1;
-            continue;
+            mouth.add(&rgba[..3]);
+        } else {
+            skin.add(&rgba[..3]);
         }
-        counted += 1;
-        under += usize::from(rgba[..3].iter().any(|&channel| channel < FLOOR));
-        over += usize::from(rgba[..3].iter().any(|&channel| channel > CEILING));
     }
-    (under, over, counted, mouth)
+    (skin, mouth)
 }

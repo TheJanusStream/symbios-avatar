@@ -245,6 +245,35 @@ const FRECKLE_KEEP: Vec3 = Vec3::new(0.62, 0.45, 0.34);
 /// the value.
 const FRECKLE_REACH: f32 = 0.75;
 
+/// The colour the mouth's cavity is painted, in sRGB: #154's dark red held to
+/// the albedo floor (#507).
+///
+/// #154 painted it (0.23, 0.08, 0.07), sRGB (58, 20, 17), a deep warm dark
+/// standing in for the depth a 13 mm pocket does not have; green and blue
+/// sat under the floor ([`super::shade::FLOOR_SRGB`], sRGB 30) on 56.71% of
+/// the mouth's 559 texels at every complexion. Here the floor bounds it as
+/// it bounds a pigment's end ([`super::shade::pigment`]): its saturation
+/// comes down until its smallest channel sits on the floor, from 0.696 to
+/// 0.488, and its hue (3.75 degrees) and its value (0.23) are kept. So it is
+/// as dark as it was by value and gives up richness: L* 12.5 to 15.7, CIE76
+/// chroma 21.7 to 14.4, written as (58, 31, 30). The pocket's occlusion is
+/// in the ORM's red (#501, 0.23 to 0.57 over the cavity), which Bevy applies
+/// to ambient light only, so the albedo still carries the darkness the
+/// pocket cannot cast under a direct light.
+///
+/// Provenance: **derived** from #154's colour and the floor, and held to
+/// both by `the_mouth_s_cavity_sits_on_the_floor_at_its_old_hue_and_value`.
+/// **Checked by render** (#507): the CPU renderer's open mouth at 20 degrees,
+/// complexions I and VI, a key from the side, in front and below, in a sweep
+/// that lit it as Bevy does (the baked occlusion on ambient light alone,
+/// none on direct light). The cavity renders 1.12 to 1.29 times as bright as
+/// before and, on VI under the lamp in front, 0.37 of the skin's luminance
+/// around the mouth, against 0.30. Kept saturated instead, with its value
+/// raised until it held the floor, (98, 34, 30), it rendered 1.8 to 3.1
+/// times as bright, 0.81 of VI's skin: a lit red wall filling the open
+/// mouth, the failure #156 fixed.
+const MOUTH_CAVITY: Vec3 = Vec3::new(0.23, 0.124_757, super::shade::FLOOR_SRGB);
+
 /// How much of a measured fold the painter is allowed to ink.
 ///
 /// [`crate::mesh::PolyMesh::crease`] saturates on anything tighter than 9 mm,
@@ -1257,9 +1286,11 @@ pub(crate) fn paint_skin_measured(
 
         // The mouth's interior (#154), keyed by the surgery's own channel
         // rather than by anything inferred: the cavity goes to a deep warm
-        // shadow — a mouth is blood over darkness — and the teeth ridge to an
-        // ivory that no complexion axis touches. The two ends of one scalar,
-        // so a texel between them blends gum-ward rather than banding.
+        // dark on the albedo floor (`MOUTH_CAVITY`, #507) and the teeth ridge
+        // to an ivory that no complexion axis touches. The two ends of one
+        // scalar, so a texel between them blends gum-ward rather than
+        // banding; both sit inside the albedo range, so a blend of them with
+        // skin inside it stays inside it.
         if texel.mouth > 0.05 {
             let toward = |edge: f32, width: f32| -> f32 {
                 let t = ((texel.mouth - edge) / width).clamp(0.0, 1.0);
@@ -1273,9 +1304,8 @@ pub(crate) fn paint_skin_measured(
             // the first centimetre.
             let cavity = toward(0.55, 0.18);
             let ridge = toward(0.15, 0.2) * (1.0 - cavity);
-            let dark = Vec3::new(0.23, 0.08, 0.07);
             let ivory = Vec3::new(0.87, 0.84, 0.74);
-            colour = colour.lerp(dark, cavity).lerp(ivory, ridge * 0.85);
+            colour = colour.lerp(MOUTH_CAVITY, cavity).lerp(ivory, ridge * 0.85);
         }
 
         // Micro-relief. Skin detail is mostly specular, so it belongs in the
@@ -1790,6 +1820,37 @@ mod tests {
         assert_eq!(map.roughness.len(), map.base_len());
         assert_eq!(map.normal.len(), map.base_len());
         assert!(map.emissive.is_none(), "skin does not glow");
+    }
+
+    #[test]
+    fn the_mouth_s_cavity_sits_on_the_floor_at_its_old_hue_and_value() {
+        // #507: #154's colour with its saturation cut until its smallest
+        // channel holds the albedo floor, and nothing else moved. The hue as
+        // a share of the red sector, (green - blue) / (red - blue).
+        let old = Vec3::new(0.23, 0.08, 0.07);
+        let hue = |colour: Vec3| (colour.y - colour.z) / (colour.x - colour.z);
+        assert_eq!(MOUTH_CAVITY.max_element(), old.max_element(), "the value");
+        assert!(
+            (hue(MOUTH_CAVITY) - hue(old)).abs() < 1e-5,
+            "the hue: {} against {}",
+            hue(MOUTH_CAVITY),
+            hue(old)
+        );
+        assert_eq!(
+            MOUTH_CAVITY.min_element(),
+            super::super::shade::FLOOR_SRGB,
+            "on the floor and no higher"
+        );
+        // What the painter writes, truncating to bytes: green and blue no
+        // longer under sRGB 30, red as it was.
+        let bytes = (MOUTH_CAVITY * 255.0)
+            .to_array()
+            .map(|channel| channel as u8);
+        assert_eq!(bytes, [58, 31, 30]);
+        assert_eq!(
+            (old * 255.0).to_array().map(|channel| channel as u8),
+            [58, 20, 17]
+        );
     }
 
     #[test]
