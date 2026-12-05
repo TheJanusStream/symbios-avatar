@@ -12,7 +12,7 @@
 //! it; writing only the ratchet would quietly bless whatever today happens to
 //! cost.
 
-use rand::SeedableRng;
+use rand::{Rng, SeedableRng};
 use rand_pcg::Pcg64Mcg;
 use symbios_avatar::face::{Canon, Skull};
 use symbios_avatar::hair::clump::{Bed, Sowing};
@@ -151,7 +151,9 @@ const BEAST_TRIANGLE_TARGET: usize = 29_800;
 /// to 3,306, six over, where 2,080 random legal records under the local libm
 /// grew at most exactly 3,300 (#489's critic). One percent of the ceiling; the
 /// product bound carries it, and a record that needs more is the tier's defect
-/// to fix, not this number's to grow (#492).
+/// to fix, not this number's to grow (#492). Held on a fixed random sample of
+/// mixed legal hair on every run, under both libms, by
+/// `the_tier_holds_a_sample_of_mixed_legal_hair_to_the_ceiling`.
 const TIER_SLACK: usize = 33;
 
 /// Draw calls a WebGL2-tier avatar may cost.
@@ -2219,18 +2221,24 @@ fn costed<T: Send>(
     records: &[(String, AvatarRecord)],
     cost: impl Fn(&str, &AvatarRecord) -> T + Sync,
 ) -> Vec<T> {
+    shared(records, |(at, record)| cost(at, record))
+}
+
+/// [`costed`]'s threads over anything: `each` of `items` on its own thread
+/// share, handed back in the order the items were given.
+fn shared<I: Sync, T: Send>(items: &[I], each: impl Fn(&I) -> T + Sync) -> Vec<T> {
     let threads = std::thread::available_parallelism().map_or(4, |n| n.get().min(8));
     let mut out: Vec<(usize, T)> = std::thread::scope(|scope| {
         let handles: Vec<_> = (0..threads)
             .map(|share| {
-                let cost = &cost;
+                let each = &each;
                 scope.spawn(move || {
-                    records
+                    items
                         .iter()
                         .enumerate()
                         .skip(share)
                         .step_by(threads)
-                        .map(|(index, (at, record))| (index, cost(at, record)))
+                        .map(|(index, item)| (index, each(item)))
                         .collect::<Vec<_>>()
                 })
             })
@@ -2628,6 +2636,183 @@ fn the_tier_bites_only_where_a_record_asks_for_more_than_the_budget_holds() {
     );
     ledger("a greedy bun on seed 42 long broad", &free);
     ledger("the same, squeezed to half", &squeezed);
+}
+
+/// A legal head of hair drawn at random, for the tier's guard (#492).
+///
+/// A scalp from `scalps`, and every other region grown in a style drawn from
+/// its catalogue - a bare region only asks the tier for less - each at the
+/// greediest cut with its droop drawn anywhere from 0 to 1, since droop is the
+/// one cut axis that is not monotone in what it costs (see [`GREEDY`]); and
+/// every hairline parameter at one of -1, -0.5, 0, 0.5 and 1, so the regions
+/// move as a record can move them. Drawn from the catalogues, so a style added
+/// to one is drawn here as well; a region added to the record has to be added
+/// here by hand.
+fn drawn(rng: &mut Pcg64Mcg, scalps: &[(String, ScalpStyle)]) -> HairRecord {
+    const STEPS: [f32; 5] = [-1.0, -0.5, 0.0, 0.5, 1.0];
+    fn any<T: Copy>(rng: &mut Pcg64Mcg, catalogue: &[(String, T)]) -> T {
+        catalogue[rng.random_range(0..catalogue.len())].1
+    }
+    let cut = |rng: &mut Pcg64Mcg| Cut {
+        droop: rng.random_range(0.0..=1.0),
+        ..GREEDY
+    };
+    let mut hair = HairRecord::default();
+    hair.scalp.style = any(rng, scalps);
+    hair.scalp.cut = cut(rng);
+    hair.brows.style = any(rng, &brow_catalogue());
+    hair.brows.cut = cut(rng);
+    hair.moustache.style = any(rng, &moustache_catalogue());
+    hair.moustache.cut = cut(rng);
+    hair.chin.style = any(rng, &chin_catalogue());
+    hair.chin.cut = cut(rng);
+    hair.flanks.style = any(rng, &flank_catalogue());
+    hair.flanks.cut = cut(rng);
+    let regions = &mut hair.regions;
+    for value in [
+        &mut regions.scalp.line,
+        &mut regions.scalp.temples,
+        &mut regions.scalp.nape,
+        &mut regions.brows.rise,
+        &mut regions.brows.apart,
+        &mut regions.brows.reach,
+        &mut regions.brows.arch,
+        &mut regions.moustache.width,
+        &mut regions.moustache.drop,
+        &mut regions.chin.width,
+        &mut regions.chin.under,
+        &mut regions.chin.rise,
+        &mut regions.flanks.cheek,
+        &mut regions.flanks.under,
+        &mut regions.flanks.sideburn,
+    ] {
+        *value = STEPS[rng.random_range(0..STEPS.len())];
+    }
+    hair.sanitize();
+    hair
+}
+
+#[test]
+fn the_tier_holds_a_sample_of_mixed_legal_hair_to_the_ceiling() {
+    // **The product bound's premise, sampled where it is tightest** (#492).
+    // The product corner is the dearest bald body plus `MAX_TRIANGLES` only
+    // while the tier holds every legal head of hair to that ceiling, and
+    // `tiered` stops after its scaling passes with no final clamp. What slows
+    // it is a shell: each pass scales every count and a shell roots none, so a
+    // helmet under dear beard cards comes down by the cards' share alone. The
+    // product test holds the two ends - every region solid on every swept
+    // body, and the dearest hair derived on the two dearest - and neither end
+    // is a mixed head: a helmet under card beards, a card scalp over solids, a
+    // hairline moved.
+    //
+    // So this grows a fixed random sample of them ([`drawn`]), #489's critic's
+    // probe made lean, on the critic's four bodies: the dearest bald bodies,
+    // where a head is largest. The critic drew 2,080 records there and none
+    // grew past 3,300 under the local libm while several grew exactly 3,300 -
+    // no headroom, which is why a new style or region owed that sample again,
+    // and why a sample now runs on every gate, under both libms. A head the
+    // tier leaves past the slack is the tier's defect to fix (#492: a final
+    // clamp, or more passes), not the slack's to grow.
+    //
+    // **Drawn in two kinds, by what each costs to grow.** A helmet scalp is a
+    // shell, where the tier is slowest, and grows in under a tenth of a second;
+    // a card scalp takes most of a second, and is where the gate's `--libm` run
+    // found the one head the tier left over (a crop and card beards beside
+    // sculpted flanks, tiered to 3,306). So helmets are drawn many times and
+    // card scalps a few. And only a head that asks past the ceiling is tiered:
+    // one that asks no more is left as it asked (`tiered` stops at once at or
+    // under the ceiling), and growing it twice would double the cost for
+    // nothing. Measured at #492: 11 of the 64 card scalps and 58 of the 480
+    // helmets ask past the ceiling, up to 5,580, and the tier leaves none past
+    // 3,300, 35 within one percent of it; 26 s alone on eight threads.
+    const HELMETS: usize = 120;
+    const CARDS: usize = 16;
+    let ceiling = symbios_avatar::hair::clump::MAX_TRIANGLES;
+    let at_frame = |frame: &str| {
+        corners()
+            .into_iter()
+            .find(|(name, _)| name.ends_with(&format!("frame {frame}")))
+            .map(|(name, corner)| (name, Some(corner)))
+            .expect("the composites pin a corner at every frame from -2 to +2")
+    };
+    let long_broad = [HEADS[1]];
+    let mut bodies = swept_over(&[2, 9, 42], &[at_frame("+0")], &long_broad, &|_| {});
+    bodies.extend(swept_over(&[13], &[at_frame("-2")], &long_broad, &|_| {}));
+    let heads = costed(&bodies, |at, record| {
+        Head::of_record(at.to_string(), record.clone())
+    });
+    let (helmets, cards): (Vec<_>, Vec<_>) =
+        scalp_catalogue().into_iter().partition(|(_, style)| {
+            matches!(
+                style,
+                ScalpStyle::Cap { .. }
+                    | ScalpStyle::SlickBack { .. }
+                    | ScalpStyle::Bell { .. }
+                    | ScalpStyle::Bun { .. }
+                    | ScalpStyle::Crest { .. }
+                    | ScalpStyle::Afro { .. }
+                    | ScalpStyle::Braids { .. }
+            )
+        });
+    // The card scalps first, so `shared` deals the dear draws out evenly.
+    let mut rng = Pcg64Mcg::seed_from_u64(492);
+    let mut sample: Vec<(&Head, HairRecord)> = Vec::new();
+    for (scalps, draws) in [(&cards, CARDS), (&helmets, HELMETS)] {
+        for draw in 0..draws * heads.len() {
+            sample.push((&heads[draw % heads.len()], drawn(&mut rng, scalps)));
+        }
+    }
+    let costs = shared(&sample, |(head, hair)| {
+        let asked = head.regrow_under(hair, usize::MAX).tris();
+        let grown = if asked > ceiling {
+            head.regrow(hair).tris()
+        } else {
+            asked
+        };
+        (asked, grown)
+    });
+    let split = CARDS * heads.len();
+    let mut tiered = [0, 0];
+    let mut close = 0;
+    let mut dearest = (0, 0, "");
+    for (draw, ((head, hair), &(asked, grown))) in sample.iter().zip(&costs).enumerate() {
+        assert!(
+            grown <= ceiling + TIER_SLACK,
+            "the tier left draw {draw} on {} at {grown} triangles, past the ceiling of {ceiling} \
+             and the tier's slack of {TIER_SLACK}; it asked {asked}: {hair:?}",
+            head.at
+        );
+        if asked > ceiling {
+            tiered[usize::from(draw >= split)] += 1;
+            close += usize::from(grown + ceiling / 100 >= ceiling);
+        }
+        if grown > dearest.0 {
+            dearest = (grown, asked, head.at.as_str());
+        }
+    }
+    let most = costs.iter().map(|&(asked, _)| asked).max().unwrap_or(0);
+    println!(
+        "the tier over {} sampled heads of hair: {} of {split} card scalps and {} of {} helmets \
+         asked past the ceiling of {ceiling}, the most {most}; {close} of them were left within \
+         one percent of it, the most {} on {} (asked {})",
+        sample.len(),
+        tiered[0],
+        tiered[1],
+        sample.len() - split,
+        dearest.0,
+        dearest.2,
+        dearest.1
+    );
+    // Liveness: a sample the tier never had to bite on would pass whatever the
+    // tier did.
+    assert!(
+        tiered[0] * 20 >= split && tiered[1] * 20 >= sample.len() - split,
+        "only {} of {split} card scalps and {} of {} helmets drawn ask past the ceiling of \
+         {ceiling}: the sample no longer reaches the tier",
+        tiered[0],
+        tiered[1],
+        sample.len() - split
+    );
 }
 
 #[test]

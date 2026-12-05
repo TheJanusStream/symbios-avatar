@@ -210,12 +210,18 @@ after `TIER_PASSES` scaling passes with no final clamp, and a shell it cannot
 thin slows it. #489's critic grew 2,080 random legal records on the dearest
 bodies - every helmet, card beards, droop 0 to 1, every region parameter at
 -1 to 1, asks up to 3,892 - and none grew past 3,300; several grew exactly
-3,300. There is no headroom, so a new style or region owes that sample again.
-And under CI's libm (the gate's `--libm` nudge, down one place) the hair
+3,300. And under CI's libm (the gate's `--libm` nudge, down one place) the hair
 derived on the dearest body grew 3,306, six over: the tier holds a head to the
 ceiling within `TIER_SLACK` (33, one percent, in `tests/budget.rs`), and the
-product bound must fit under the target with that slack on it - 33,459 at
-#489, 24,457 since milestone #16 re-based the target.
+product bound must fit under the target with that slack on it - 33,459 at the
+time of #489, 24,457 since milestone #16 re-based the target. There is no
+headroom, so since #492 a sample of the same kind runs on every gate, under
+both libms: `the_tier_holds_a_sample_of_mixed_legal_hair_to_the_ceiling` draws
+480 helmet heads and 64 card-scalp heads on the critic's four bodies, every
+region grown and every hairline parameter moved, and holds each to the ceiling
+within `TIER_SLACK` (at #492, 69 of them asked past it, up to 5,580, and none
+grew past 3,300). A style added to a catalogue is drawn there with the rest; a
+new region has to be added to the draw by hand.
 
 **A sweep of six seeds is six bodies, not the population.** The head's axes
 are pinned to their dear ends because a seed draws them timidly (#61), and the
