@@ -136,7 +136,13 @@ use symbios_avatar::{Archetype, Avatar, AvatarRecord, Vec3};
 /// hair ceiling and the slack on it that is 25,055, past 25,000. Set at
 /// 25,300, which spares 245, about the 237 the product bound had to spare
 /// after #514; hair is left 3,618 and spends 92 percent of it.
-const TRIANGLE_TARGET: usize = 25_300;
+///
+/// **25,300 -> 25,550 during the same re-mesh** (2026-12-06), by the same
+/// rule. The chin's turn drawn on twice the rows (#531) puts 264 more on the
+/// same corner, now **21,946**, and with the hair ceiling and the slack on it
+/// that is 25,319. Set at 25,550, which spares 231, about what it spared
+/// before; hair is left 3,604 and spends 93 percent of it.
+const TRIANGLE_TARGET: usize = 25_550;
 
 /// Triangles a WebGL2-tier beast may draw.
 ///
@@ -411,7 +417,13 @@ const MESH_TARGET: usize = 4;
 /// halved rows and its row through the anchor) adding 292 and its hair, which
 /// re-draws on a changed face, 24 fewer. Set at 24,200, the mark plus about
 /// the same libm cushion.
-const TRIANGLE_CEILING: usize = 24_200;
+///
+/// **24,200 -> 24,450 during the same re-mesh** (2026-12-06), by the same
+/// rule. The dearest corner is still seed 2 as rolled, lean thin tall at frame
+/// 0, at **24,242**: 272 over 23,970, the chin's turn drawn on twice the rows
+/// (#531) adding 264 to the body and its hair 8. Set at 24,450, the mark plus
+/// about the same libm cushion.
+const TRIANGLE_CEILING: usize = 24_450;
 
 /// Draw calls the crate currently costs.
 ///

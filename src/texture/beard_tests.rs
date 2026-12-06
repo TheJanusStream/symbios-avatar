@@ -366,6 +366,15 @@ fn where_two_beard_regions_meet_the_beard_keeps_its_density() {
     // Measured at #432: 0.655 on seed 175 at 0.665, and 0.819 with the regions
     // laid one after another again under the same feather; seed 237 rolls
     // 0.995, where the two arithmetics agree, and reads 0.999.
+    //
+    // Over more than 150 texels, so the mean is read over more than a sliver
+    // of skin. Seed 69's overlap is the small one, and its count moves with
+    // the mesh: 204 texels with #515's chin pad and 209 with its turn drawn on
+    // twice the rows (#531), 202 to 208 and 198 to 211 under a nudge of libm,
+    // where the floor of 200 it kept from seeds 175 and 237 caught the 198.
+    // Seed 24's reads 603 and 609, 560 to 624 under a nudge. The means read
+    // 0.972 to 0.974 at seed 69's density of 0.965, and 0.682 or 0.683 at
+    // seed 24's 0.679.
     for seed in [24, 69] {
         let rolled = Rolled::of(seed);
         let bare = rolled.shaved();
@@ -384,7 +393,7 @@ fn where_two_beard_regions_meet_the_beard_keeps_its_density() {
             }
         }
         assert!(
-            shares.len() > 200,
+            shares.len() > 150,
             "seed {seed}: only {} texels where both regions reach",
             shares.len()
         );

@@ -775,6 +775,67 @@ impl PolyMesh {
         self.refined(&quads, 0.0, Some(axis), Some(at))
     }
 
+    /// The faces of `selected` that [`PolyMesh::refine_along`] can halve
+    /// along `axis` without giving a face that already has more than four
+    /// corners another one: quads alone, and of those only the ones whose
+    /// neighbours across the two edges the halving cuts have four corners or
+    /// fewer.
+    ///
+    /// For a pass that halves the rows of a region a second time (#531,
+    /// `face::skull::shape_chin_pad`). A face that is not a quad cannot be
+    /// halved, only quartered, so a selection that leaves it out feeds it the
+    /// midpoint of every halved face beside it. One narrow face of the
+    /// default chin, 1.2 mm across with three extra corners on its sides
+    /// already, took two more and fanned from its corner into a 1.3 degree
+    /// sliver, which shaded as a notch where the pass bends the surface. Its
+    /// neighbours are left whole instead, and the midpoints beside them go to
+    /// quads, as their first extra corner.
+    #[must_use]
+    pub fn halvable_along(&self, selected: &[bool], axis: Vec3) -> Vec<bool> {
+        let Some(axis) = axis.try_normalize() else {
+            return vec![false; self.faces.len()];
+        };
+        let mut faces_at: HashMap<(u32, u32), Vec<usize>> = HashMap::new();
+        for (index, face) in self.faces.iter().enumerate() {
+            for (corner, &a) in face.iter().enumerate() {
+                let b = face[(corner + 1) % face.len()];
+                faces_at.entry(edge_key(a, b)).or_default().push(index);
+            }
+        }
+        self.faces
+            .iter()
+            .enumerate()
+            .map(|(index, face)| {
+                if !selected.get(index).copied().unwrap_or(false) || face.len() != 4 {
+                    return false;
+                }
+                let start = self.cut_start(face, axis);
+                [start, start + 2].into_iter().all(|corner| {
+                    let edge = edge_key(face[corner], face[(corner + 1) % 4]);
+                    faces_at.get(&edge).is_none_or(|beside| {
+                        beside.iter().all(|&other| self.faces[other].len() <= 4)
+                    })
+                })
+            })
+            .collect()
+    }
+
+    /// Which pair of opposite edges a quad's halving along the unit `axis`
+    /// cuts: `0` for edges 0-1 and 2-3, `1` for 1-2 and 3-0, whichever pair
+    /// runs closer to `axis`.
+    fn cut_start(&self, face: &[u32], axis: Vec3) -> usize {
+        let runs = |from: usize| {
+            let a = self.positions[face[from] as usize];
+            let b = self.positions[face[(from + 1) % 4] as usize];
+            (b - a).normalize_or_zero().dot(axis).abs()
+        };
+        if runs(0) + runs(2) >= runs(1) + runs(3) {
+            0
+        } else {
+            1
+        }
+    }
+
     /// All of the above: `round` is how much of the tangent-plane correction
     /// each new vertex takes, and zero is a plain midpoint; `along`, when
     /// given, halves each selected quad along that unit direction instead of
@@ -801,16 +862,7 @@ impl PolyMesh {
             if face.len() != 4 {
                 return None;
             }
-            let runs = |from: usize| {
-                let a = self.positions[face[from] as usize];
-                let b = self.positions[face[(from + 1) % 4] as usize];
-                (b - a).normalize_or_zero().dot(axis).abs()
-            };
-            Some(if runs(0) + runs(2) >= runs(1) + runs(3) {
-                0
-            } else {
-                1
-            })
+            Some(self.cut_start(face, axis))
         };
         // Measured on the mesh that arrives, once: the corners a new vertex is
         // lifted from are all original ones, and none of them moves.

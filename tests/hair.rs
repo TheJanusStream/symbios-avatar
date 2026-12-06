@@ -1010,10 +1010,12 @@ const JAWLINE_REACH: f32 = 0.004;
 /// point (at the menton, the menton, beside it and at the angle of the jaw),
 /// while the median held at 1.82 to 2.20 mm and no build had more than six
 /// points past 3 mm. With both, full flanks 0.7 and 1 read one point each too,
-/// 4.23 mm toward the chin. Held at none, the guard read which build drew the
-/// luckiest layout. One still fails the defect it was written for, two of 81
-/// points bare at the menton before the fix (#344), and a chin with its flanks
-/// shaved still reads most of the line bare.
+/// 4.23 mm toward the chin. With the chin's turn and pad (#515) none was past,
+/// and with the turn drawn on twice the rows (#531) one is again, 5.42 mm at
+/// the chin's front at full flanks 0 and 0.7. Held at none, the guard read
+/// which build drew the luckiest layout. One still fails the defect it was
+/// written for, two of 81 points bare at the menton before the fix (#344), and
+/// a chin with its flanks shaved still reads most of the line bare.
 const STRAY: usize = 1;
 
 #[test]
@@ -1064,12 +1066,13 @@ fn a_full_beard_draws_its_whole_jawline() {
 ///
 /// **Raised during that re-mesh (#515, 2026-12-06), until the milestone fits
 /// its guards to the agreed shape (#523).** A braid hangs from the chin, and
-/// with the chin's turn and pad the default head's braid at twist 0 reads 0.52
+/// with the chin's turn and pad the default head's braid at twist 0 read 0.52
 /// percent folded, none at 0.5 and 1, where before the pass it read none at
-/// all three. It is the rows the pass adds: without the rows it halves, or
-/// without its row through the anchor, it reads none again. The braid this was
-/// written for read 4 to 6 percent turned over as a ribbon and 9 to 11 as its
-/// first rope (#344), and one percent still fails both.
+/// all three. It was the rows the pass adds: without the rows it halves, or
+/// without its row through the anchor, it read none again, and with the turn
+/// drawn on twice the rows (#531) it reads none at all three. The braid this
+/// was written for read 4 to 6 percent turned over as a ribbon and 9 to 11 as
+/// its first rope (#344), and one percent still fails both.
 const BRAID_CREASED: f32 = 0.01;
 
 #[test]
@@ -3288,13 +3291,15 @@ fn a_sculpted_facial_solid_never_folds_over_itself() {
 ///
 /// **Raised during milestone #25's re-mesh (#515, 2026-12-06), until that
 /// milestone fits its guards to the agreed shape (#523).** On the chin's pad
-/// the sculpted chin at length 1 turns 150 degrees on the default body shut
+/// the sculpted chin at length 1 turned 150 degrees on the default body shut
 /// and 149 open, at its rim 25 mm either side of the midline and 15 mm above
 /// the chin's anchor, a little over the pad's fullest; before the pass its
 /// sharpest anywhere was 115. The rows the pass halves are what sharpen it:
-/// without them it reads 126, and without its row through the anchor still
-/// 150. A rim rather than a fold: the render shows the beard's top edge
-/// meeting the pad, and 154 still fails the folds this was written for.
+/// without them it read 126, and without its row through the anchor still
+/// 150. With the turn drawn on twice the rows (#531) its sharpest reads 147
+/// shut and 146 open. A rim rather than a fold: the render shows the beard's
+/// top edge meeting the pad, and 154 still fails the folds this was written
+/// for.
 const FACIAL_CREASE: f32 = -0.90;
 
 #[test]

@@ -2129,6 +2129,14 @@ const PAD_STEP: f32 = 0.0025;
 /// Provenance: **chosen**: 5 mm on the default head, the rounding's
 /// half-width, so the turn has rows to be rounded on.
 const PAD_ROWS: f32 = 0.05;
+/// How tall a face within [`PAD_ROUND`] of the anchor may be before
+/// [`shape_chin_pad`] halves it again, in head radii (#531).
+///
+/// Provenance: **chosen**: half of [`PAD_ROWS`]. With the rows about 4 mm
+/// apart the rounding's turn came out in a few rows' worth of bends, the
+/// anchor's own row taking 30 degrees of it on the default body, and that row
+/// read as a line in the normals.
+const PAD_TURN_ROWS: f32 = 0.025;
 
 /// One piece of a column's front in [`shape_chin_pad`]: the chord a plane of
 /// constant offset cuts from one of the chin's triangles, its lower end first,
@@ -2154,7 +2162,11 @@ type Segment = ((f32, f32), (f32, f32));
 ///    the shape the anchor was read off is exactly what it was. The turn of a
 ///    polygon profile can only be at one of its vertices. The rows go as far
 ///    as the work, `PAD_FAR` behind the midline's front, and the anchor's
-///    row over the chin's front alone, `PAD_NEAR` behind it.
+///    row over the chin's front alone, `PAD_NEAR` behind it. Within
+///    `PAD_ROUND` of the anchor, over the chin's front, the faces taller than
+///    `PAD_TURN_ROWS` are halved once more (#531), so the turn the rounding
+///    makes falls on twice the rows: the anchor's own row took 30 degrees of
+///    it on the default body, and takes 21.
 /// 2. The cut. Each column of constant offset is taken as a plane section of
 ///    the surface, and under the anchor nothing may stand in front of a line
 ///    `PAD_BEVEL` steeper than `GNATHION`'s lead through the column's
@@ -2346,6 +2358,21 @@ pub fn shape_chin_pad(mesh: &mut PolyMesh, rig: &Rig) {
         })
         .collect();
     *mesh = mesh.cut_along(&crossed, Vec3::Y, level);
+    // And the rows within a rounding width of the anchor halved once more
+    // (#531), so the turn the rounding makes there falls on twice the rows.
+    // Over the chin's front alone, like the row through the anchor, and only
+    // where no face beside the halving has extra corners already: one that
+    // does takes every midpoint along its side, and fans into slivers.
+    let finer: Vec<bool> = (0..mesh.face_count())
+        .map(|face| {
+            let (min, max) = span(mesh, face);
+            max > level - round
+                && min < level + round
+                && max - min > PAD_TURN_ROWS * radius
+                && fronting(mesh, face, PAD_NEAR * radius)
+        })
+        .collect();
+    *mesh = mesh.refine_along(&mesh.halvable_along(&finer, Vec3::Y), Vec3::Y);
     let near = nearby(mesh);
 
     // Each column's offset, how much of the work it gets, its section, and

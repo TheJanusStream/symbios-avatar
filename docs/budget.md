@@ -9,9 +9,9 @@ budget figures have a history of being true on the day and wrong within a week.
 
 | constant | value | where |
 | --- | --- | --- |
-| `TRIANGLE_TARGET` | 25,300 | `tests/budget.rs` - the number a person is judged by (WebGL2 tier); 25,000 until milestone #25's re-mesh (#515's chin pad, raised until #525 re-tightens it); 33,500 until milestone #16 banked Round B's savings (#308) |
+| `TRIANGLE_TARGET` | 25,550 | `tests/budget.rs` - the number a person is judged by (WebGL2 tier); 25,000 until milestone #25's re-mesh (#515's chin pad and #531's rows at its turn, raised until #525 re-tightens it); 33,500 until milestone #16 banked Round B's savings (#308) |
 | `BEAST_TRIANGLE_TARGET` | 29,800 | `tests/budget.rs` - a beast's own since milestone #16: the dearest bald beast with fur's 9,000 ceiling on it (29,452 swept, 29,608 over 300 rolls) and a cushion |
-| `TRIANGLE_CEILING` | 24,200 | `tests/budget.rs` - the ratchet: today's high-water mark (23,970 in milestone #25's re-mesh, #515, and 23,702 at #514, raised until #525 re-pins it; 23,428 at milestone #16; 32,452 at generation 12, #486), not a goal |
+| `TRIANGLE_CEILING` | 24,450 | `tests/budget.rs` - the ratchet: today's high-water mark (24,242 in milestone #25's re-mesh, #531, 23,970 at #515 and 23,702 at #514, raised until #525 re-pins it; 23,428 at milestone #16; 32,452 at generation 12, #486), not a goal |
 | `MESH_TARGET` / `MESH_CEILING` | 4 draws | `tests/budget.rs` - skin, hair, cloth, eye; each justified by a material the others cannot provide |
 | `hair::clump::MAX_TRIANGLES` | 3,340 | `src/hair/clump/mod.rs` - 3,300 until #514's chin shelf raised its floor (milestone #25, until #525 re-tightens it); what is left for hair once everything else is paid for, measured at the *dearest* body, not the default, and re-measured by a test rather than quoted; it also has a *floor*, the dearest head a re-roll can grow, which the tier must never trim; and since the tier holds every legal head of hair to it, the product corner is the dearest bald body plus it (#489) |
 
