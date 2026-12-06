@@ -95,11 +95,13 @@ fn main() {
         };
         let (throat, crown) = skull.throat_and_crown();
         println!(
-            "=== seed {seed}, femininity {femininity:+.1}: radius {:.4} m, throat {:.3} crown {:.3} radii, chin {:.4}",
+            "=== seed {seed}, femininity {femininity:+.1}: radius {:.4} m, throat {:.3} crown {:.3} radii, chin {:.4}, pogonion {:.4} ({:+.2} mm above the chin)",
             radius,
             throat / radius,
             crown / radius,
-            skull.chin() / radius
+            skull.chin() / radius,
+            skull.pogonion() / radius,
+            (skull.pogonion() - skull.chin()) * 1000.0
         );
 
         if rings {

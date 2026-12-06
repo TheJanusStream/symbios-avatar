@@ -1173,6 +1173,11 @@ enum Split {
 /// whose SHAPE needs the rows — a curve authored to turn inside that 4 mm — and
 /// not the rows on their own.
 ///
+/// #515's turn and pad are that shape, and they bring their own rows rather
+/// than a region: [`shape_chin_pad`] halves the faces it works on that are
+/// taller than [`PAD_ROWS`] and cuts one more row through its anchor, over the
+/// chin's front alone, where a band would ring the whole face.
+///
 /// **The seventh region is the NOSE'S DORSUM — the pass the note above
 /// could not justify for the chin, spent somewhere it shows — and it is aimed
 /// by arithmetic rather than by iteration.**
@@ -1835,9 +1840,10 @@ const SHELF_FAIR_PASSES: usize = 32;
 /// How far below the chin crest's plateau the shelf's fairing begins, and how
 /// far it takes to arrive, in profile heights.
 ///
-/// **Below the plateau, because the crest is a landmark.** [`Skull::chin`] is
-/// the middle of the first crest of the midline, and `Canon` hangs the whole
-/// feature frame from it. Begun a fiftieth ABOVE the crest, to round the
+/// **Below the plateau, because the crest is a landmark.** The middle of the
+/// first crest of the midline is where [`shape_chin_pad`] puts the chin's
+/// turn, which is [`Skull::chin`] (#515), and `Canon` hangs the whole feature
+/// frame from it. Begun a fiftieth ABOVE the crest, to round the
 /// chin's lower edge with the shelf, the fairing flattened the crest into a
 /// longer plateau and moved its middle up 5 to 8 mm on seeds 0, 7 and 21, and
 /// seed 21's chin fell to 1.0 mm ahead of its own lower lip against
@@ -1925,8 +1931,10 @@ pub fn shape_submental(mesh: &mut PolyMesh, rig: &Rig) {
     }
     let metres = |height: f32| height * stretch * radius;
 
-    // The chin's crest on the midline, read as `Skull::chin` reads it: the
-    // first prominence walking up from the throat.
+    // The chin's crest on the midline, read as `Skull::pogonion` reads it:
+    // the first prominence walking up from the throat. This runs before
+    // [`shape_chin_pad`] stands a pad above it, so the crest is still the
+    // chin's corner, which is where `Skull::chin` ends up (#515).
     let extents = mesh.face_extents();
     let Some((crest_lo, crest_hi)) = crest_span(
         |y| midline(mesh, &extents, centre, y),
@@ -2031,6 +2039,442 @@ pub fn shape_submental(mesh: &mut PolyMesh, rig: &Rig) {
         .collect();
     let around = super::neck::neighbours(mesh);
     super::neck::taubin(mesh, &around, &weight, SHELF_FAIR_PASSES);
+}
+
+/// How far either side of a height [`shape_chin_pad`] averages the chin's
+/// profile over to round its turn, in head radii (#515).
+///
+/// Provenance: **chosen**, a first value for the owner's render: 5 mm on the
+/// default head.
+const PAD_ROUND: f32 = 0.05;
+/// How much steeper than [`GNATHION`]'s lead [`shape_chin_pad`] cuts the chin
+/// back under its anchor, in radians: 15°.
+///
+/// Cut along the lead's own line, a flat facet under the anchor becomes a
+/// chamfer at the lead's angle. Every point of it leads equally, and the turn
+/// read off it lands wherever the rounding and the rows tip that tie: 2.25 mm
+/// high on seed 0 at femininity 1.8. Cut steeper, the anchor leads alone.
+///
+/// Provenance: **measured**, swept from 5° to 25° over the fifteen sweep
+/// seeds at femininity 0, 1, 1.8 and -2 and over the four relief heads. From
+/// 12° every chin read within 0.46 mm of the landmark the frame was tuned to,
+/// from 15° the relief heads' read exactly, and at 10° seed 29's read 0.9 mm
+/// low. The cut under a flat chin deepens with the angle, so the least of
+/// those.
+const PAD_BEVEL: f32 = std::f32::consts::PI / 12.0;
+
+/// How far forward [`shape_chin_pad`]'s pad stands at its fullest, in head
+/// radii.
+///
+/// Provenance: **chosen**, a first value for the owner's render: 5 mm on the
+/// default head.
+const PAD_PROUD: f32 = 0.05;
+/// How far above the chin's anchor the pad is fullest, in head radii.
+///
+/// Provenance: **from the issue**: #515 puts the chin's forward-most point 8
+/// to 12 mm above its anchor. Measured with the pad on, it reads 10.8 mm
+/// above on the default body and 7.2 to 15.7 mm over the sweep, the last on
+/// seed 2's 177 mm head; lower than the pad's fullest, since the face behind
+/// the pad recedes toward the lip.
+const PAD_RISE: f32 = 0.12;
+/// How far above that the pad has let go again, in head radii.
+///
+/// Provenance: **chosen**, as tall as the rise.
+const PAD_FALL: f32 = 0.12;
+
+/// How far off the midline [`shape_chin_pad`] works at full strength, in head
+/// radii.
+///
+/// Provenance: **chosen**, a first value for the owner's render.
+const PAD_FULL: f32 = 0.10;
+/// How far off the midline it has let go, in head radii.
+///
+/// Provenance: **chosen**, a first value for the owner's render.
+const PAD_OUT: f32 = 0.30;
+
+/// How far behind the chin's front on the midline, at its own height, a vertex
+/// still takes all of [`shape_chin_pad`]'s work, in head radii. The row the
+/// pass cuts through its anchor reaches as far: over the chin's front alone.
+///
+/// Provenance: **chosen**: 10 mm on the default head, so the chin's front
+/// takes all of the work wherever the pass is at full strength. Out to
+/// [`PAD_FULL`] it stands at most 4.5 mm behind the midline's on the default
+/// body and at femininity -1, 1 and 1.8, and 11 mm on seed 2's 177 mm head at
+/// 1.8, where this is 18 mm.
+const PAD_NEAR: f32 = 0.10;
+/// How far behind it a vertex takes none of it, in head radii. The rows the
+/// pass halves reach as far, which is as far as the work does.
+///
+/// Provenance: **chosen**: 26 mm on the default head, short of the jaw's side
+/// wall. A column that runs off the chin reads the wall as its front, and at
+/// the anchor's height that stands 52 mm behind the midline's front 21 mm out
+/// at femininity 1 and 66.5 mm 26 mm out on the default body.
+const PAD_FAR: f32 = 0.25;
+
+/// How many columns [`shape_chin_pad`] measures the chin in, out to
+/// [`PAD_OUT`].
+///
+/// Provenance: **chosen**: 5 mm apart on the default head, as fine as the
+/// face's columns there.
+const PAD_COLUMNS: usize = 7;
+/// How finely it samples each column's profile, in head radii.
+///
+/// Provenance: **chosen**: a quarter of a millimetre on the default head,
+/// finer than any row the pass works on.
+const PAD_STEP: f32 = 0.0025;
+
+/// How tall a face in the chin's region may be before [`shape_chin_pad`]
+/// halves it, in head radii.
+///
+/// Provenance: **chosen**: 5 mm on the default head, the rounding's
+/// half-width, so the turn has rows to be rounded on.
+const PAD_ROWS: f32 = 0.05;
+
+/// One piece of a column's front in [`shape_chin_pad`]: the chord a plane of
+/// constant offset cuts from one of the chin's triangles, its lower end first,
+/// each end a (height, reach) pair about the head's joint.
+type Segment = ((f32, f32), (f32, f32));
+
+/// Rounds the chin's turn and gives it a front pad, on the finished column
+/// (#515).
+///
+/// Last of the head's shaping, after [`shape_submental`]: nothing after it
+/// smooths the chin, so the turn and the pad are what ships.
+///
+/// **The anchor is the landmark the frame was tuned to, and the turn is put
+/// on it.** Before the pad, the chin's first prominence above the throat is
+/// where `Skull::chin` used to be read, and the canon, the beard's border,
+/// the jaw's weights and the head's height all hang from it. With a pad
+/// standing above it that crest moves up to the pad, so `Skull::chin` is read
+/// as the turn instead (`chin_of`), and this pass makes the turn land on
+/// the anchor:
+///
+/// 1. Rows. Faces in the heights moved taller than `PAD_ROWS` are halved,
+///    and a row is cut through the anchor itself, both on their chords, so
+///    the shape the anchor was read off is exactly what it was. The turn of a
+///    polygon profile can only be at one of its vertices. The rows go as far
+///    as the work, `PAD_FAR` behind the midline's front, and the anchor's
+///    row over the chin's front alone, `PAD_NEAR` behind it.
+/// 2. The cut. Each column of constant offset is taken as a plane section of
+///    the surface, and under the anchor nothing may stand in front of a line
+///    `PAD_BEVEL` steeper than `GNATHION`'s lead through the column's
+///    reach there. On a chin whose front met its underside at a corner the
+///    anchor is on that corner, and the cut takes only its tip; on one whose
+///    front was a flat facet with the anchor high on it, the facet below the
+///    anchor goes.
+/// 3. The rounding. Each profile is averaged over a triangular window
+///    `PAD_ROUND` either side of each height, which rounds the corner the
+///    cut left and leaves a straight run alone. With the cut, the default
+///    sweep's chins go back 1.6 to 6 mm just under the anchor, most by 2 to 3,
+///    and a flat chin's facet up to 6.5 mm at its old corner on seed 29 at
+///    femininity 1.84 and 13 mm on seed 0 at 1.8.
+/// 4. The pad: forward by `PAD_PROUD` at `PAD_RISE` above the anchor,
+///    nothing at the anchor and nothing `PAD_FALL` above that.
+/// 5. The hold: a tilt odd about the anchor puts the midline's slope there
+///    back on the lead's, which the rounding moved.
+///
+/// The work reaches from two windows under the chin's turn as it stood (on a
+/// flat chin that is the facet's foot, well under the anchor) to where the pad
+/// has let go. It fades out off the midline between `PAD_FULL` and
+/// `PAD_OUT`, and behind the midline's front at each height between
+/// `PAD_NEAR` and `PAD_FAR`: an outer column runs off the chin onto the
+/// jaw's side wall and reads the wall as its front, and the wall is not the
+/// chin's to move. Only `z` moves, so every vertex keeps its height.
+///
+/// Does nothing to a head that is not a person's, nor to one whose midline
+/// has no chin to anchor to, nor to one whose front a column cannot cut.
+pub fn shape_chin_pad(mesh: &mut PolyMesh, rig: &Rig) {
+    if !rig.anatomy.human_head() {
+        return;
+    }
+    let Some(&head) = rig.in_zone(Zone::Head).first() else {
+        return;
+    };
+    let centre = rig.joints[head].position;
+    let radius = rig.joints[head].radius;
+    if radius <= f32::EPSILON {
+        return;
+    }
+    // The anchor: the chin's forward-most point as it stands before the pad,
+    // read by [`chin_of`] over the window [`Skull::measure`] gives it, which
+    // is where `Skull::chin` was read before the pad, the landmark the frame
+    // was tuned to. Not [`crest_span`] from [`JUNCTION`] as
+    // [`shape_submental`] reads it: that runs before the shelf, and the shelf
+    // can leave a crest of the throat under the chin for a search from that
+    // low to find. The turn under it, read the same way, is where the chin's
+    // corner is: at the anchor on most chins, at a flat facet's foot on a few.
+    // A head with no crest gets no pad.
+    let Some(skull) = Skull::measure(mesh, rig) else {
+        return;
+    };
+    let Some((turn, anchor)) = chin_of(mesh, rig, head, skull.throat_and_crown().0) else {
+        return;
+    };
+    let round = PAD_ROUND * radius;
+    // The heights moved, about the joint: from two averaging widths under the
+    // turn, so a flat facet's foot is cut back with the rest of it, up to
+    // where the pad has let go. Sampled a width further either way, so every
+    // average inside is taken over a whole window.
+    let (low, high) = (
+        turn.min(anchor) - 2.0 * round,
+        anchor + (PAD_RISE + PAD_FALL) * radius,
+    );
+    let step = PAD_STEP * radius;
+    let first = low - round;
+    let count = ((high + round - first) / step).ceil() as usize + 1;
+    let half = ((round / step).round() as usize).max(1);
+    let out = PAD_OUT * radius;
+
+    let last = first + (count - 1) as f32 * step;
+
+    // The faces the chin's front can be on: in front of the joint and inside
+    // the box the columns cut, with a step to spare at either end.
+    let nearby = |mesh: &PolyMesh| -> Vec<usize> {
+        mesh.face_extents()
+            .iter()
+            .enumerate()
+            .filter(|(_, (min, max))| {
+                max.z > centre.z
+                    && min.x <= centre.x + out
+                    && max.x >= centre.x - out
+                    && min.y <= centre.y + last + step
+                    && max.y >= centre.y + first - step
+            })
+            .map(|(face, _)| face)
+            .collect()
+    };
+    // One column's front: the segments the plane at `across` cuts from those
+    // faces' triangles, as (height, reach) pairs about the joint, lowest end
+    // first. A plane section is exact where a bisection is not, and it costs
+    // one pass over a few hundred faces where a profile bisected at this step
+    // would cut a column from the whole body a thousand times.
+    let slice = |mesh: &PolyMesh, near: &[usize], across: f32| {
+        let mut segments: Vec<Segment> = Vec::new();
+        for &face in near {
+            for triangle in crate::mesh::fan(&mesh.positions, &mesh.faces[face]) {
+                let corners = triangle.map(|corner| mesh.positions[corner as usize] - centre);
+                let mut cut: Vec<(f32, f32)> = Vec::with_capacity(3);
+                for edge in 0..3 {
+                    let (a, b) = (corners[edge], corners[(edge + 1) % 3]);
+                    let (from, to) = (a.x - across, b.x - across);
+                    if from == 0.0 {
+                        cut.push((a.y, a.z));
+                    }
+                    if from * to < 0.0 {
+                        let t = from / (from - to);
+                        cut.push((a.y + (b.y - a.y) * t, a.z + (b.z - a.z) * t));
+                    }
+                }
+                let lowest = cut.iter().copied().min_by(|p, q| p.0.total_cmp(&q.0));
+                let highest = cut.iter().copied().max_by(|p, q| p.0.total_cmp(&q.0));
+                if let (true, Some(lowest), Some(highest)) = (cut.len() >= 2, lowest, highest) {
+                    segments.push((lowest, highest));
+                }
+            }
+        }
+        segments
+    };
+    // The column's forward-most reach at a height, read off its segments.
+    let front = |segments: &[Segment], y: f32| -> Option<f32> {
+        segments
+            .iter()
+            .filter(|(lowest, highest)| lowest.0 <= y && y <= highest.0)
+            .map(|(lowest, highest)| {
+                let rise = highest.0 - lowest.0;
+                if rise <= f32::EPSILON {
+                    lowest.1.max(highest.1)
+                } else {
+                    lowest.1 + (highest.1 - lowest.1) * (y - lowest.0) / rise
+                }
+            })
+            .reduce(f32::max)
+    };
+
+    // A face's lowest and highest corner, and whether it is on the chin's
+    // front: in front of the joint, inside the columns, the head's own, and
+    // no further behind the midline's front at its height than `depth`. The
+    // midline's front is read once, here: neither the rows nor the cut below
+    // move a point of the surface.
+    let span = |mesh: &PolyMesh, face: usize| {
+        mesh.faces[face]
+            .iter()
+            .fold((f32::MAX, f32::MIN), |(min, max), &corner| {
+                let y = mesh.positions[corner as usize].y;
+                (min.min(y), max.max(y))
+            })
+    };
+    let midline = slice(mesh, &nearby(mesh), 0.0);
+    let fronting = |mesh: &PolyMesh, face: usize, depth: f32| {
+        let at = mesh.face_centroid(face);
+        let local = at - centre;
+        local.z > 0.0
+            && local.x.abs() < out
+            && front(&midline, local.y).is_some_and(|reach| reach - local.z < depth)
+            && rig.joints[rig.nearest_bone(at).joint].zone == Zone::Head
+    };
+    // Rows first: the faces in the heights moved that are taller than
+    // [`PAD_ROWS`] are halved once, at plain midpoints, so the shape the
+    // anchor was read off is exactly what it was and the turn has rows to be
+    // rounded on. Only where the work reaches, [`PAD_FAR`] behind the
+    // midline's front: the jaw's side wall behind that keeps its rows.
+    let tall: Vec<bool> = (0..mesh.face_count())
+        .map(|face| {
+            let local = mesh.face_centroid(face) - centre;
+            let (min, max) = span(mesh, face);
+            local.y > low
+                && local.y < high
+                && max - min > PAD_ROWS * radius
+                && fronting(mesh, face, PAD_FAR * radius)
+        })
+        .collect();
+    *mesh = mesh.refine_along(&tall, Vec3::Y);
+    // Then a row through the anchor itself. The turn of a polygon profile can
+    // only be at one of its vertices, so with the nearest row a millimetre or
+    // more away the turn the shaping puts at the anchor lands on that row
+    // instead. The faces the anchor's height crosses, by more than a step
+    // either way, are cut along it, on their chords like the rows above, over
+    // the chin's front alone: within [`PAD_NEAR`] of the midline's. Cut
+    // across the jaw's side wall too, the row met its tall faces a few tenths
+    // of a millimetre from a corner, and the slivers it left there shaded as
+    // a crease along the jaw: 0.3 to 0.5 mm of faces 3.8 mm tall, 17 to 24 mm
+    // off the midline, on the default body.
+    let level = centre.y + anchor;
+    let crossed: Vec<bool> = (0..mesh.face_count())
+        .map(|face| {
+            let (min, max) = span(mesh, face);
+            min < level - step && max > level + step && fronting(mesh, face, PAD_NEAR * radius)
+        })
+        .collect();
+    *mesh = mesh.cut_along(&crossed, Vec3::Y, level);
+    let near = nearby(mesh);
+
+    // Each column's offset, how much of the work it gets, its section, and
+    // its profile averaged over a triangular window of half-width `round`.
+    let mut columns = Vec::with_capacity(PAD_COLUMNS);
+    // A profile sampled on the grid, read at any height inside it.
+    let sample = |values: &[f32], y: f32| {
+        let at = (y - first) / step;
+        let below = (at.floor().max(0.0) as usize).min(count - 2);
+        values[below] + (values[below + 1] - values[below]) * (at - below as f32)
+    };
+    let lead = GNATHION.tan();
+    let bevel = (GNATHION + PAD_BEVEL).tan();
+    for column in 0..PAD_COLUMNS {
+        let across = out * column as f32 / (PAD_COLUMNS - 1) as f32;
+        let fade = smooth((PAD_OUT - across / radius) / (PAD_OUT - PAD_FULL));
+        // A column that has let go entirely moves nothing, so it needs no
+        // section. On a big head the outermost lies off the chin's front, and
+        // a section it could not cut used to cost the whole pass: seed 2 at
+        // femininity 1.8, whose head is 177 mm across.
+        if fade <= 0.0 {
+            columns.push((across, fade, Vec::new(), Vec::new()));
+            continue;
+        }
+        let segments = slice(mesh, &near, across);
+        let Some(mut profile) = (0..count)
+            .map(|at| front(&segments, first + at as f32 * step))
+            .collect::<Option<Vec<f32>>>()
+        else {
+            return;
+        };
+        // The cut. Under the anchor nothing may stand in front of a line
+        // [`PAD_BEVEL`] steeper than the lead's through the column's reach
+        // there, so the turn the rounding makes of it leads at the anchor and
+        // nowhere else. On a chin whose front met its underside at a corner
+        // the anchor is on that corner and the underside is behind the line
+        // already, so this takes only the corner's tip; on one whose front was
+        // a flat facet with the anchor high on it, the facet below the anchor
+        // goes into the underside.
+        let at_anchor = sample(&profile, anchor);
+        for (at, reach) in profile.iter_mut().enumerate() {
+            let y = first + at as f32 * step;
+            if y < anchor {
+                *reach = reach.min(at_anchor - (anchor - y) * bevel);
+            }
+        }
+        let rounded: Vec<f32> = (0..count)
+            .map(|at| {
+                let (from, to) = (at.saturating_sub(half), (at + half).min(count - 1));
+                let (sum, total) = (from..=to).fold((0.0f32, 0.0f32), |(sum, total), other| {
+                    let weight = (half + 1 - at.abs_diff(other)) as f32;
+                    (sum + weight * profile[other], total + weight)
+                });
+                sum / total
+            })
+            .collect();
+        columns.push((across, fade, segments, rounded));
+    }
+
+    let pad = |y: f32| {
+        PAD_PROUD
+            * radius
+            * smooth((y - anchor) / (PAD_RISE * radius))
+            * smooth((high - y) / (PAD_FALL * radius))
+    };
+    // The rounding at full strength from a width under the anchor, and
+    // nothing at either end of the heights moved.
+    let taper = |y: f32| smooth((y - low) / round) * smooth((high - y) / round);
+    // The hold. The landmark the frame hangs from is the midline's extreme
+    // toward [`GNATHION`], and on a polygon profile that is the row where the
+    // slope passes the lead's. Rounding a corner whose two faces are not
+    // symmetric about the lead moves that crossing up or down, so a tilt odd
+    // about the anchor, and gone a width either side of it, puts the
+    // midline's slope at the anchor back on the lead's. The extreme then
+    // stays on the anchor's row, which is where the frame was tuned. Read off
+    // the midline column, which no fade weakens: there the rounding is at
+    // full strength, so the shaped profile is the rounded one plus the pad.
+    let shaped = |y: f32| sample(&columns[0].3, y) + pad(y);
+    let slope = (shaped(anchor + step) - shaped(anchor - step)) / (2.0 * step);
+    let tilt = lead - slope;
+    let hold = |y: f32| {
+        let t = (y - anchor) / round;
+        if t.abs() >= 1.0 {
+            0.0
+        } else {
+            tilt * round * t * (1.0 - t * t).powi(2)
+        }
+    };
+    let owned: Vec<bool> = mesh
+        .positions
+        .iter()
+        .map(|&point| rig.joints[rig.nearest_bone(point).joint].zone == Zone::Head)
+        .collect();
+    for (point, &mine) in mesh.positions.iter_mut().zip(&owned) {
+        let local = *point - centre;
+        let across = local.x.abs();
+        if !mine || local.z <= 0.0 || local.y <= low || local.y >= high || across >= out {
+            continue;
+        }
+        // Each column's shift at this height: what moves its front onto the
+        // rounded profile, the pad and the hold. A column that has let go
+        // moves nothing.
+        let shifts: Option<Vec<(f32, f32)>> = columns
+            .iter()
+            .map(|(column, fade, segments, rounded)| {
+                if *fade <= 0.0 {
+                    return Some((*column, 0.0));
+                }
+                let reach = front(segments, local.y)?;
+                let averaged = sample(rounded, local.y);
+                let shift = (averaged - reach) * taper(local.y) + pad(local.y) + hold(local.y);
+                Some((*column, shift * fade))
+            })
+            .collect();
+        let (Some(shifts), Some(midline)) = (shifts, front(&columns[0].2, local.y)) else {
+            continue;
+        };
+        // The work is the chin's front's, so a vertex well behind the front
+        // the midline has at its height lets it go. The outer columns run off
+        // the chin onto the jaw's side wall, and a column's front jumps from
+        // one to the other with height: taken whole, the shift it read there
+        // moved the wall in a step, 3.5 mm across 1 mm at femininity 1, 25 mm
+        // off the midline and 52 mm behind the chin's front. Read from the
+        // midline's front rather than each column's own, which on that wall
+        // is the wall.
+        let depth = midline - local.z;
+        let behind = 1.0 - smooth((depth - PAD_NEAR * radius) / ((PAD_FAR - PAD_NEAR) * radius));
+        point.z += knot(&shifts, across) * behind;
+    }
 }
 
 /// Where a point on an unshaped head ends up once the skull is shaped.
@@ -2522,6 +2966,13 @@ mod tests {
     /// The two head axes are corners rather than seeds for the reason
     /// `tests/budget.rs` sweeps them: a re-roll draws them timidly and the
     /// bands have to hold anywhere a record can reach.
+    ///
+    /// **The whole build, not [`shape`] alone** (#515). On a chin whose front
+    /// is a flat facet the landmark's turn lies at the facet's foot until
+    /// [`shape_chin_pad`] builds the turn at the facet's middle, where the
+    /// frame has always hung, so a head shaped and no more measures a frame
+    /// the crate never ships: seed 1's nose root read 0.205 at breadth 1 and
+    /// length 1 on it, and reads 0.194 on the head that ships.
     fn faced(seed: i64, breadth: f32, length: f32) -> (Rig, Canon) {
         let mut record = AvatarRecord::new("Banded", Archetype::default());
         record.reroll(seed);
@@ -2530,15 +2981,14 @@ mod tests {
             params.face_length = length;
         }
         let skeleton = record.skeleton();
-        let cage = build_cage(&skeleton, &CageConfig::default()).expect("meshes");
         let rig = Rig::from_skeleton(&skeleton).expect("rigs");
-        let traits = HeadTraits::of(&record.composites);
-        let mut mesh = refine_face(
-            &catmull_clark(&cage, crate::BODY_SUBDIVISIONS),
-            &rig,
-            FACE_PASSES.len(),
-        );
-        shape(&mut mesh, &rig, &traits);
+        let mesh = crate::build_body(
+            &skeleton,
+            &CageConfig::default(),
+            crate::BODY_SUBDIVISIONS,
+            &HeadTraits::of(&record.composites),
+        )
+        .expect("a body builds");
         let skull = Skull::measure(&mesh, &rig).expect("a head measures");
         let canon = Canon::measure(&rig, &skull, &record.eyes);
         (rig, canon)
@@ -2591,10 +3041,11 @@ mod tests {
         // landmark its feature is hung from.
         // **How far past its own band a landmark may sit, in profile heights.**
         // Not slack for its own sake: the base of the nose is measured at
-        // −0.168 to −0.186 across the corners below, and the pass pair that
-        // exists for it stops at −0.171 — so on seed 29's short broad head the
-        // subnasale sits 0.003 above the seam, which is 0.6 mm on a surface
-        // whose cells there are 1.5. Closing it was costed rather than argued:
+        // −0.169 to −0.186 across the corners below (on the whole build, since
+        // #515), and the pass pair that exists for it stops at −0.171, so on
+        // seed 29's short broad head the subnasale sits 0.002 above the seam,
+        // which is 0.3 mm on a surface whose cells there are 1.5. Closing it
+        // was costed rather than argued:
         // that pair reaches round to a cosine of 0.55, so lifting its ceiling to
         // −0.166 or −0.160 costs 950 and 852 triangles against the 82 the
         // dearest corner of `tests/budget.rs` has left, and the two are not even
@@ -3164,9 +3615,13 @@ mod tests {
         // coarse fixture — wider than the window — so the filter came back EMPTY
         // and the subtraction of two `f32::MIN`s reported a tidy zero. A test
         // that bins vertices reads the mesh's row spacing as much as its shape.
+        //
+        // **At the pogonion, which is where a chin projects** (#515): the
+        // landmark the frame hangs from is the point the chin leads with
+        // forward and down, on the turn under the pad.
         let (plain, shaped, rig, centre, radius) = head(3);
         let skull = Skull::measure(&shaped, &rig).expect("a skull");
-        let at = centre.y + skull.chin();
+        let at = centre.y + skull.pogonion();
         let gained = bisect(&shaped, centre.with_y(at), Vec3::Z).expect("a chin to measure")
             - bisect(&plain, centre.with_y(at), Vec3::Z).expect("an egg to measure it against");
         assert!(
@@ -3188,6 +3643,13 @@ mod tests {
         // the profile and the landmark drifting apart — which is exactly what
         // would happen silently if a CHIN knot moved without this file's
         // derivation moving with it.
+        //
+        // **Both landmarks, each against the extreme it names** (#515): the
+        // pad's forward-most point against [`Skull::pogonion`], and the point
+        // the chin leads with forward and down, the extreme of the midline
+        // toward [`GNATHION`], against [`Skull::chin`]. Each is found here by a
+        // window scan of its own, not by `menton`.
+        let (down, ahead) = GNATHION.sin_cos();
         for seed in [1i64, 23, 42, 99] {
             let mut record = AvatarRecord::new("Skulled", Archetype::default());
             record.reroll(seed);
@@ -3216,21 +3678,39 @@ mod tests {
                 }
                 near
             };
-            let chin = centre.y + skull.chin();
-            let mut tip = (f32::MIN, 0.0f32);
-            let mut y = chin - 0.020;
-            while y < chin + 0.020 {
-                let at = reach(y);
-                if at > tip.0 {
-                    tip = (at, y);
+            // The height within 20 mm of `about` at which `lead` is greatest.
+            let peak = |about: f32, lead: &dyn Fn(f32, f32) -> f32| {
+                let mut best = (f32::MIN, 0.0f32);
+                let mut y = about - 0.020;
+                while y < about + 0.020 {
+                    let at = lead(y, reach(y));
+                    if at > best.0 {
+                        best = (at, y);
+                    }
+                    y += 0.002;
                 }
-                y += 0.002;
+                best.1
+            };
+            for (name, landmark, lead) in [
+                (
+                    "pad's forward-most point",
+                    skull.pogonion(),
+                    &(|_: f32, z: f32| z) as &dyn Fn(f32, f32) -> f32,
+                ),
+                (
+                    "chin's lead forward and down",
+                    skull.chin(),
+                    &(|y: f32, z: f32| z * ahead - y * down) as &dyn Fn(f32, f32) -> f32,
+                ),
+            ] {
+                let at = centre.y + landmark;
+                let found = peak(at, lead);
+                assert!(
+                    (found - at).abs() < 0.005,
+                    "seed {seed}: the surface's {name} is {:+.1} mm from its landmark",
+                    (found - at) * 1000.0
+                );
             }
-            assert!(
-                (tip.1 - chin).abs() < 0.005,
-                "seed {seed}: the surface's chin peaks {:+.1} mm from the landmark",
-                (tip.1 - chin) * 1000.0
-            );
         }
     }
 
@@ -3255,11 +3735,13 @@ mod tests {
         // where anything is. Two instruments that agreed on one cage, and a
         // saturated reading of the disagreement everywhere else.
         //
-        // So both sides now ask [`chin_of`], which has a definition — the lowest
-        // crest of the midline profile — instead of a window. The landmark comes
-        // off the shaped head at build time; the test re-asks the carved one. A
-        // disagreement is now a real distance, and a level that cannot answer at
-        // all says so rather than returning the edge of its own scan.
+        // So both sides now ask [`chin_of`], which has a definition instead of
+        // a window: the first crest of the midline's lead forward and down for
+        // the chin, since #515, and the first crest of the profile itself for
+        // the pad's forward-most point. The landmarks come off the shaped head at build
+        // time; the test re-asks the carved one. A disagreement is now a real
+        // distance, and a level that cannot answer at all says so rather than
+        // returning the edge of its own scan.
         //
         // Kept as a pair rather than replacing the first: they measure different
         // surfaces and both are real.
@@ -3286,14 +3768,19 @@ mod tests {
                 let canon = crate::face::Canon::measure(&rig, &skull, &Default::default());
                 crate::face::carve_face(&mut mesh, &rig, &canon, &Default::default());
 
-                let carved = chin_of(&mesh, &rig, skull.head, skull.throat_and_crown().0)
+                let (chin, pogonion) = chin_of(&mesh, &rig, skull.head, skull.throat_and_crown().0)
                     .expect("the carved face has a chin on it");
-                assert!(
-                    (carved - skull.chin()).abs() < 0.005,
-                    "seed {seed} at {levels} subdivisions: the carved face's chin is \
-                     {:+.1} mm from the landmark the build measured",
-                    (carved - skull.chin()) * 1000.0
-                );
+                for (name, carved, built) in [
+                    ("chin", chin, skull.chin()),
+                    ("pogonion", pogonion, skull.pogonion()),
+                ] {
+                    assert!(
+                        (carved - built).abs() < 0.005,
+                        "seed {seed} at {levels} subdivisions: the carved face's {name} \
+                         is {:+.1} mm from the landmark the build measured",
+                        (carved - built) * 1000.0
+                    );
+                }
             }
         }
     }
@@ -3475,6 +3962,10 @@ mod tests {
         // `the_chin_landmark_lands_on_the_chin_of_the_shipped_face` was rewritten
         // to escape (#108).
         //
+        // **Walked from the pad's forward-most point** (#515), which is what
+        // stands in front of the lip: [`Skull::chin`] is the point the chin
+        // leads with forward and down, on the turn under the pad and behind it.
+        //
         // **The floor is 1.5 mm, and it guards a CLIFF rather than a
         // proportion — the cliff is at zero.** It is deliberately not ratcheted
         // onto the distribution: the point is a warning that fires one step
@@ -3521,7 +4012,7 @@ mod tests {
 
             let centre = rig.joints[skull.head].position;
             let extents = mesh.face_extents();
-            let chin = skull.chin();
+            let chin = skull.pogonion();
             let profile: Vec<(f32, f32)> = (0..)
                 .map(|step| chin + 0.001 * step as f32)
                 .take_while(|y| *y < canon.nose_base())
@@ -4502,6 +4993,7 @@ pub struct Skull {
     lo: f32,
     hi: f32,
     chin: f32,
+    pogonion: f32,
     across: [f32; BANDS],
     ahead: [f32; BANDS],
     behind: [f32; BANDS],
@@ -4876,17 +5368,17 @@ impl Skull {
             return None;
         }
 
-        // Where the chin's tip is: the lowest crest of the midline profile, found
-        // on the built surface rather than predicted from the plan. See
-        // [`chin_of`] for the definition and [`Self::chin`] for why this landmark
-        // matters enough to measure.
+        // Where the chin is and where its pad stands furthest forward, found on
+        // the built surface rather than predicted from the plan. See
+        // [`chin_of`] for the definitions and [`Self::chin`] for why the first
+        // landmark matters enough to measure.
         //
         // A head with no chin on it — a creature's, which [`shape`] leaves as a
         // sphere — falls back to where the `CHIN` profile's peak knot would have
-        // put one through the same floor scaling [`shape`] uses. That is not a
-        // chin, but it is inside the head's own surface, which is all a body
-        // without a face asks of it.
-        let chin = chin_of(mesh, rig, head, lo).unwrap_or_else(|| {
+        // put one through the same floor scaling [`shape`] uses, for both. That
+        // is not a chin, but it is inside the head's own surface, which is all a
+        // body without a face asks of it.
+        let (chin, pogonion) = chin_of(mesh, rig, head, lo).unwrap_or_else(|| {
             let radius = rig.joints[head].radius;
             let peak = CHIN
                 .iter()
@@ -4895,7 +5387,8 @@ impl Skull {
                     |best, &knot| if knot.1 > best.1 { knot } else { best },
                 )
                 .0;
-            (peak * (floor(rig, head) * SETTLE) / JUNCTION * radius).max(lo)
+            let chin = (peak * (floor(rig, head) * SETTLE) / JUNCTION * radius).max(lo);
+            (chin, chin)
         });
         let height = |point: &Vec3| (point.y - lo) / (hi - lo) * (BANDS - 1) as f32;
 
@@ -4968,6 +5461,7 @@ impl Skull {
             lo,
             hi,
             chin,
+            pogonion,
             across,
             ahead,
             behind,
@@ -5250,16 +5744,18 @@ impl Skull {
 
     /// Where the chin's tip is, in head-local metres.
     ///
-    /// The forward-most point of the lower face — what the feature frame ends
-    /// at. Placing features down to [`Self::throat_and_crown`]'s low end instead put the
+    /// The point the lower face leads with, forward and down: what the feature
+    /// frame ends at. Placing features down to [`Self::throat_and_crown`]'s low end instead put the
     /// mouth 9 mm above the chin's tip where a face has about 20: the lower lip
     /// was painted onto the chin itself and the crease below the lip was carved
     /// into the underside of the jaw. Material added above the tip and removed
     /// below it reads as the whole jaw rotated up into the throat.
     ///
     /// **Found on the surface, by a definition rather than by a window.** It is
-    /// the lowest crest of the midline profile — see `chin_of` — and nothing
-    /// about the plan enters into it on a head that has a chin. The plan's
+    /// the first crest of the midline's lead forward and down, walking down
+    /// from [`Self::pogonion`], the forward-most point above it (see
+    /// `chin_of`), and nothing about the plan enters into it on a head that
+    /// has a chin. The plan's
     /// `CHIN` peak says roughly where the tip is, and a bisected search around
     /// it is an estimate tuned to sit on top of that guess: it drifts with the
     /// head, by up to 6 mm as the frame moves, and then comes apart from the
@@ -5278,6 +5774,18 @@ impl Skull {
     #[must_use]
     pub fn chin(&self) -> f32 {
         self.chin
+    }
+
+    /// Where the chin's pad stands furthest forward, in head-local metres.
+    ///
+    /// The soft-tissue pogonion: the first crest of the midline profile walking
+    /// up from the throat. [`Self::chin`] is the point the chin leads with
+    /// forward and down, on the turn below this one, and the two part where the
+    /// chin has a front pad (#515). On a head with no chin it is the same
+    /// fallback as [`Self::chin`].
+    #[must_use]
+    pub fn pogonion(&self) -> f32 {
+        self.pogonion
     }
 
     /// Where the angle of the jaw sits, in head-local metres.
@@ -5500,28 +6008,127 @@ pub(crate) fn at_profile(rig: &Rig, head: usize, profile: f32) -> f32 {
     profile * ((floor(rig, head) * SETTLE) / JUNCTION) * radius
 }
 
-/// Where the chin is on a built head, in metres above the head joint.
+/// Where the chin is on a built head, and where its pad stands furthest
+/// forward, in metres above the head joint: [`Skull::chin`] and
+/// [`Skull::pogonion`], in that order.
 ///
 /// **One definition, used twice, which is the whole point of it.**
-/// [`Skull::measure`] reads the landmark with this on the shaped head, and
+/// [`Skull::measure`] reads the landmarks with this on the shaped head, and
 /// `the_chin_landmark_lands_on_the_chin_of_the_shipped_face` re-applies it to the
 /// carved one — so that test compares two answers to the same question instead
 /// of two different instruments that happen to agree on one cage.
 ///
-/// The chin is [`menton`]'s lowest crest, searched from the throat up to the
-/// highest height at which [`shape`] still pushes a chin forward at all: `CHIN`'s
-/// highest non-zero knot, through the same floor remap [`reshape_to`] uses.
-/// Above that there is no chin in the geometry to find, only the face — and the
-/// bound matters, because a head whose lower face came out as a smooth cone has
-/// its forward-most point at the brow, and a search without a ceiling answers
-/// with it. Measured at eight-point rings and one subdivision, two seeds in
-/// sixteen are that head; they return `None` here rather than a landmark 110 mm
-/// too high.
+/// The pogonion is the first crest of the midline profile walking up from the
+/// throat ([`menton`]), searched up to the highest height at which [`shape`]
+/// still pushes a chin forward at all: `CHIN`'s highest non-zero knot, through
+/// the same floor remap [`reshape_to`] uses. Above that there is no chin in the
+/// geometry to find, only the face, and the bound matters, because a head
+/// whose lower face came out as a smooth cone has its forward-most point at the
+/// brow, and a search without a ceiling answers with it. Measured at
+/// eight-point rings and one subdivision, two seeds in sixteen are that head;
+/// they return `None` here rather than a landmark 110 mm too high.
 ///
-/// `None` when there is no crest below the ceiling — an unshaped head, or one
-/// whose chin the cage has flattened out of existence.
-fn chin_of(mesh: &PolyMesh, rig: &Rig, head: usize, throat: f32) -> Option<f32> {
+/// The chin is the turn under the pogonion: the first crest of the midline's
+/// lead toward [`GNATHION`] ([`leading`]) walking down from the pogonion
+/// ([`turn_below`]).
+///
+/// **Two landmarks, since the chin has a pad (#515).** The landmark was the
+/// pogonion alone, and on a chin whose front met its underside at a corner the
+/// corner was every landmark at once: the extreme for every lead between the
+/// two faces' normals. Measured on the fifteen bodies of the review sweep
+/// before the pad, every lead from level (up to 24 degrees above it) down to
+/// 68 degrees below found that corner within 1.5 mm. [`shape_chin_pad`]
+/// rounds the corner and stands the forward-most point above it, and the frame
+/// hung from that point would carry the mouth up with it. The turn's lead at
+/// 45 degrees is the soft-tissue gnathion, and the pass puts the turn where
+/// the pogonion stood before it.
+///
+/// **Walked down from the pogonion, not up from the throat.** Walking up, the
+/// first crest of the lead can be the front edge of the shelf
+/// [`shape_submental`] cuts, where the underside turns steeper than 45 degrees
+/// before it reaches the chin: on the sweep's seed 9 that was 6 mm under the
+/// chin. Between the pogonion and the turn under it nothing else stands.
+///
+/// `None` when the profile itself has no crest below the ceiling: an unshaped
+/// head, or one whose chin the cage has flattened out of existence. Asked of
+/// the profile and not of the lead, because a round head's lead in any
+/// direction has an extreme, chin or none, which is what a creature's head
+/// is (`a_head_with_no_chin_on_it_still_answers_inside_its_own_surface`). A
+/// lead that never falls clear of its crest above the floor leaves the chin
+/// on the pogonion, where it was before the pad.
+fn chin_of(mesh: &PolyMesh, rig: &Rig, head: usize, throat: f32) -> Option<(f32, f32)> {
+    let (floor, ceiling) = chin_window(rig, head, throat)?;
     let centre = rig.joints[head].position;
+    let extents = mesh.face_extents();
+    let reach = |y: f32| midline(mesh, &extents, centre, y);
+    let pogonion = menton(reach, floor, ceiling)?;
+    let chin = turn_below(leading(reach), pogonion, floor).unwrap_or(pogonion);
+    Some((chin, pogonion))
+}
+
+/// Which way the chin's landmark leads: forward, and down by this angle below
+/// the horizontal, in radians (#515). See [`chin_of`].
+///
+/// Provenance: **derived** from the landmark's definition, the soft-tissue
+/// gnathion, halfway round the turn from the front of the chin to its
+/// underside.
+const GNATHION: f32 = std::f32::consts::FRAC_PI_4;
+
+/// The first crest of `lead` walking down from `top` to `floor`, as the middle
+/// of the heights level with its maximum ([`FLAT`]), in metres above the head
+/// joint. `None` when the lead has not fallen clear of its maximum ([`FALL`])
+/// by `floor`.
+///
+/// [`crest_span`] walking the other way, at its fine step and without its
+/// coarse bracket: from a pogonion to the turn under it is a centimetre or two.
+/// And a crest it starts on is the answer rather than something to step past,
+/// because on a chin with no pad the turn is the pogonion.
+///
+/// **Level with the maximum it ends at, not with the maximum so far.** A lead
+/// that climbs by less than [`FLAT`] a step, as it does down a facet a few
+/// degrees off the lead's own angle, never once rises clear of its running
+/// maximum, so a plateau judged against that grows from the first height
+/// read, and its middle lands up the facet from the crest it belongs to.
+fn turn_below(lead: impl Fn(f32) -> Option<f32>, top: f32, floor: f32) -> Option<f32> {
+    let mut read: Vec<(f32, f32)> = Vec::new();
+    let mut best = f32::MIN;
+    // On [`crest_span`]'s own grid, which counts its fine steps from the
+    // floor: a plateau two steps wide then has its middle where that search
+    // put the pogonion's, half a step off every height either side.
+    let mut y = floor + ((top - floor) / CREST_STEP).floor() * CREST_STEP;
+    while y >= floor {
+        if let Some(at) = lead(y) {
+            best = best.max(at);
+            read.push((y, at));
+            if best - at > FALL {
+                let level = |index: usize| read[index].1 >= best - FLAT;
+                let peak = read.iter().position(|&(_, at)| at == best).unwrap_or(0);
+                let (mut upper, mut lower) = (peak, peak);
+                while upper > 0 && level(upper - 1) {
+                    upper -= 1;
+                }
+                while lower + 1 < read.len() && level(lower + 1) {
+                    lower += 1;
+                }
+                return Some(0.5 * (read[upper].0 + read[lower].0));
+            }
+        }
+        y -= CREST_STEP;
+    }
+    None
+}
+
+/// A midline profile's reach toward [`GNATHION`], in metres: how far each
+/// height's surface stands along that direction.
+fn leading(reach: impl Fn(f32) -> Option<f32>) -> impl Fn(f32) -> Option<f32> {
+    let (down, ahead) = GNATHION.sin_cos();
+    move |y| reach(y).map(|z| z * ahead - y * down)
+}
+
+/// The heights a chin can stand between on this head, in metres above the
+/// head joint: from the higher of `throat` and `CHIN`'s lowest pushing knot up
+/// to its highest one. `None` for a head with no radius.
+fn chin_window(rig: &Rig, head: usize, throat: f32) -> Option<(f32, f32)> {
     let radius = rig.joints[head].radius;
     if radius <= f32::EPSILON {
         return None;
@@ -5544,12 +6151,7 @@ fn chin_of(mesh: &PolyMesh, rig: &Rig, head: usize, throat: f32) -> Option<f32> 
     // whatever else it is. The throat still binds when it is the higher of the
     // two, which is every body that has not been given a nape to trip over.
     let basement = onto(pushed().fold(f32::MAX, |low, knot| low.min(knot.0)));
-    let extents = mesh.face_extents();
-    menton(
-        |y| midline(mesh, &extents, centre, y),
-        throat.max(basement),
-        ceiling,
-    )
+    Some((throat.max(basement), ceiling))
 }
 
 /// How far the midline surface reaches forward at `y` above the head joint.
@@ -5664,8 +6266,6 @@ fn menton(reach: impl Fn(f32) -> Option<f32>, throat: f32, ceiling: f32) -> Opti
 /// begun a hundredth of a profile height under the middle, sloped it and moved
 /// the landmark 7.3 mm.
 fn crest_span(reach: impl Fn(f32) -> Option<f32>, throat: f32, ceiling: f32) -> Option<(f32, f32)> {
-    /// How finely, in metres. Half the finest cell the face ever carries.
-    const STEP: f32 = 0.0009;
     /// How coarsely the crest is bracketed first, in metres. Four fine steps,
     /// which is still a fifth of the shallowest sulcus's width.
     const COARSE: f32 = 0.0036;
@@ -5716,9 +6316,14 @@ fn crest_span(reach: impl Fn(f32) -> Option<f32>, throat: f32, ceiling: f32) -> 
     };
     // Re-read at the fine step inside the bracket the coarse pass gave, widened
     // by one coarse step either side so the plateau's own ends are inside it.
-    let (lo, hi, _, _) = crest(lo - COARSE, hi + COARSE, STEP)?;
+    let (lo, hi, _, _) = crest(lo - COARSE, hi + COARSE, CREST_STEP)?;
     Some((lo, hi))
 }
+
+/// How finely [`crest_span`] re-reads a crest it has bracketed, and
+/// [`turn_below`] walks, in metres. Half the finest cell the face ever
+/// carries.
+const CREST_STEP: f32 = 0.0009;
 
 /// Where a lateral offset falls in a band's own columns.
 ///

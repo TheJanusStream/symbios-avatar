@@ -125,7 +125,18 @@ use symbios_avatar::{Archetype, Avatar, AvatarRecord, Vec3};
 /// so this target cannot be raised to cover them without raising the hair
 /// ceiling too; the tail stays reported, not pinned, by the owner's call of
 /// 2026-11-06.
-const TRIANGLE_TARGET: usize = 25_000;
+///
+/// **25,000 -> 25,300 during milestone #25's re-mesh** (2026-12-06), by the
+/// owner's standing rule for a re-mesh: a limit hit mid-re-mesh is raised with
+/// a note pointing at the de-densify pass (#525), which re-tightens this and
+/// [`TRIANGLE_CEILING`] to what the finished body measures. The chin's turn
+/// and pad (#515) put 292 triangles on the dearest bald body, seed 2 as
+/// rolled, lean thin tall at frame 0, now **21,682**: the rows it halves and
+/// the row it cuts through the chin's anchor, over the chin's front. With the
+/// hair ceiling and the slack on it that is 25,055, past 25,000. Set at
+/// 25,300, which spares 245, about the 237 the product bound had to spare
+/// after #514; hair is left 3,618 and spends 92 percent of it.
+const TRIANGLE_TARGET: usize = 25_300;
 
 /// Triangles a WebGL2-tier beast may draw.
 ///
@@ -393,7 +404,14 @@ const MESH_TARGET: usize = 4;
 /// thin tall at frame 0, at **23,702**: 274 over the mark it was pinned at,
 /// 266 of them the rows under the chin (#514, the eleventh `FACE_PASSES`
 /// region). Set at 23,900, the mark plus about the same libm cushion.
-const TRIANGLE_CEILING: usize = 23_900;
+///
+/// **23,900 -> 24,200 during the same re-mesh** (2026-12-06), by the same
+/// rule. The dearest corner is still seed 2 as rolled, lean thin tall at frame
+/// 0, at **23,970**: 268 over 23,702, the chin's turn and pad (#515, its
+/// halved rows and its row through the anchor) adding 292 and its hair, which
+/// re-draws on a changed face, 24 fewer. Set at 24,200, the mark plus about
+/// the same libm cushion.
+const TRIANGLE_CEILING: usize = 24_200;
 
 /// Draw calls the crate currently costs.
 ///

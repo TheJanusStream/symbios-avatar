@@ -661,7 +661,7 @@ impl PolyMesh {
     /// to undo.
     #[must_use]
     pub fn refine(&self, selected: &[bool]) -> PolyMesh {
-        self.refined(selected, 0.0, None)
+        self.refined(selected, 0.0, None, None)
     }
 
     /// The same split, with the new vertices placed on the surface's own
@@ -691,7 +691,7 @@ impl PolyMesh {
     /// face centroids. See its own docstring for the arithmetic.
     #[must_use]
     pub fn refine_curved(&self, selected: &[bool]) -> PolyMesh {
-        self.refined(selected, ROUND, None)
+        self.refined(selected, ROUND, None, None)
     }
 
     /// The curved split in ONE direction: each selected quad is cut in two
@@ -730,14 +730,63 @@ impl PolyMesh {
     /// selected face quartered.
     #[must_use]
     pub fn refine_curved_along(&self, selected: &[bool], axis: Vec3) -> PolyMesh {
-        self.refined(selected, ROUND, axis.try_normalize())
+        self.refined(selected, ROUND, axis.try_normalize(), None)
+    }
+
+    /// [`PolyMesh::refine_curved_along`]'s one-way split with plain midpoints:
+    /// each selected quad halved along `axis`, every new vertex on the chord it
+    /// cuts, so the surface is exactly what it was with more rows on it.
+    ///
+    /// For a pass that shapes the rows itself once they exist (#515,
+    /// `face::skull::shape_chin_pad`): a lifted midpoint would move the shape
+    /// that pass measures before it moves anything.
+    #[must_use]
+    pub fn refine_along(&self, selected: &[bool], axis: Vec3) -> PolyMesh {
+        self.refined(selected, 0.0, axis.try_normalize(), None)
+    }
+
+    /// [`PolyMesh::refine_along`]'s split at a height of the caller's choosing
+    /// instead of halfway: each selected quad is cut across `axis` where the
+    /// plane `axis · p = at` crosses the two edges it cuts, so the new row lies
+    /// on that plane, and every new vertex is on the chord it cuts, so the
+    /// surface is exactly what it was.
+    ///
+    /// For a pass that needs a row of vertices at a height it has measured
+    /// (#515, `face::skull::shape_chin_pad` puts one through the chin's
+    /// anchor): the turn of a polygon profile can only be at one of its
+    /// vertices, so a turn wanted at a height needs a row there.
+    ///
+    /// An edge the plane does not cross is cut at its midpoint, and a selected
+    /// face that is not a quad is left whole: neither has a row on the plane to
+    /// give. An `axis` with no direction cuts nothing.
+    #[must_use]
+    pub fn cut_along(&self, selected: &[bool], axis: Vec3, at: f32) -> PolyMesh {
+        let Some(axis) = axis.try_normalize() else {
+            return self.clone();
+        };
+        let quads: Vec<bool> = self
+            .faces
+            .iter()
+            .enumerate()
+            .map(|(face, corners)| {
+                selected.get(face).copied().unwrap_or(false) && corners.len() == 4
+            })
+            .collect();
+        self.refined(&quads, 0.0, Some(axis), Some(at))
     }
 
     /// All of the above: `round` is how much of the tangent-plane correction
     /// each new vertex takes, and zero is a plain midpoint; `along`, when
     /// given, halves each selected quad along that unit direction instead of
-    /// quartering it.
-    fn refined(&self, selected: &[bool], round: f32, along: Option<Vec3>) -> PolyMesh {
+    /// quartering it; `plane`, given with `along`, puts each cut where the
+    /// plane `along · p = plane` crosses the edge instead of at its midpoint.
+    fn refined(
+        &self,
+        selected: &[bool],
+        round: f32,
+        along: Option<Vec3>,
+        plane: Option<f32>,
+    ) -> PolyMesh {
         let chosen = |face: usize| selected.get(face).copied().unwrap_or(false);
         if !(0..self.faces.len()).any(chosen) {
             return self.clone();
@@ -807,7 +856,15 @@ impl PolyMesh {
                 if let std::collections::hash_map::Entry::Vacant(slot) =
                     midpoints.entry(edge_key(a, b))
                 {
-                    let at = (self.positions[a as usize] + self.positions[b as usize]) * 0.5;
+                    let (from, to) = (self.positions[a as usize], self.positions[b as usize]);
+                    // Where the plane crosses the edge, if one was asked for
+                    // and it does: a parallel edge gives no finite `t`, and
+                    // that fails both comparisons.
+                    let crossing = along.zip(plane).and_then(|(axis, level)| {
+                        let t = (level - axis.dot(from)) / axis.dot(to - from);
+                        (t > 0.0 && t < 1.0).then(|| from + (to - from) * t)
+                    });
+                    let at = crossing.unwrap_or((from + to) * 0.5);
                     slot.insert(refined.push_vertex(lifted(at, &[a, b])));
                 }
             }
