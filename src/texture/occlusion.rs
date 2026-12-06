@@ -34,6 +34,8 @@
 
 use glam::Vec3;
 
+use crate::mesh::fan;
+
 /// How far a disk shadows another, in metres: the macro reach.
 ///
 /// Provenance: **inferred**, to be settled by render. The research's 10-20 cm
@@ -109,7 +111,8 @@ pub(crate) struct Surface<'a> {
     pub(crate) positions: &'a [Vec3],
     /// Each vertex's unit normal, the one the bake carries into the texels.
     pub(crate) normals: &'a [Vec3],
-    /// Each face's corners, fanned from the first: only those that cast.
+    /// Each face's corners, fanned as the bake fans them
+    /// ([`crate::mesh::fan`]): only those that cast.
     pub(crate) faces: Vec<&'a [u32]>,
     /// The vertices that cast nothing whatever faces they stand on, one flag
     /// a vertex, or empty for none.
@@ -229,11 +232,10 @@ impl Disks {
                     .unwrap_or(Vec3::ZERO)
             }));
             for face in &surface.faces {
-                for corner in 1..face.len().saturating_sub(1) {
-                    let triangle = [face[0], face[corner], face[corner + 1]];
-                    if triangle.iter().any(|&vertex| vertex as usize >= count) {
-                        continue;
-                    }
+                if face.iter().any(|&vertex| vertex as usize >= count) {
+                    continue;
+                }
+                for triangle in fan(surface.positions, face) {
                     let [a, b, c] = triangle.map(|vertex| surface.positions[vertex as usize]);
                     let third = (b - a).cross(c - a).length() / 6.0;
                     for vertex in triangle {

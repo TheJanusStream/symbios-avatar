@@ -555,11 +555,11 @@ impl PolyMesh {
         iter.fold((first, first), |(lo, hi), p| (lo.min(p), hi.max(p)))
     }
 
-    /// Smooth per-vertex normals, area-weighted across incident faces.
+    /// Smooth per-vertex normals: each face's plane, weighted by the angle the
+    /// face subtends at the vertex (#116, in the body below).
     ///
-    /// Weighting by face area rather than averaging unit normals keeps a ring of
-    /// small faces from outvoting the large face they abut, which is what makes
-    /// a subdivided limb shade evenly instead of banding at every ring.
+    /// The plane is the face's whole area vector, so it does not depend on how
+    /// the face is fanned for drawing ([`fan`]).
     #[must_use]
     pub fn vertex_normals(&self) -> Vec<Vec3> {
         let mut normals = vec![Vec3::ZERO; self.positions.len()];
@@ -964,13 +964,15 @@ impl PolyMesh {
     }
 
     /// Fan-triangulates every face, for renderers that only take triangles.
+    ///
+    /// Each face is fanned from the corner [`fan_hub`] picks, and the texture
+    /// bake rasterises the same triangles ([`fan`]), so a texel is baked on the
+    /// triangle that draws it.
     #[must_use]
     pub fn triangulated(&self) -> Vec<[u32; 3]> {
         let mut tris = Vec::new();
         for face in &self.faces {
-            for i in 1..face.len().saturating_sub(1) {
-                tris.push([face[0], face[i], face[i + 1]]);
-            }
+            tris.extend(fan(&self.positions, face));
         }
         tris
     }
@@ -1212,6 +1214,82 @@ impl Column<'_> {
     }
 }
 
+/// The corner `face` is fanned from: for a face of five corners or more, the
+/// one whose fan's worst triangle is the best; for a quad or a triangle, the
+/// first.
+///
+/// **A refined face picks up its neighbours' midpoints on its uncut sides**
+/// (#499): `[a, near, far, d, m]`, with `m` on the edge from `d` back to `a`.
+/// Fanned from `a`, that face draws `(a, d, m)`, three corners on one line: a
+/// needle on a flat sheet, a sliver once the midpoints are lifted, and in the
+/// lit render a streak. Counted on the default record when this was written:
+/// 510 faces of five corners or more, whose fans from the first corner held
+/// 240 triangles thinner than 0.02 (twice the area over the longest edge
+/// squared) and turned a triangle against its own face in 105 of them; fanned
+/// from the corner this picks, none.
+///
+/// A fan is scored by its worst triangle: its area along the face's own normal
+/// over its longest edge squared. Measured along the normal rather than as a
+/// length, a triangle turned against its face scores below any that is merely
+/// thin, so a fan that folds is never picked while one that does not exists.
+///
+/// A quad keeps its first corner. Catmull-Clark's quads are convex and nearly
+/// planar, the diagonal makes no difference a render can see there, and
+/// holding it leaves every quad of every body drawn as it was.
+#[must_use]
+pub fn fan_hub(positions: &[Vec3], face: &[u32]) -> usize {
+    let corners = face.len();
+    if corners < 5 {
+        return 0;
+    }
+    let at = |corner: usize| positions[face[corner % corners] as usize];
+    let anchor = at(0);
+    let area: Vec3 = (1..corners - 1)
+        .map(|corner| (at(corner) - anchor).cross(at(corner + 1) - anchor))
+        .sum();
+    let Some(facing) = area.try_normalize() else {
+        return 0;
+    };
+    let mut best = (0, f32::NEG_INFINITY);
+    for hub in 0..corners {
+        let worst = (1..corners - 1)
+            .map(|step| fan_quality(at(hub), at(hub + step), at(hub + step + 1), facing))
+            .fold(f32::INFINITY, f32::min);
+        if worst > best.1 {
+            best = (hub, worst);
+        }
+    }
+    best.0
+}
+
+/// `face`'s triangles, fanned from the corner [`fan_hub`] picks: what
+/// [`PolyMesh::triangulated`] draws and the texture bake rasterises.
+pub fn fan<'a>(positions: &[Vec3], face: &'a [u32]) -> impl Iterator<Item = [u32; 3]> + 'a {
+    let corners = face.len();
+    let hub = fan_hub(positions, face);
+    (1..corners.saturating_sub(1)).map(move |step| {
+        [
+            face[hub],
+            face[(hub + step) % corners],
+            face[(hub + step + 1) % corners],
+        ]
+    })
+}
+
+/// One fanned triangle's score for [`fan_hub`]: twice its area along `facing`,
+/// over its longest edge squared. Negative when the triangle is turned against
+/// `facing`, zero when it is degenerate.
+fn fan_quality(a: Vec3, b: Vec3, c: Vec3, facing: Vec3) -> f32 {
+    let longest = (b - a)
+        .length_squared()
+        .max((c - b).length_squared())
+        .max((a - c).length_squared());
+    if longest <= f32::EPSILON * f32::EPSILON {
+        return 0.0;
+    }
+    (b - a).cross(c - a).dot(facing) / longest
+}
+
 /// The ray [`PolyMesh::contains`] casts, nudged off the axes by an
 /// irrational-ish slope so a shared edge is never hit twice.
 #[inline]
@@ -1385,6 +1463,85 @@ mod tests {
         assert!(mesh.is_closed_manifold(), "{:?}", mesh.manifold_report());
         assert_eq!(mesh.quad_fraction(), 1.0);
         assert_eq!(mesh.triangulated().len(), 12);
+    }
+
+    /// Twice each fanned triangle's area along `+Z`, for faces drawn in the
+    /// plane `z = 0` and wound counter-clockwise seen from above.
+    fn fanned_areas(positions: &[Vec3], face: &[u32]) -> Vec<f32> {
+        fan(positions, face)
+            .map(|[a, b, c]| {
+                let [a, b, c] = [a, b, c].map(|corner| positions[corner as usize]);
+                (b - a).cross(c - a).z
+            })
+            .collect()
+    }
+
+    #[test]
+    fn a_face_with_a_midpoint_on_an_uncut_side_is_not_fanned_into_a_needle() {
+        // #499: a refined face's neighbour takes the midpoint `m` of its side
+        // from `d` back to `a`, and fanned from `a` it draws `(a, d, m)`, three
+        // corners on the line `x = 0`.
+        let positions = [
+            Vec3::new(0.0, 0.0, 0.0),
+            Vec3::new(1.0, 0.0, 0.0),
+            Vec3::new(1.0, 1.0, 0.0),
+            Vec3::new(0.0, 1.0, 0.0),
+            Vec3::new(0.0, 0.5, 0.0),
+        ];
+        let face = [0u32, 1, 2, 3, 4];
+        let from_first: Vec<f32> = (1..4)
+            .map(|step| {
+                let [a, b, c] = [0, step, step + 1].map(|corner| positions[corner]);
+                (b - a).cross(c - a).z
+            })
+            .collect();
+        assert!(
+            from_first.iter().any(|&area| area.abs() < 1e-6),
+            "the fan from the first corner should hold the needle: {from_first:?}"
+        );
+        let areas = fanned_areas(&positions, &face);
+        assert_eq!(areas.len(), 3, "a pentagon fans into three triangles");
+        assert!(
+            areas.iter().all(|&area| area >= 0.49),
+            "every triangle should be at least a quarter of the square: {areas:?}"
+        );
+        assert!(
+            (areas.iter().sum::<f32>() - 2.0).abs() < 1e-5,
+            "the fan should cover the face once"
+        );
+    }
+
+    #[test]
+    fn a_concave_face_is_fanned_from_a_corner_whose_fan_does_not_fold() {
+        // A notch cut down into a square's top: from its first corner the fan
+        // crosses the notch and turns its middle triangle over; from the notch's
+        // own corner, every triangle faces up.
+        let positions = [
+            Vec3::new(0.0, 0.0, 0.0),
+            Vec3::new(2.0, 0.0, 0.0),
+            Vec3::new(2.0, 2.0, 0.0),
+            Vec3::new(1.0, 0.5, 0.0),
+            Vec3::new(0.0, 2.0, 0.0),
+        ];
+        let face = [0u32, 1, 2, 3, 4];
+        assert_eq!(fan_hub(&positions, &face), 3);
+        let areas = fanned_areas(&positions, &face);
+        assert!(
+            areas.iter().all(|&area| area > 0.0),
+            "no triangle should face down: {areas:?}"
+        );
+        assert!(
+            (areas.iter().sum::<f32>() - 5.0).abs() < 1e-5,
+            "the fan should cover the face once"
+        );
+    }
+
+    #[test]
+    fn a_quad_keeps_its_first_diagonal() {
+        let mesh = cube();
+        let tris = mesh.triangulated();
+        assert_eq!(&tris[..2], &[[0, 3, 2], [0, 2, 1]]);
+        assert_eq!(fan_hub(&mesh.positions, &[0, 3, 2, 1]), 0);
     }
 
     #[test]

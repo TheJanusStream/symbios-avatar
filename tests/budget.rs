@@ -385,7 +385,15 @@ const MESH_TARGET: usize = 4;
 /// dearest until now, gave more back: the face's refinement cost it most. Set
 /// at 23,600, the mark plus about the libm cushion this pin has kept since
 /// #353.
-const TRIANGLE_CEILING: usize = 23_600;
+///
+/// **23,600 -> 23,900 during milestone #25's re-mesh** (2026-12-06), by the
+/// owner's standing rule for a re-mesh: a limit hit mid-re-mesh is raised with
+/// a note pointing at the de-densify pass (#525), which re-pins it to what the
+/// finished body measures. The dearest corner is still seed 2 as rolled, lean
+/// thin tall at frame 0, at **23,702**: 274 over the mark it was pinned at,
+/// 266 of them the rows under the chin (#514, the eleventh `FACE_PASSES`
+/// region). Set at 23,900, the mark plus about the same libm cushion.
+const TRIANGLE_CEILING: usize = 23_900;
 
 /// Draw calls the crate currently costs.
 ///
@@ -2544,6 +2552,11 @@ fn the_tier_bites_only_where_a_record_asks_for_more_than_the_budget_holds() {
     // seeds, every catalogue style on each seed's own face, the dearest is a
     // bun on seed 114 at 3,276 (generation 11's, measured again on its tree:
     // seed 102 at 3,250), so `MAX_TRIANGLES` holds where it was.
+    //
+    // **Seed 114 still, at 3,312, since the chin's shelf** (#514): the shelf
+    // lengthens the surface its beard roots on, and over the same 300 seeds
+    // it is the only face past 3,300 (3,206 without the shelf; seed 85 next,
+    // at 3,134). `MAX_TRIANGLES` rose to 3,340 for it.
     let rolled = Head::of(114, None);
     for (name, style) in scalp_catalogue() {
         let mut hair = rolled.record.hair.clone();

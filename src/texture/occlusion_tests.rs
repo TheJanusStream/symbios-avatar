@@ -125,9 +125,8 @@ fn a_hands_occlusion_is_the_same_whichever_side_is_drawn_first() {
     let mut texels = std::collections::BTreeSet::new();
     let mesh = &placed[hand].0;
     for face in &mesh.faces {
-        for corner in 1..face.len().saturating_sub(1) {
-            let [a, b, c] = [face[0], face[corner], face[corner + 1]]
-                .map(|vertex| mesh.uvs[vertex as usize] * scale);
+        for triangle in fan(&mesh.positions, face) {
+            let [a, b, c] = triangle.map(|vertex| mesh.uvs[vertex as usize] * scale);
             let (lo, hi) = (a.min(b).min(c), a.max(b).max(c));
             for y in lo.y.floor() as u32..hi.y.ceil() as u32 {
                 for x in lo.x.floor() as u32..hi.x.ceil() as u32 {

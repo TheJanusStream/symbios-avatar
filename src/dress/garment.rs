@@ -436,6 +436,18 @@ fn along((start, end): (Vec3, Vec3), point: Vec3) -> (f32, f32) {
 /// level a collar can stand at below the jaw: filling one only moves it up a
 /// row, which is how the climb began. A body whose fill stayed under the head
 /// is cut exactly as it always was.
+///
+/// **The lines are tried between rows first, and between the faces of a row
+/// only if every line between rows leaves a notch** (#514). The neck's rows
+/// are not level, so faces closer than `ROW` along the bone are read as one
+/// row. That reading hangs on gaps under a millimetre: a refinement pass under
+/// the chin moved the throat's faces a fifth of a millimetre through the
+/// column's fairing, the 1.1 mm gap the best line of seed 42 lean thin tall at
+/// frame -2 stood in closed to 0.9, no line was tried there any more, and the
+/// collar fell to a notched V at the front, 4 notches where it had 2. So a
+/// collar the rows leave notched is tried at every gap wider than `FINE`
+/// too, and a line there is taken only if it leaves strictly fewer notches: a
+/// collar already at its best between rows is cut exactly as before.
 pub fn close(mesh: &PolyMesh, rig: &Rig, mine: &mut [bool], blocked: &[bool]) {
     let raw = mine.to_vec();
     let held = |index: usize| blocked.get(index).copied().unwrap_or(false);
@@ -447,24 +459,44 @@ pub fn close(mesh: &PolyMesh, rig: &Rig, mine: &mut [bool], blocked: &[bool]) {
     if !(0..mine.len()).any(|face| mine[face] && collar.climbed(face)) {
         return;
     }
-    let mut fewest: Option<(usize, Vec<bool>)> = None;
-    for line in collar.lines() {
+    let trial = |line: f32| {
         let mut trial = raw.clone();
         neighbours.fill(&mut trial, |index| {
             held(index) || collar.column[index] == Some(Zone::Head) || collar.along[index] > line
         });
-        let notches = collar.notched(mesh, &neighbours, &trial, held);
-        if fewest.as_ref().is_none_or(|(least, _)| notches < *least) {
-            fewest = Some((notches, trial));
-        }
-        if notches == 0 {
+        (collar.notched(mesh, &neighbours, &trial, held), trial)
+    };
+    let mut fewest: Option<(usize, Vec<bool>)> = None;
+    for spacing in [ROW, FINE] {
+        if fewest.as_ref().is_some_and(|(least, _)| *least == 0) {
             break;
+        }
+        for line in collar.lines(spacing) {
+            let (notches, claim) = trial(line);
+            if fewest.as_ref().is_none_or(|(least, _)| notches < *least) {
+                fewest = Some((notches, claim));
+            }
+            if notches == 0 {
+                break;
+            }
         }
     }
     if let Some((_, best)) = fewest {
         mine.copy_from_slice(&best);
     }
 }
+
+/// How close along the neck bone two faces stand and still count as one row
+/// of the collar's level lines, in metres (#353): the neck's rows are not
+/// level, and a line between two faces of one row cuts it into a staircase.
+const ROW: f32 = 0.001;
+
+/// How close along the neck bone two faces stand and still count as one
+/// height, in metres, for the finer lines [`close`] tries when every line
+/// between rows leaves a notch (#514). Mirrored faces share a height to the
+/// last bit, and two lines nearer than a tenth of a millimetre cut the same
+/// faces.
+const FINE: f32 = 0.0001;
 
 /// Which faces share each edge of each face, measured once per [`close`].
 struct Neighbours {
@@ -582,8 +614,8 @@ impl Collar {
 
     /// The level lines a collar may stand at, lowest first: the raw claim's
     /// top, then midway between each pair of neck-owned faces' heights above
-    /// it, short of the jaw.
-    fn lines(&self) -> Vec<f32> {
+    /// it more than `apart` apart, short of the jaw.
+    fn lines(&self, apart: f32) -> Vec<f32> {
         let mut heights: Vec<f32> = (0..self.along.len())
             .filter(|&face| self.column[face] == Some(Zone::Neck))
             .map(|face| self.along[face])
@@ -592,8 +624,8 @@ impl Collar {
         heights.sort_by(f32::total_cmp);
         let mut lines = vec![self.line];
         for pair in heights.windows(2) {
-            // A millimetre apart or less is one row, not two.
-            if pair[1] - pair[0] > 0.001 {
+            // `apart` or less is one row, not two.
+            if pair[1] - pair[0] > apart {
                 lines.push(0.5 * (pair[0] + pair[1]));
             }
         }

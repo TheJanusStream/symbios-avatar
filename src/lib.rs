@@ -242,7 +242,15 @@ pub use wing::{Drive, Gaits, Kinship, Stroke, WingParts, WingSide, Wings};
 ///   sheet, and it is the dearest pass in the table — 1,340 on the default
 ///   body, 2,848 at the dearest sweep corner — which `tests/budget.rs`'s
 ///   ratchet carries.
-const FACE_REFINEMENT: usize = 10;
+/// * **The eleventh is the chin's underside** (#514), halved down only: the
+///   shelf `face::shape_submental` cuts there is faired once it is cut, and on
+///   the neck column's own rows, 7.7 mm apart in height, the fairing washed
+///   the shelf and its corner into one soft slope. It starts below the chin's
+///   pad, because rows on the pad move the chin landmark and the mouth with
+///   it, and stops at the shelf's own floor, because a row past it lowers the
+///   head's lowest face and with it where a top's collar may stand. 92
+///   triangles on the default body, 266 on the dearest bald body.
+const FACE_REFINEMENT: usize = 11;
 
 /// How many refinement passes the front of the trunk gets.
 ///
@@ -359,6 +367,11 @@ pub(crate) fn build_body_pushed(
         // waist into a surface that has no seams left to sharpen.
         face::fair_neck(&mut mesh, &rig, traits);
         face::shape_neck(&mut mesh, &rig, traits);
+        // And the shelf under the chin, cut into the finished column (#514).
+        // After the fairing because the fairing refills any corner cut before
+        // it, and after the narrowing because the shelf's throat end is the
+        // narrowed throat's reach. See `face::skull::shape_submental`.
+        face::shape_submental(&mut mesh, &rig);
         // And the trapezius, last: a fill of the crease the narrowing leaves
         // between the column and the shoulder, smooth by construction and so
         // run after the fairing rather than relaxed by it. See `face::neck`.

@@ -26,7 +26,7 @@
 use glam::{Mat3, Vec2, Vec3};
 
 use super::occlusion::{self, Occlusion, Surface};
-use crate::mesh::PolyMesh;
+use crate::mesh::{PolyMesh, fan};
 use crate::plan::Zone;
 use crate::uv::UvUnwrap;
 
@@ -610,10 +610,9 @@ fn triangles(
                 zone: uv.charts[uv.chart_of_face[index] as usize].zone,
                 part: false,
             };
-            // Fan-triangulate: a quad from a subdivided body is planar enough
-            // that which diagonal is chosen makes no visible difference.
-            for corner in 1..face.len().saturating_sub(1) {
-                let triangle = [face[0], face[corner], face[corner + 1]];
+            // The triangles the renderer draws (`PolyMesh::triangulated`), so a
+            // texel is baked on the triangle that will show it.
+            for triangle in fan(&positions, face) {
                 visit(
                     drawn,
                     &Corners {
@@ -783,8 +782,7 @@ fn part_triangles(
         vec![Mat3::ZERO; part.positions.len()]
     };
     for face in &part.faces {
-        for corner in 1..face.len().saturating_sub(1) {
-            let triangle = [face[0], face[corner], face[corner + 1]];
+        for triangle in fan(&part.positions, face) {
             visit(&Corners {
                 uvs: triangle.map(|v| part.uvs[v as usize]),
                 positions: triangle.map(|v| part.positions[v as usize]),
@@ -835,8 +833,7 @@ fn spreads(
     let scale = size as f32;
     let mut sums = vec![(Mat3::ZERO, 0.0f32); keys];
     for face in faces {
-        for corner in 1..face.len().saturating_sub(1) {
-            let triangle = [face[0], face[corner], face[corner + 1]];
+        for triangle in fan(positions, face) {
             let [t0, t1, t2] = triangle.map(|v| uvs[v as usize] * scale);
             let [p0, p1, p2] = triangle.map(|v| positions[v as usize]);
             let (d1, d2) = (t1 - t0, t2 - t0);
@@ -1275,8 +1272,7 @@ mod tests {
         let positions = uv.gather(&mesh.positions);
         for (index, face) in uv.faces.iter().enumerate() {
             let zone = uv.charts[uv.chart_of_face[index] as usize].zone;
-            for corner in 1..face.len().saturating_sub(1) {
-                let triangle = [face[0], face[corner], face[corner + 1]];
+            for triangle in fan(&positions, face) {
                 rasterize(
                     &mut bare,
                     Some(&mut measured),

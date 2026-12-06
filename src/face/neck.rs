@@ -983,7 +983,7 @@ const SETTLE_PASSES: usize = 24;
 /// serve as anchors, and a mean over neighbours that ignored the fixed
 /// surface beside a band would let the band's edge drift away from the
 /// surface it must meet.
-fn neighbours(mesh: &PolyMesh) -> Vec<Vec<u32>> {
+pub(super) fn neighbours(mesh: &PolyMesh) -> Vec<Vec<u32>> {
     let mut around: Vec<Vec<u32>> = vec![Vec::new(); mesh.vertex_count()];
     for face in &mesh.faces {
         for at in 0..face.len() {
@@ -1013,7 +1013,10 @@ fn relax(mesh: &mut PolyMesh, around: &[Vec<u32>], weight: &[f32], step: f32) {
 }
 
 /// Taubin's smooth-then-unshrink pairs, `passes` of them, over a weighted band.
-fn taubin(mesh: &mut PolyMesh, around: &[Vec<u32>], weight: &[f32], passes: usize) {
+///
+/// Shared with `skull::shape_submental`, which fairs the shelf it cuts under the
+/// chin with the same pair the column is faired with.
+pub(super) fn taubin(mesh: &mut PolyMesh, around: &[Vec<u32>], weight: &[f32], passes: usize) {
     for _ in 0..passes {
         relax(mesh, around, weight, FAIR_SMOOTH);
         relax(mesh, around, weight, FAIR_UNSHRINK);

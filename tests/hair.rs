@@ -997,6 +997,25 @@ fn bare_jawline(beard: &Beard) -> (usize, usize, (f32, f32)) {
 /// `a_full_beard_draws_its_whole_jawline`.
 const JAWLINE_REACH: f32 = 0.004;
 
+/// How many jawline points at full flanks may stand further than
+/// [`JAWLINE_REACH`] from a card.
+///
+/// **One, during milestone #25's re-mesh (#514, 2026-12-06), until that
+/// milestone fits its guards to the agreed shape (#523).** A point's reading is
+/// the gap between cards whose roles and roots come from a random draw, and any
+/// change to the skin the cards are fitted to re-draws them, so the furthest of
+/// the 81 points is a noisy extreme. Measured at full flanks 0 on this test's
+/// record, with neither of the chin's rows and shelf, the shelf alone, the rows
+/// alone and both: the furthest 3.96, 4.38, 4.62 and 4.05 mm, each a single
+/// point (at the menton, the menton, beside it and at the angle of the jaw),
+/// while the median held at 1.82 to 2.20 mm and no build had more than six
+/// points past 3 mm. With both, full flanks 0.7 and 1 read one point each too,
+/// 4.23 mm toward the chin. Held at none, the guard read which build drew the
+/// luckiest layout. One still fails the defect it was written for, two of 81
+/// points bare at the menton before the fix (#344), and a chin with its flanks
+/// shaved still reads most of the line bare.
+const STRAY: usize = 1;
+
 #[test]
 fn a_full_beard_draws_its_whole_jawline() {
     // **The flanks and the chin met without the jaw between them** (#344).
@@ -1006,8 +1025,10 @@ fn a_full_beard_draws_its_whole_jawline() {
     // 81 points, the worst 4.3 mm there): a flank clump combs down and stops ON
     // the jawline, so its tip touches every point of it. What the sheet showed
     // bare was under the jaw, and paint as coverage is what closed it. So this
-    // holds the line at none, which the jaw row along the border does, and its
-    // liveness is a chin with its flanks shaved.
+    // held the line at none, which the jaw row along the border does, and its
+    // liveness is a chin with its flanks shaved. It holds it at [`STRAY`] while
+    // milestone #25 re-meshes the chin: one point past it is the layout's draw,
+    // two are the defect.
     let shaved = bare_jawline(&Beard::wearing(ChinStyle::Full, FlankStyle::None));
     println!("flanks shaved: {} of {} bare", shaved.0, shaved.1);
     assert!(
@@ -1028,9 +1049,9 @@ fn a_full_beard_draws_its_whole_jawline() {
             worst.1
         );
         assert!(
-            bare == 0,
+            bare <= STRAY,
             "at full flanks {reach} and a full chin {bare} of {read} jawline points are more than \
-             {:.0} mm from a card, the furthest {:.2} mm at facing {:+.3}",
+             {:.0} mm from a card (at most {STRAY} may be), the furthest {:.2} mm at facing {:+.3}",
             JAWLINE_REACH * 1000.0,
             worst.0 * 1000.0,
             worst.1

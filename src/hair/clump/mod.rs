@@ -522,7 +522,19 @@ pub struct Sowing<'a> {
 /// than give them to hair: the budget's target came down to 25,000 instead,
 /// leaving 3,876, which this ceiling spends 85 percent of. The product is
 /// 21,124 + 3,300 = 24,424.
-pub const MAX_TRIANGLES: usize = 3_300;
+///
+/// **RAISED TO 3,340 during milestone #25's re-mesh** (#514, 2026-12-06), by
+/// the owner's standing rule for a re-mesh: a limit hit mid-re-mesh is raised
+/// with a note pointing at the de-densify pass (#525), which re-tightens it to
+/// what the finished body measures. The floor moved, not the leftover: the
+/// shelf `face::shape_submental` cuts under the chin turns the ramp from the
+/// chin to the throat into a shelf and a corner, a longer surface for a beard
+/// to root on. Re-measured over the same 300 rolled seeds, every catalogue
+/// style on each seed's own face: the dearest is still a bun on seed 114, at
+/// 3,312 with the shelf against 3,206 without it, the only face past 3,300,
+/// and the next is seed 85 at 3,134. 3,340 clears it by 28, about the 24 the
+/// old ceiling kept.
+pub const MAX_TRIANGLES: usize = 3_340;
 
 /// How many times a head of hair is regrown to get under [`MAX_TRIANGLES`].
 ///

@@ -10,6 +10,7 @@
 
 use glam::{Mat4, Vec2, Vec3};
 use symbios_avatar::StrandMask;
+use symbios_avatar::mesh::{fan, fan_hub};
 
 /// How a surface responds to light.
 #[derive(Clone, Copy, Debug)]
@@ -316,9 +317,19 @@ impl GBuffer {
                 }
             };
             for face in item.faces {
-                let last = face.len().saturating_sub(2);
-                for corner in 1..face.len().saturating_sub(1) {
-                    let tri = [face[0], face[corner], face[corner + 1]];
+                // Fanned from the corner the engine fans it from, so this draws
+                // the triangles a GPU is handed (`PolyMesh::triangulated`). A
+                // posed body picks from its posed corners, which can differ from
+                // the rest pose's pick only where two corners score alike.
+                let corners = face.len();
+                let hub = fan_hub(item.positions, face);
+                let last = corners.saturating_sub(2);
+                for corner in 1..corners.saturating_sub(1) {
+                    let tri = [
+                        face[hub],
+                        face[(hub + corner) % corners],
+                        face[(hub + corner + 1) % corners],
+                    ];
                     // Which of the triangle's edges, each named by the corner
                     // opposite it, are the polygon's own rather than a fan
                     // diagonal: the one opposite the fan's hub always is, and
@@ -525,8 +536,7 @@ impl GBuffer {
         let size = Vec2::new(self.width as f32, self.height as f32);
         for item in items {
             for face in item.faces {
-                for corner in 1..face.len().saturating_sub(1) {
-                    let tri = [face[0], face[corner], face[corner + 1]];
+                for tri in fan(item.positions, face) {
                     let clip = tri.map(|at| camera.transform_point3(item.positions[at as usize]));
                     let screen = clip.map(|point| {
                         Vec2::new(
@@ -704,17 +714,10 @@ impl ShadowMap {
 pub fn smooth_normals(positions: &[Vec3], faces: &[Vec<u32>]) -> Vec<Vec3> {
     let mut normals = vec![Vec3::ZERO; positions.len()];
     for face in faces {
-        if face.len() < 3 {
-            continue;
-        }
-        for corner in 1..face.len() - 1 {
-            let (a, b, c) = (
-                positions[face[0] as usize],
-                positions[face[corner] as usize],
-                positions[face[corner + 1] as usize],
-            );
+        for tri in fan(positions, face) {
+            let [a, b, c] = tri.map(|index| positions[index as usize]);
             let weighted = (b - a).cross(c - a);
-            for &index in [face[0], face[corner], face[corner + 1]].iter() {
+            for index in tri {
                 normals[index as usize] += weighted;
             }
         }

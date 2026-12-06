@@ -1204,12 +1204,56 @@ enum Split {
 /// A band's cost lives in its azimuth, which is why the two ends here are
 /// measured rather than guessed at.
 ///
-/// **The fifth field is which way a pass splits, and two passes split DOWN
-/// only** (#189): the second of the nose-base pair and the lip band. See
+/// **The eleventh region is the chin's UNDERSIDE, and it is the pass the note
+/// on the crest asked for** (#514): a shape that needs the rows. The shelf
+/// [`shape_submental`] cuts under the chin runs back off the chin nearly level
+/// and turns down into the throat, and below the chin's pad the rows it finds
+/// are the neck column's, 7.7 mm apart in height on the default body. The cut
+/// is faired ([`SHELF_FAIR_PASSES`]), and on rows that far apart the fairing
+/// washed the shelf and its corner back into one soft slope. Halved DOWN they
+/// are 3.9 mm apart and both hold, lit and in the normal pass, on the default
+/// body, the masculine end of the frame axis and seed 3 (A/B renders,
+/// 2026-12-05).
+///
+/// **Here, before the column's fairing, rather than cut by the shelf itself
+/// after it.** Cut after the fairing (tried the same day), the rows left the
+/// column exactly as it was, but the shelf came out creased along its length
+/// on seed 3 and ridged down the throat below the corner on seeds 0 and 21,
+/// and still ridged with the rows widened to the whole reach of the shelf's
+/// fairing. Run through the column's own fairing (`face::neck::fair`), they
+/// are not.
+///
+/// **The band starts at -0.60, below `CHIN`'s pad (-0.53 to -0.575), because
+/// the chin is a landmark.** [`Skull::chin`] is read off the midline's first
+/// crest and `Canon` hangs the mouth from it, so rows that sample the pad more
+/// finely move the mouth: with the band's top at -0.55, the rows alone moved
+/// seed 42's chin from -1.002 head radii to -1.026. See [`SHELF_FAIR_BELOW`]
+/// for where the chin stands with the band as it is.
+///
+/// **The floor is [`JUNCTION`] itself, where the shelf's cut ends, and not a
+/// row past it.** At -0.72 the pass split the lowest head-owned row in front
+/// of the throat, and on a lean, long neck the faces beside the split rows
+/// reach 2.5 mm further down it (seed 42 lean thin tall at frame -2: 99.9 mm
+/// along the neck bone against 102.4). The head's lowest face is the ceiling
+/// on the level lines a top's collar may be re-cut under
+/// (`dress::garment::close`), and the line that body's collar stood at went
+/// with it. At -0.70 that face stays where it was.
+///
+/// The azimuth, 0.70, was chosen on the first band tried, from -0.49: there it
+/// cost +1,518 triangles on the default body at 0.30, +912 at 0.55, +576 at
+/// 0.70 and +408 at 0.80, and 0.70 covers the shelf's whole fade
+/// ([`SHELF_FADE_OUT`]) on the column it is cut from. The band as it stands,
+/// measured with `examples/render --budget`: **+92 triangles on the default
+/// body and +266 on the dearest bald body** of `tests/budget.rs`'s sweep, seed 2
+/// lean thin tall at frame 0.
+///
+/// **The fifth field is which way a pass splits, and three passes split DOWN
+/// only** (#189, #514): the second of the nose-base pair, the lip band and the
+/// chin's underside. See
 /// [`Split`]: the head's cells are 2:1 to 3.5:1 tall, a quartering keeps that,
 /// and the pair's second pass paid most of its 5,042 triangles for an across
 /// cell the band did not need.
-const FACE_PASSES: [(f32, f32, f32, f32, Split); 10] = [
+const FACE_PASSES: [(f32, f32, f32, f32, Split); 11] = [
     // **The broadest pass, and it is here because the body's subdivision level
     // halved** (#107). Eight-point cage rings buy the body a smooth surface at
     // one Catmull-Clark pass instead of two, which is where the triangle budget
@@ -1273,6 +1317,10 @@ const FACE_PASSES: [(f32, f32, f32, f32, Split); 10] = [
     // carry it — the sheets beat the arithmetic, which is #193's standing
     // order for this band.
     (0.55, 0.92, -0.575, -0.415, Split::Both),
+    // The UNDERSIDE of the chin (#514), halved DOWN only, for the shelf
+    // [`shape_submental`] cuts there, from below `CHIN`'s pad down to
+    // `JUNCTION` and not a row past it: see the note above.
+    (0.70, 1.0, -0.70, -0.60, Split::Down),
 ];
 
 /// The `FACE_PASSES` band edge that selects a given height on the built face.
@@ -1372,9 +1420,9 @@ pub fn refine_face(mesh: &PolyMesh, rig: &Rig, levels: usize) -> PolyMesh {
     for pass in 0..levels {
         // Passes past the last named one repeat the LAST entry rather than
         // widening again, so asking for more resolution never spends it on a
-        // forehead. Since #196 that entry is the front of the mandible's
-        // border, not the mouth's tightest band, so an extra pass buys the
-        // jaw's border and not the lips; the crate asks for exactly the passes
+        // forehead. Since #514 that entry is the chin's underside, halved
+        // down, not the mouth's tightest band, so an extra pass buys rows
+        // under the chin and not the lips; the crate asks for exactly the passes
         // named (`FACE_REFINEMENT`), and `examples/refinecost`'s last row is
         // what one more would cost.
         let (near, far, low, high, split) = FACE_PASSES[pass.min(FACE_PASSES.len() - 1)];
@@ -1716,6 +1764,273 @@ fn construct_submental(mesh: &mut PolyMesh, owned: &[bool], centre: Vec3, radius
             smooth((1.0 - t) / 0.12) * smooth((SUBMENTAL_SPAN * radius - across) / (0.12 * radius));
         point.z = centre.z + local.z - excess * fade;
     }
+}
+
+/// How much of the crest-to-throat drop the shelf under the chin has spent, at
+/// each share of the run from the chin's crest down to [`JUNCTION`] (#514).
+///
+/// **A shelf and a corner, where [`SUBMENTAL_SPEND`] is deliberately one soft
+/// curve.** Seen in profile, the skin under a chin runs back nearly level and
+/// turns down into the throat at a corner. The ceiling in
+/// [`construct_submental`] was softened to one curve, and the column's fairing
+/// (`face::neck::fair`) runs after it and refills whatever corner it does cut:
+/// on the default body, given these shares, the fairing put 12 mm back two
+/// centimetres under the chin, five of them its melt. So these shares are cut by
+/// [`shape_submental`] AFTER the fairing, and only there.
+///
+/// The shape is the CC0 reference's own run: 0.16 of the drop spent a sixth of
+/// the way down, 0.76 by a third, 0.92 by half. The reference no longer binds
+/// (the owner, 2026-12-05): the shares are kept because they render as chin,
+/// shelf, corner and throat on every body of the sweep.
+///
+/// Provenance: **shape from the reference, judged by render** across the
+/// frame axis, the muscular and heavy corners and seeds 0, 3, 9, 12, 15 and 21.
+#[rustfmt::skip]
+const SHELF_SPEND: [(f32, f32); 5] = [
+    (1.00, 1.00),
+    (0.50, 0.92),
+    (0.3333, 0.76),
+    (0.1667, 0.16),
+    (0.00, 0.00),
+];
+
+/// How far off the midline the shelf holds whole, and where it has faded out,
+/// in head radii (#514).
+///
+/// **A midline feature, faded rather than stopped.** [`construct_submental`]'s
+/// columns run out to half a radius, each from its own crest, and off the chin
+/// those crests are not a chin: on the default body the scan tops out on the
+/// face at 31 mm, lands on the neck's side at 41 mm and finds nothing at
+/// 52 mm. Cut with [`SHELF_SPEND`] between such anchors, the chord drew a hard
+/// diagonal crease from the chin down the side of the neck in three-quarter
+/// view, on the feminine end and on seeds 0, 12 and 21. So every column of the
+/// shelf starts at the MIDLINE crest's height, where off the chin the surface is
+/// already the neck's side and the ceiling runs along it, and the cut fades
+/// out between these two.
+///
+/// Provenance: **tuned by render**, in three-quarter view over the same sweep.
+const SHELF_FADE_IN: f32 = 0.15;
+/// See [`SHELF_FADE_IN`].
+const SHELF_FADE_OUT: f32 = 0.40;
+
+/// How many columns the shelf is measured in, out to [`SHELF_FADE_OUT`].
+///
+/// Read across as one C1 curve ([`knot`]). Read linearly between columns, the
+/// ceiling broke its slope at every column and the corner pleated at that
+/// pitch in the normal pass.
+const SHELF_COLUMNS: usize = 9;
+
+/// How many Taubin pairs fair the shelf once it is cut (#514).
+///
+/// **The cut is a clamp, and a clamp leaves a crease wherever it starts to
+/// bind.** Unfaired, the shelf met the chin at an edge and the throat at a
+/// fold. The column's own pair (`face::neck::taubin`) over the shelf alone: 16
+/// left streaks along the corner on seed 3, 32 do not, and the shelf stays. A
+/// smooth minimum instead of the clamp rounded the corner but dented the
+/// throat below it, where the ceiling runs close beside the surface.
+///
+/// Provenance: **tuned by render**, in the normal pass.
+const SHELF_FAIR_PASSES: usize = 32;
+
+/// How far below the chin crest's plateau the shelf's fairing begins, and how
+/// far it takes to arrive, in profile heights.
+///
+/// **Below the plateau, because the crest is a landmark.** [`Skull::chin`] is
+/// the middle of the first crest of the midline, and `Canon` hangs the whole
+/// feature frame from it. Begun a fiftieth ABOVE the crest, to round the
+/// chin's lower edge with the shelf, the fairing flattened the crest into a
+/// longer plateau and moved its middle up 5 to 8 mm on seeds 0, 7 and 21, and
+/// seed 21's chin fell to 1.0 mm ahead of its own lower lip against
+/// `the_chin_leads_its_own_lip`'s 1.5. Measured from the plateau's lower end
+/// rather than its middle ([`crest_span`]), because on some heads the plateau
+/// is long: begun a hundredth under the middle, the fairing sloped
+/// `examples/chinprofile`'s seed 15 and moved its landmark 7.3 mm.
+///
+/// **And close under it, because the rows are not even.** Within about 12 mm
+/// of the midline the face carries one row of faces, 7.5 mm tall, between the
+/// crest and the shelf; out from there the mandible's border (the tenth
+/// `FACE_PASSES` region) gives the same height two. The cut takes the lower
+/// row of that one face back 8 mm and the fairing rounds it back 7 more, while
+/// the rows beside it, where the fairing had barely begun (a fiftieth under
+/// the crest, then), kept their shape. In profile they stood up to 5.0 mm
+/// proud of the midline, and drew a step behind the chin's tip on the default
+/// body, both ends of the frame axis and seeds 0, 3 and 42. Begun just under
+/// the plateau and arrived a fiftieth under it, the fairing rounds them with
+/// the midline: at most 1.15 mm proud over eight bodies (seed 42), and the
+/// step is gone from the same renders.
+///
+/// Rows under the crest are the other cure, and not one: a row on the crest's
+/// lower flank stands nearer the field's own crest than the row the landmark
+/// stands on, and moved it 0.02 to 0.05 head radii down on 12 of 14 seeds.
+/// Begun a row lower, the rows still flipped seed 9's landmark 5 mm, because
+/// its crest row and the row under it stand level.
+///
+/// Provenance: **measured**, the prominence with a column scan of the faired
+/// surface in profile, and the landmark with `examples/chinprofile` on the
+/// default body and seeds 0, 1, 3, 7, 9, 12, 13, 15, 21, 23, 29, 42 and 99: it
+/// reads as shipped on all but seeds 0, 15 and 42, which move up 0.0044, 0.0041
+/// and 0.0047 head radii, under half a millimetre.
+const SHELF_FAIR_BELOW: f32 = 0.005;
+/// See [`SHELF_FAIR_BELOW`].
+const SHELF_FAIR_ARRIVE: f32 = 0.015;
+
+/// How much wider than the cut the shelf's fairing reaches, in head radii, so
+/// the cut's own fade is faired too.
+const SHELF_FAIR_WIDER: f32 = 0.05;
+
+/// Cuts the shelf under the chin, and its corner into the throat, on the
+/// finished column (#514).
+///
+/// **Last of the head's shaping, after the column's fairing and its narrowing,
+/// and that order is the fix.** Seen in profile on every body, the skin fell
+/// from the chin's tip to the throat as one straight ramp: no shelf under the
+/// jaw and no corner where the throat begins. Two causes, separated by
+/// experiment in the review of 2026-12-05: `SUBMENTAL_SPEND` was softened on
+/// purpose, and `face::neck::fair` runs after `construct_submental` and
+/// refills the corner. Only both together moved the picture. Steeper shares in
+/// the ceiling are faired back, and the ceiling repeated after the fairing with
+/// its own shares is the ramp again.
+///
+/// So the corner is cut here, where nothing smooths it away but this
+/// function's own fairing (`SHELF_FAIR_PASSES`), which rounds the clamp's
+/// creases and keeps the shelf. `construct_submental` is unchanged: it still
+/// takes the bulge off before the fairing, and it alone shapes the sides, where
+/// this has faded out (`SHELF_FADE_OUT`).
+///
+/// Each column of constant offset falls from the surface's own reach at the
+/// chin crest's height to its reach at `JUNCTION`, spending the drop by
+/// `SHELF_SPEND` plus `BUTTON`'s allowance for the chin's own dome. It only
+/// ever cuts, like the ceiling: a surface already behind the shelf keeps its
+/// shape.
+///
+/// Does nothing to a body whose midline has no chin crest (the render sweep's
+/// seed 15, whose profile climbs to the lip), nor to a head that is not a
+/// person's. Moves vertices without adding any: its rows are the eleventh
+/// `FACE_PASSES` region's.
+pub fn shape_submental(mesh: &mut PolyMesh, rig: &Rig) {
+    if !rig.anatomy.human_head() {
+        return;
+    }
+    let Some(&head) = rig.in_zone(Zone::Head).first() else {
+        return;
+    };
+    let centre = rig.joints[head].position;
+    let radius = rig.joints[head].radius;
+    if radius <= f32::EPSILON {
+        return;
+    }
+    let stretch = floor(rig, head) * SETTLE / JUNCTION;
+    if !stretch.is_finite() || stretch <= 0.0 {
+        return;
+    }
+    let metres = |height: f32| height * stretch * radius;
+
+    // The chin's crest on the midline, read as `Skull::chin` reads it: the
+    // first prominence walking up from the throat.
+    let extents = mesh.face_extents();
+    let Some((crest_lo, crest_hi)) = crest_span(
+        |y| midline(mesh, &extents, centre, y),
+        metres(JUNCTION),
+        metres(MENTON + 0.14),
+    ) else {
+        return;
+    };
+    let crest_y = 0.5 * (crest_lo + crest_hi);
+    let crest_at = crest_y / (stretch * radius);
+    // Where the crest's plateau ends below, which the fairing starts under
+    // ([`SHELF_FAIR_BELOW`]).
+    let plateau = crest_lo / (stretch * radius);
+
+    // Forward reach at a height above the joint and an offset from the
+    // midline, bisected along one column of the mesh.
+    let reach = |y: f32, across: f32| -> Option<f32> {
+        let column = mesh.column(&extents, centre.x + across, centre.y + y);
+        let inside = |z: f32| column.contains(centre.z + z);
+        let mut far = radius * 2.5;
+        if !inside(0.0) || inside(far) {
+            return None;
+        }
+        let mut near = 0.0f32;
+        for _ in 0..32 {
+            let middle = 0.5 * (near + far);
+            if inside(middle) {
+                near = middle;
+            } else {
+                far = middle;
+            }
+        }
+        Some(near)
+    };
+    // Out to the last column that measured both ends: a column with nothing
+    // to measure keeps its surface, so the fade ends where the measuring does.
+    let (mut tops, mut bottoms) = (Vec::new(), Vec::new());
+    for column in 0..SHELF_COLUMNS {
+        let across = SHELF_FADE_OUT * radius * column as f32 / (SHELF_COLUMNS - 1) as f32;
+        let (Some(top), Some(bottom)) = (reach(crest_y, across), reach(metres(JUNCTION), across))
+        else {
+            break;
+        };
+        tops.push((across, top));
+        bottoms.push((across, bottom));
+    }
+    let Some(&(widest, _)) = tops.last().filter(|_| tops.len() >= 2) else {
+        return;
+    };
+    let out = (widest / radius).min(SHELF_FADE_OUT);
+    let into = SHELF_FADE_IN * out / SHELF_FADE_OUT;
+    let fade = |across: f32| smooth((out - across / radius) / (out - into));
+
+    let owned: Vec<bool> = mesh
+        .positions
+        .iter()
+        .map(|&point| rig.joints[rig.nearest_bone(point).joint].zone == Zone::Head)
+        .collect();
+    let run = (crest_at - JUNCTION).max(f32::EPSILON);
+    for (point, &mine) in mesh.positions.iter_mut().zip(&owned) {
+        let local = *point - centre;
+        let height = local.y / (stretch * radius);
+        let across = local.x.abs();
+        if !mine
+            || height >= crest_at
+            || height <= JUNCTION
+            || local.z <= 0.0
+            || across >= out * radius
+        {
+            continue;
+        }
+        let t = (crest_at - height) / run;
+        let allowed = BUTTON * radius * smooth((BUTTON_RUN - t) / BUTTON_RUN);
+        let spent = knot(&SHELF_SPEND, t);
+        let ceiling =
+            knot(&tops, across) * (1.0 - spent) + knot(&bottoms, across) * spent + allowed;
+        let excess = local.z - ceiling;
+        if excess > 0.0 {
+            // Faded at the bottom as the ceiling is, so the cut meets the
+            // throat with no step.
+            point.z -= excess * smooth((1.0 - t) / 0.12) * fade(across);
+        }
+    }
+
+    // The clamp's creases, faired over the shelf: from just below the crest's
+    // plateau, which carries a landmark ([`SHELF_FAIR_BELOW`]), down to the
+    // head's own floor, and a little wider than the cut.
+    let weight: Vec<f32> = mesh
+        .positions
+        .iter()
+        .zip(&owned)
+        .map(|(&point, &mine)| {
+            let local = point - centre;
+            if !mine || local.z <= 0.0 {
+                return 0.0;
+            }
+            let height = local.y / (stretch * radius);
+            smooth((plateau - SHELF_FAIR_BELOW - height) / SHELF_FAIR_ARRIVE)
+                * smooth((height - JUNCTION / SETTLE) / (JUNCTION / SETTLE - JUNCTION).abs())
+                * smooth((out + SHELF_FAIR_WIDER - local.x.abs() / radius) / (out - into))
+        })
+        .collect();
+    let around = super::neck::neighbours(mesh);
+    super::neck::taubin(mesh, &around, &weight, SHELF_FAIR_PASSES);
 }
 
 /// Where a point on an unshaped head ends up once the skull is shaped.
@@ -5335,6 +5650,20 @@ const FLAT: f32 = 0.0001;
 ///
 /// `reach` is the midline profile, [`midline`] at a height above the joint.
 fn menton(reach: impl Fn(f32) -> Option<f32>, throat: f32, ceiling: f32) -> Option<f32> {
+    crest_span(reach, throat, ceiling).map(|(lo, hi)| 0.5 * (lo + hi))
+}
+
+/// The crest [`menton`] finds, as the span of heights level with its maximum:
+/// the lowest and the highest, in metres above the head joint.
+///
+/// **A crest is a plateau, and what stands on it is the landmark** ([`FLAT`]).
+/// [`menton`] answers with the middle; a caller that has to leave the landmark
+/// where it is has to leave the whole plateau alone, and on some heads the
+/// plateau runs a long way below its middle: `examples/chinprofile`'s seed 15
+/// carries its chin on one flat facet over 5 mm tall, and the shelf's fairing,
+/// begun a hundredth of a profile height under the middle, sloped it and moved
+/// the landmark 7.3 mm.
+fn crest_span(reach: impl Fn(f32) -> Option<f32>, throat: f32, ceiling: f32) -> Option<(f32, f32)> {
     /// How finely, in metres. Half the finest cell the face ever carries.
     const STEP: f32 = 0.0009;
     /// How coarsely the crest is bracketed first, in metres. Four fine steps,
@@ -5343,35 +5672,52 @@ fn menton(reach: impl Fn(f32) -> Option<f32>, throat: f32, ceiling: f32) -> Opti
 
     // The lowest crest in a range: the running maximum, held until the profile
     // has fallen clear of it, reported as the span of heights that are level
-    // with that maximum. `fell` says whether the crest ended inside the range or
-    // the scan simply ran out of head.
+    // with that maximum. `fell` is where the crest ended inside the range, or
+    // `None` if the scan simply ran out of head; `first` is the first height
+    // the scan found surface at.
     let crest = |from: f32, to: f32, step: f32| {
-        let (mut top, mut lo, mut hi, mut fell) = (f32::MIN, from, from, false);
+        let (mut top, mut lo, mut hi, mut fell) = (f32::MIN, from, from, None);
+        let mut first = None;
         let mut y = from;
         while y <= to {
             if let Some(at) = reach(y) {
+                first.get_or_insert(y);
                 if at > top + FLAT {
                     (top, lo, hi) = (at, y, y);
                 } else if at >= top - FLAT {
                     (top, hi) = (top.max(at), y);
                 } else if top - at > FALL {
-                    fell = true;
+                    fell = Some(y);
                     break;
                 }
             }
             y += step;
         }
-        (top > f32::MIN).then_some((lo, hi, fell))
+        (top > f32::MIN).then_some((lo, hi, fell, first.unwrap_or(from)))
     };
-
-    let (lo, hi, fell) = crest(throat, ceiling, COARSE)?;
-    if !fell {
-        return None;
-    }
+    // **A crest the coarse scan STARTS on is no crest** (#514): a profile
+    // falling from the first height it reads is the upper flank of whatever
+    // stands below `throat`, which is where the caller says nothing is a chin.
+    // A level shelf under seed 15's short chin once left a 1 mm crest of the
+    // throat standing just below the floor, and both passes answered with
+    // where they started: the fine one a coarse step under the floor, 24 mm
+    // below the chin. So the coarse scan steps past a crest it starts on, from
+    // where the profile fell clear of it, until it meets one it rose to. The
+    // fine re-read does not: it starts a coarse step under a crest already
+    // found, and may well start on that crest's own plateau.
+    let mut from = throat;
+    let (lo, hi) = loop {
+        let (lo, hi, fell, first) = crest(from, ceiling, COARSE)?;
+        let at = fell?;
+        if lo > first {
+            break (lo, hi);
+        }
+        from = at;
+    };
     // Re-read at the fine step inside the bracket the coarse pass gave, widened
     // by one coarse step either side so the plateau's own ends are inside it.
-    let (lo, hi, _) = crest(lo - COARSE, hi + COARSE, STEP)?;
-    Some(0.5 * (lo + hi))
+    let (lo, hi, _, _) = crest(lo - COARSE, hi + COARSE, STEP)?;
+    Some((lo, hi))
 }
 
 /// Where a lateral offset falls in a band's own columns.
