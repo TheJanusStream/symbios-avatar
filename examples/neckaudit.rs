@@ -181,6 +181,10 @@ const JUNCTIONS: [(f32, f32); 5] = [
 /// - TURN: the sharpest bend in the back line, as the angle between
 ///   successive 10 mm segments of it. A ledge is a pair of sharp turns; a
 ///   trapezius is a gentle one.
+/// - LEAN: the back line's angle off plumb over the 80 mm under the ladder's
+///   top. A column that runs straight down into the trunk past C7 reads a few
+///   degrees; one that ends at C7, with the upper back sloping out under it,
+///   reads more (#518).
 /// - SLOPE: the angle of the shoulder line against horizontal, from where the
 ///   silhouette leaves the column to the acromion. `examples/reference`'s
 ///   shoulder table reads the same angle off the CC0 mannequins.
@@ -192,8 +196,10 @@ const JUNCTIONS: [(f32, f32); 5] = [
 fn junction() {
     println!();
     println!("the junction: collar, nape and trapezius, by silhouette (#300)");
-    println!("  fem   mass   overhang coronal  overhang sagittal   turn    slope   waist/skull");
-    println!("                 (mm, + is a rim)   (mm, + is a ledge)  (deg)   (deg)");
+    println!(
+        "  fem   mass   overhang coronal  overhang sagittal   turn    lean    slope   waist/skull"
+    );
+    println!("                 (mm, + is a rim)   (mm, + is a ledge)  (deg)   (deg)   (deg)");
     for (femininity, mass) in JUNCTIONS {
         let mut record = AvatarRecord::new("Junction", Archetype::default());
         record.composites.femininity = femininity;
@@ -208,17 +214,18 @@ fn junction() {
             continue;
         };
         println!(
-            "  {femininity:+.1}  {mass:+.1}   {:15.1}  {:17.1}  {:6.1}  {:6.1}   {:.3}",
+            "  {femininity:+.1}  {mass:+.1}   {:15.1}  {:17.1}  {:6.1}  {:6.1}  {:6.1}   {:.3}",
             read.collar * 1000.0,
             read.nape * 1000.0,
             read.turn,
+            read.lean,
             read.slope,
             read.waist,
         );
     }
 }
 
-/// The junction's five readings. See [`junction`].
+/// The junction's six readings. See [`junction`].
 ///
 /// **Duplicated in `tests/throat.rs` on purpose**, as `visible_neck` is
 /// duplicated from `tests/plan.rs`: the test is the contract and this is the
@@ -228,6 +235,7 @@ struct Junction {
     collar: f32,
     nape: f32,
     turn: f32,
+    lean: f32,
     slope: f32,
     waist: f32,
 }
@@ -329,6 +337,15 @@ impl Junction {
             turn = turn.max(first.angle_to(second).abs().to_degrees());
         }
 
+        // The back line's lean off plumb over the 80 mm under the ladder's
+        // top: where the column ends at C7, the back leaves it there (#518).
+        const LEAN: usize = 40; // 80 mm, in steps
+        let (high, low) = (
+            backs.first().copied().flatten()?,
+            backs.get(LEAN).copied().flatten()?,
+        );
+        let lean = ((low - high) / (STEP * LEAN as f32)).atan().to_degrees();
+
         // The slope: from where the silhouette first stands 10 mm wider than
         // the column's foot, down to the acromion's top at its reach.
         let foot = wide(crown + 0.03)?;
@@ -361,6 +378,7 @@ impl Junction {
             collar,
             nape,
             turn,
+            lean,
             slope,
             waist: narrowest / skull_wide.max(f32::EPSILON),
         })

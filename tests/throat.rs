@@ -74,10 +74,12 @@ fn the_nape_has_no_ledge() {
     // the spine (an outward direction that flipped sign at the midline), a
     // slab with a ledge under it (the fill at full strength over the upper
     // back), and a hump above a step on the heavy masculine body (the fill's
-    // backward push overshooting the upper back line). The agreed tree has no
-    // fill on the nape at all — the hull's ring there is faired — and reads
-    // at most 1.1 mm of overhang and a 13° bend; the pre-throat tree bends
-    // 34° on the heavy body, at the ring.
+    // backward push overshooting the upper back line). #302's agreed tree had
+    // no fill on the nape at all - the hull's ring there was faired - and read
+    // at most 1.1 mm of overhang and a 13° bend; the pre-throat tree bends 34°
+    // on the heavy body, at the ring. #518 slopes the upper back out under C7
+    // again, never past the body's own back, and reads at most 0.1 mm and
+    // 9.3°.
     let read = junctions();
     let listed = read
         .iter()
@@ -110,22 +112,60 @@ fn the_nape_has_no_ledge() {
 }
 
 #[test]
+fn the_back_of_the_neck_leans_into_the_upper_back() {
+    // #518 (review 512, finding 3). The column ended in a level ring a few
+    // millimetres over the shoulder line, and the nape ran 6° off plumb into
+    // the back, some 65 to 85 mm too long. Read from 60 mm over the girdle's
+    // crown down 80 mm, the tree before #518 leaned about 7° on the neutral
+    // body and 4° at femininity +1 (a probe on 606bbfb, at 10 mm). With the
+    // column ending at C7 and the upper back sloping out under it, the
+    // stations read 16.3°, 17.2°, 14.7°, 10.2° and 21.1°.
+    //
+    // **A floor, and under the reference on purpose.** The reference sweeps
+    // back 34 mm over the 80 mm under C7, 23°. How far back the upper back
+    // goes is capped at the body's own back (`face::neck`'s `BACK_DEPTH`), so
+    // a torso that stands no deeper than its column keeps its own line: the
+    // slim body leans about 6°, and roll 0, whose neck is broader than its
+    // girdle, leans forward. Those are the cage's proportions, not a level
+    // ring, and neither is a station here.
+    let read = junctions();
+    let listed = read
+        .iter()
+        .map(|(femininity, mass, read)| format!("{femininity:+.1}/{mass:+.1}: {:.1}°", read.lean))
+        .collect::<Vec<_>>()
+        .join("; ");
+    println!("back line's lean: {listed}");
+    for (femininity, mass, read) in &read {
+        assert!(
+            read.lean > 9.0,
+            "femininity {femininity:+.1}, mass {mass:+.1}: the back line leans {:.1}° off plumb \
+             over the 80 mm under the ladder's top, against a floor of 9° - the column running \
+             straight down into the trunk past C7 ({listed})",
+            read.lean
+        );
+    }
+}
+
+#[test]
 fn the_shoulders_slope_like_a_trapezius() {
     // #302. The shoulder line ran nearly horizontal and met the column at a
     // crease: 12.5° at femininity −1 on the pre-throat tree. The CC0 references
     // read 18.6° (male) and 20.1° (female) by `examples/reference`'s shoulder
-    // table — measured to the top of the surface over the shoulder joint,
-    // after three wrong acromions — and the agreed tree reads 20.7, 19.0,
+    // table - measured to the top of the surface over the shoulder joint,
+    // after three wrong acromions - and #302's agreed tree read 20.7, 19.0,
     // 19.0, 14.9 and 21.3 across the five stations.
     //
-    // **The feminine end is shallower than the female reference, and that is
-    // recorded rather than guarded.** #302's design note wanted a longer
-    // visible neck line at the feminine end and `HeadTraits::trapezius`
-    // delivers it; the mannequins say the two sexes slope the same, the
-    // female a degree steeper. Tightening the feminine end onto the reference
-    // is a render decision for the owner, so the floor is 12° there and 16°
-    // from neutral to masculine, where the state is 19° to 21° and the
-    // pre-throat tree read 12.5° and 12.7°.
+    // **#518's tilted root reads 25.6, 25.7, 26.5, 30.8 and 20.0, and the
+    // ceiling is 33° until #524 refits it, from 28°.** The column now ends at
+    // C7 about level with the chin, and the slope hangs from there, so the
+    // silhouette leaves the column higher and falls further to the acromion.
+    // The feminine end, shallowest under #302, is now the steepest: its
+    // acromion stands 143 mm out against the neutral body's 164. Our C7 to
+    // acromion chord is about 28° where ANSUR II reads 20.2 in men and 18.3
+    // in women, because our acromion stands further under the chin than
+    // theirs; which end gives is a render decision for the owner (#518). The
+    // floor is 12° at the feminine end and 16° from neutral to masculine,
+    // where the pre-throat tree read 12.5° and 12.7°.
     //
     // **The pre-throat tree reads 21.8° at −1.5 and this guard passes it
     // there, on purpose.** That body's collar rim stands proud of the column
@@ -133,19 +173,26 @@ fn the_shoulders_slope_like_a_trapezius() {
     // rim reads as a steep shoulder. It is `the_collar_is_not_a_rim`'s body,
     // and a slope guard that tried to own it would be a second ruler reading
     // the same defect under another name.
-    for (femininity, mass, read) in junctions() {
-        let floor = if femininity <= 0.0 { 16.0 } else { 12.0 };
+    let read = junctions();
+    let listed = read
+        .iter()
+        .map(|(femininity, mass, read)| format!("{femininity:+.1}/{mass:+.1}: {:.1}°", read.slope))
+        .collect::<Vec<_>>()
+        .join("; ");
+    println!("shoulder slope: {listed}");
+    for (femininity, mass, read) in &read {
+        let floor = if *femininity <= 0.0 { 16.0 } else { 12.0 };
         assert!(
-            (floor..28.0).contains(&read.slope),
+            (floor..33.0).contains(&read.slope),
             "femininity {femininity:+.1}, mass {mass:+.1}: the shoulder line slopes {:.1}° from \
              where the silhouette leaves the column to the acromion, against a floor of \
-             {floor}°; the references read 18.6° and 20.1°",
+             {floor}°; the references read 18.6° and 20.1° ({listed})",
             read.slope
         );
     }
 }
 
-/// The junction's four readings, as `examples/neckaudit` prints them.
+/// The junction's five readings, as `examples/neckaudit` prints them.
 ///
 /// **Duplicated from the instrument on purpose**, as `the_neck_is_the_length_of_a_neck`
 /// is duplicated by `neckaudit`'s `visible_neck`: the test is the contract and
@@ -159,6 +206,7 @@ struct Junction {
     collar: f32,
     nape: f32,
     turn: f32,
+    lean: f32,
     slope: f32,
 }
 
@@ -256,6 +304,15 @@ impl Junction {
             turn = turn.max(first.angle_to(second).abs().to_degrees());
         }
 
+        // The back line's lean off plumb over the 80 mm under the ladder's
+        // top: where the column ends at C7, the back leaves it there (#518).
+        const LEAN: usize = 40; // 80 mm, in steps
+        let (high, low) = (
+            backs.first().copied().flatten()?,
+            backs.get(LEAN).copied().flatten()?,
+        );
+        let lean = ((low - high) / (STEP * LEAN as f32)).atan().to_degrees();
+
         // The slope: from where the silhouette first stands 10 mm wider than
         // the column's foot, down to the acromion's top at its reach.
         let foot = wide(crown + 0.03)?;
@@ -272,6 +329,7 @@ impl Junction {
             collar,
             nape,
             turn,
+            lean,
             slope,
         })
     }

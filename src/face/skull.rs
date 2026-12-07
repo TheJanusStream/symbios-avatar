@@ -883,12 +883,13 @@ pub struct HeadTraits {
     /// one line the frame axis moves most in a silhouette: a masculine body
     /// carries a big trapezius and a short visible neck, a feminine one a
     /// long visible neck line over a shoulder that falls away. Applied by
-    /// [`super::neck::trapezius`] on the column's own frame; its amplitude is
-    /// a share of the girdle's radius, which already carries mass, so this
-    /// is the frame term alone.
+    /// [`super::neck::trapezius`] to the height of the neck's root at C7 over
+    /// the acromion (#518), which the acromion's own height and the girdle
+    /// already carry mass into, so this is the frame term alone.
     ///
     /// Provenance: **sized by render** against the two CC0 mannequins'
-    /// shoulder lines.
+    /// shoulder lines; its share of C7's height matches ANSUR II's two sexes
+    /// (see the neck module's `FRAME_SHARE`).
     pub trapezius: f32,
 }
 
@@ -967,14 +968,13 @@ impl HeadTraits {
             // No age term, and the field records the measurement that took it
             // back out.
             gonion: GONION + 0.036 * femininity,
-            // The frame term on the shoulder slope's fill; see the field. A
-            // feminine shoulder still has a trapezius, so it floors well
-            // above nothing.
+            // The frame term on the neck's root; see the field. A feminine
+            // shoulder still has a trapezius, so it floors well above nothing.
             //
-            // **A slope of 0.15, not 0.30**: the amplitude is already in
-            // girdle radii, and the girdle grows toward the masculine end
-            // through the girth, so the frame term compounds on it. At 0.30
-            // the −1.5 body's stand was 33 mm and the fill read as a slab.
+            // **A slope of 0.15, not 0.30**, set when this sized the crescent
+            // fill #518 replaced, whose stand was in girdle radii: at 0.30 the
+            // −1.5 body's stand was 33 mm and the fill read as a slab. Through
+            // `FRAME_SHARE` the same 0.15 now gives C7 ANSUR II's two sexes.
             trapezius: (1.0 - 0.15 * femininity).max(0.5),
         }
     }

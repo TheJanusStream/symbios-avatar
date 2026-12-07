@@ -375,9 +375,10 @@ pub(crate) fn build_body_pushed(
         // And the chin's turn and its front pad above it (#515), after the
         // shelf, so nothing smooths them away. See `face::skull::shape_chin_pad`.
         face::shape_chin_pad(&mut mesh, &rig);
-        // And the trapezius, last: a fill of the crease the narrowing leaves
-        // between the column and the shoulder, smooth by construction and so
-        // run after the fairing rather than relaxed by it. See `face::neck`.
+        // And the trapezius, last: the neck's root tilted up to C7 behind and
+        // the shoulder's slope and the upper back hung from it (#518), smooth
+        // by construction and so run after the fairing rather than relaxed by
+        // it. See `face::neck`.
         face::fill_trapezius(&mut mesh, &rig, traits);
         // A beast's head, shaped onto the head its plan declares (#367): the
         // beast's counterpart of the face and skull passes above, which

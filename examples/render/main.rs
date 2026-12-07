@@ -32,6 +32,7 @@
 //! cargo run --release --example render -- --head       # close up on face and hair
 //! cargo run --release --example render -- --close hand # or head, hand, foot
 //! cargo run --release --example render -- --close throat # the collar and the trapezius line
+//! cargo run --release --example render -- --root --bare # the neck's root: side on, behind, three quarters (#518)
 //! cargo run --release --example render -- --close brows # or any follicle region
 //! cargo run --release --example render -- --brow thick  # or natural, sculpted, none
 //! cargo run --release --example render -- --scalp bob 0.8 # crop, bob, long, tied, curly,
@@ -1371,7 +1372,10 @@ fn run() {
     // side on, from behind and above as the game's camera sees it, three
     // quarters behind, and behind level. `--nape-pose` draws it nodded, turned,
     // or at the end of a rest (`nod`, `turn`, or a gesture's name).
-    if args.iter().any(|arg| arg == "--nape") || args.iter().any(|arg| arg == "--mane") {
+    if ["--nape", "--mane", "--root"]
+        .iter()
+        .any(|flag| args.iter().any(|arg| arg == flag))
+    {
         let mut pose = subject.standing();
         let rig = &subject.avatar.rig;
         match value("--nape-pose").map(String::as_str) {
@@ -1432,6 +1436,18 @@ fn run() {
                 sheet.blit(&subject.shoot(&built, &tints, &frame), index * VIEW, 0);
             }
             write(&out, "play", &sheet);
+            return;
+        }
+        // **The neck's root** (#518): the column from the back of the head down
+        // to the shoulder blades, where the nape meets the upper back and the
+        // trapezius rises to it - side on, behind, three quarters behind and
+        // three quarters ahead.
+        if args.iter().any(|arg| arg == "--root") {
+            let Some(frames) = subject.root() else {
+                eprintln!("--root frames a neck: this body has none");
+                std::process::exit(2);
+            };
+            write(&out, "root", &subject.render(&pose, 0.0, &frames));
             return;
         }
         let Some(frames) = subject.nape(&pose) else {
@@ -2788,6 +2804,31 @@ impl Subject {
                 ..wide
             },
         ])
+    }
+
+    /// Four views of the neck's root (#518), each spanning a quarter more than
+    /// the height from the girdle's joint up to the head's, centred between
+    /// them: side on, behind, three quarters behind and three quarters ahead,
+    /// level. The nape's line into the
+    /// upper back and the trapezius's rise to the column both sit in this band,
+    /// which the nape framing cuts off at the shoulders and the throat framing
+    /// sees from in front. Framed on the rest skeleton, so the same body frames
+    /// the same in every pose.
+    fn root(&self) -> Option<[Frame; 4]> {
+        use std::f32::consts::{FRAC_PI_2, FRAC_PI_4, PI};
+        let rig = &self.avatar.rig;
+        let &head = rig.in_zone(Zone::Head).first()?;
+        let &neck = rig.in_zone(Zone::Neck).first()?;
+        let girdle = &rig.joints[rig.joints[neck].parent?];
+        let top = rig.joints[head].position.y;
+        let bottom = girdle.position.y;
+        let of = |turn: f32| Frame {
+            turn,
+            pitch: 0.0,
+            centre: Vec3::new(0.0, (top + bottom) * 0.5, rig.joints[neck].position.z),
+            span: (top - bottom) * 1.25,
+        };
+        Some([of(FRAC_PI_2), of(PI), of(3.0 * FRAC_PI_4), of(FRAC_PI_4)])
     }
 
     /// Four views of the back of the head in `pose` (#388), framed on the head

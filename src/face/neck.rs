@@ -1026,58 +1026,176 @@ pub fn fair(mesh: &mut PolyMesh, rig: &Rig, traits: &HeadTraits) {
     }
 }
 
-/// How far the trapezius fill stands off the crease between the column and
-/// the shoulder, in GIRDLE radii, on the neutral body.
+/// How far C7 stands over the acromion's top, in HEAD radii, on the neutral
+/// frame: the height of the neck's root behind (#518).
 ///
-/// Girdle radii rather than head radii, because the girdle already carries
-/// the body's mass and frame through the allometric girth — a heavy body's
-/// fill is bigger in millimetres for the same constant — and
-/// [`HeadTraits::trapezius`] puts the frame axis on top of that.
+/// **The column ended in a level ring** (review 512, finding 3: 70 mm under
+/// the chin in front, 76 at the side, 86 behind), where C7 stands about level
+/// with the chin's underside, 78.7 mm over the suprasternal notch in men and
+/// 66.0 in women (ANSUR II), and the nape ran 6 degrees off plumb into the
+/// back. So the root tilts ([`Root`]): it is highest at C7 behind and at the
+/// girdle's crown in front, and the shoulder's slope and the upper back hang
+/// from it.
 ///
-/// Provenance: **tuned by render**, on `--close throat` across the frame axis.
-const TRAPEZIUS_RISE: f32 = 0.18;
+/// **Over the acromion, in head radii**: the acromion is where the slope ends,
+/// and the head's radius is the ruler this module already speaks (see
+/// [`NECK_SKULL`]). [`HeadTraits::trapezius`] moves it through
+/// [`FRAME_SHARE`].
+///
+/// **0.85, above the data's 0.665.** ANSUR II puts C7 76.6 mm over the
+/// acromion in men and 60.6 in women, 0.665 head radii at the neutral frame,
+/// and there the slope seen from behind only began to flare 55 to 60 mm under
+/// the chin, where in life it flares from about the chin. At 0.85 C7 lands 3
+/// to 31 mm under the chin on every sweep body but roll 0's narrow girdle (46
+/// mm). Our acromion stands further under the chin than ANSUR's, 101 mm on the
+/// default body against about 78, so no single ruler holds both ends; the
+/// render chose this end.
+///
+/// Provenance: **tuned by render** (#518), from behind, side on and three
+/// quarters on thirteen bodies, starting from ANSUR II.
+const C7_RISE: f32 = 0.85;
 
-/// How far UP the column the fill still reaches above the crease, as a share
-/// of the column's own run from the mandible's border to the girdle's crown,
-/// and how far BELOW the shoulder's own top line it reaches, in girdle radii.
+/// How much of [`HeadTraits::trapezius`]'s departure from 1 moves
+/// [`C7_RISE`].
 ///
-/// Up: the fill flares the base of the column into the shoulder, and the
-/// angle of that flare is the fill's height over this reach — a short reach
-/// is a lip, which is the collar #301 removed coming back. **A share of the
-/// run and not of the column's radius**, for the reason [`RAMP`] is: measured
-/// in radii it reached 1.2 of them, which on a small head is past the
-/// column's waist, and `the_neck_is_the_width_of_a_neck_on_every_head_it_carries`
-/// read the waist 0.872 of the skull against a ceiling of 0.83 — the fill was
-/// widening the one section this module exists to narrow. The waist sits at
-/// [`WAIST`] of the run below the border, so anything under `1 − WAIST` of
-/// the run above the crown leaves it alone; this stops well short of that.
-/// Down: the shoulder's top surface is what the fill raises, and the surface
-/// a girdle radius under it is the chest and the back, which it must not.
-const TRAPEZIUS_UP: f32 = 0.6;
+/// At femininity +1 and −1 the trait is 0.85 and 1.15, and this makes the
+/// rise 0.89 and 1.11 of the neutral body's. Their ratio, 0.80, is ANSUR II's
+/// 60.6 mm over 76.6.
+///
+/// Provenance: **ANSUR II**, the two sexes' C7 over the acromion.
+const FRAME_SHARE: f32 = 0.75;
+
+/// How high the root stands at the column's sides, as a share of C7's height
+/// over the girdle's crown.
+///
+/// The root runs from the crown in front to C7 behind as a power of how far
+/// round a point faces (see [`Root`]), and the power is chosen so that the
+/// side, square across, stands at this share. At 0.6 the side stood 47 mm
+/// under the chin on the default body, and the slope from behind began below
+/// the crescent fill it replaced.
+///
+/// Provenance: **tuned by render** (#518), together with [`C7_RISE`].
+const SIDE_RISE: f32 = 0.85;
+
+/// How far back the upper back is carried below C7, at most, in HEAD radii,
+/// and the drop over which it gets there and the drop over which it lets go.
+///
+/// Behind, the root is where the back of the neck turns into the upper back.
+/// Under it the surface is carried back onto `r0 + depth × (1 − (1 − u/drop)²)`,
+/// where `r0` is the column's own reach at the root and `u` the height under
+/// the root. That line leaves the column on a slope, turns plumb a drop below
+/// and lets go into the back over the fade. The reference sweeps back 34 mm
+/// over the 80 mm under C7. This carries the default body back 21 mm over the
+/// same drop, where the column alone ran 10.
+///
+/// **And never further back than the body's own back** (#518). `depth` is
+/// capped, bin by bin round the column, at how far the surface already
+/// reaches over three heights from a drop under the root down two fades
+/// further: the upper back is carried to the back the body has and no
+/// further. With a fixed depth, a torso whose back stands no deeper than its
+/// column grew a hump that came forward again under it: 20 mm on the slim
+/// body, and 49 mm on roll 0, whose neck is broader than its girdle. Capped,
+/// both keep their own back, and the heavy and muscular bodies, whose backs
+/// stand well behind, get the whole depth. This is #302's "nothing dead
+/// behind", re-opened by the owner's decision on 512. The hump #302 removed
+/// was mass pushed out at one level, dropping to the upper back in a step;
+/// this is the column ending at C7 and the body's own back rising to meet it.
+///
+/// Provenance: **tuned by render** (#518), with the reference's sweep for
+/// scale.
+const BACK_DEPTH: f32 = 0.30;
+const BACK_DROP: f32 = 1.2;
+const BACK_FADE: f32 = 1.0;
+
+/// How concave the shoulder's slope is. From the root to the acromion's top
+/// it falls `1 − (1 − s)^k` of the way, `s` being the share of the way out,
+/// so it leaves the column steep and arrives at the acromion level.
+///
+/// Provenance: **tuned by render** (#518).
+const SLOPE_POWER: f32 = 2.0;
+
+/// The diagonal the shoulder moves along onto its slope, in degrees above the
+/// horizontal, outward and up.
+///
+/// One direction for the whole field, because one direction cannot fold
+/// while the field is smooth: moved along its normals, #302's first fill
+/// crossed itself at the concave crease, the wall's normal outward and the
+/// top's up. **Outward is radial about the column's axis**, not lateral: a
+/// lateral push flips sign at the spine and pushed the two sides of the nape
+/// apart into a pair of lumps (#302).
+///
+/// Provenance: **tuned by render** (#518).
+const SLOPE_ANGLE: f32 = 55.0;
+
+/// How far UNDER the shoulder's top the slope's lift still reaches, in
+/// girdle radii. The same depth bounds the settle under the root and the
+/// band [`refine`] fines for the fill.
+///
+/// **A vertex under the top rides with the top above it**, fading out over
+/// this depth, rather than climbing its own gap onto the slope. Climbing, the
+/// chest and back walls under the top collapsed onto the slope, and on the
+/// mass-2 body the upper back came up with them as a slab 25 mm behind the
+/// spine with a ledge at its top (#518). Down: the chest and the back a
+/// girdle radius under the shoulder's top are not the fill's.
 const TRAPEZIUS_DOWN: f32 = 0.6;
 
-/// How far OUT the fill carries for every unit it carries up.
+/// How far the shoulder's top stands under the straight line from the
+/// girdle's crown to the acromion's top before the fill, in girdle radii: the
+/// line a vertex's depth for the ride is measured from (see
+/// [`TRAPEZIUS_DOWN`]).
 ///
-/// The fill moves every vertex along one diagonal — up and away from the
-/// column's axis — rather than along its own normal. **Along the normals it
-/// folds**: at a concave crease the wall's normal is outward and the top's is
-/// up, so a wall vertex just above the crease moves further out than the
-/// crease vertex, which moves diagonally, and the surface crosses itself.
-/// That rendered as a lip with a dark notch under it, the collar back again.
-/// One direction for the whole field cannot fold while the field is smooth.
+/// The hull leaves a rounder shoulder than that line, 6 to 22 mm under it on
+/// the eight bodies measured (#518), the most of it near the column. Measured
+/// from the line itself, the top counted as already under the top and rode
+/// short of its slope: the default body's outline from behind stood 10 to 14
+/// mm inside the profile.
 ///
-/// **0.7, not 1.0**: at a full unit the masculine column's base widened by
-/// the whole stand and read as a collar again from the front; most of a
-/// trapezius's slope is rise, not spread.
-const TRAPEZIUS_FLARE: f32 = 0.7;
+/// Provenance: **measured** (#518), the line against the surface before the
+/// fill on eight bodies.
+const TOP_MARGIN: f32 = 0.12;
+
+/// The share of the slope over which its lift fades out toward the acromion.
+///
+/// Provenance: **tuned by render** (#518).
+const LATERAL_FADE: f32 = 0.35;
+
+/// The fill's front fade, in column depths: whole on the trapezius's front
+/// edge, which runs from the side of the column out to the acromion, and gone
+/// this far ahead of it, so the pit of the throat and the clavicles keep their
+/// hollow.
+///
+/// **Whole on the edge, not half.** Faded about the edge over 1.5 depths, as
+/// the crescent fill it replaced was, the shoulder's ridge got about 0.7 of
+/// the lift and the default body's outline from behind fell 10 to 14 mm short
+/// of its slope. Gone by 0.75 depths, the fade still ends short of the
+/// column's front.
+///
+/// Provenance: **tuned by render** (#518), on the front close-up as well as
+/// from behind.
+const FORE_FADE: f32 = 0.75;
+
+/// How far UP the column from the root the settle reaches, as a share of the
+/// column's run from the mandible's border to the girdle's crown.
+///
+/// Provenance: **tuned by render** (#518).
+const SETTLE_UP: f32 = 0.25;
+
+/// How many bins the fill reads the surface in round the column's axis, by
+/// azimuth: 5 degrees each.
+const BINS: usize = 72;
 
 /// The band of shoulder the trapezius fill reaches, as a test on a point,
 /// read by [`refine`] so the fill lands on surface fine enough to hold it.
 ///
+/// The upper back's slope reaches below it, onto the back's coarser faces.
+/// The slope is broad enough for them, and their hanging vertices ride their
+/// sides (see [`ride_hanging`]).
+///
 /// `None` on a body with no girdle or no acromion, which is a body the fill
 /// itself declines.
 fn shoulder_band(rig: &Rig) -> Option<impl Fn(Vec3) -> bool> {
-    let (column, girdle, reach, _) = shoulder(rig)?;
+    let (column, girdle, arm) = shoulder(rig)?;
+    let reach = arm.position.x.abs();
     let crown = girdle.position.y + girdle.radius;
     let floor = crown - girdle.radius * TRAPEZIUS_DOWN;
     let aft = girdle.position.z - girdle.radius * girdle.scale.y;
@@ -1085,60 +1203,191 @@ fn shoulder_band(rig: &Rig) -> Option<impl Fn(Vec3) -> bool> {
     Some(move |at: Vec3| at.y > floor && at.x.abs() < reach && at.z > aft && at.z < fore)
 }
 
-/// The column, the girdle it stands on, and the acromion's lateral reach and
-/// top height — the landmarks the trapezius fill is drawn between.
+/// The column, the girdle it stands on, and the arm's root at the acromion:
+/// the landmarks the trapezius fill is drawn between.
 ///
 /// The acromion is the girdle's lateral child, which is where the shoulder's
-/// top surface ends and the arm begins. A body with no such child has no
-/// shoulder to slope, and gets `None` — and so does one whose head or trunk
+/// top surface ends and the arm begins: its reach is the joint's `x` and its
+/// top the joint's height plus its radius. A body with no such child has no
+/// shoulder to slope, and gets `None`, and so does one whose head or trunk
 /// its plan does not call human (#365): the trapezius runs from a human neck
 /// to a human shoulder.
-fn shoulder(rig: &Rig) -> Option<(&crate::rig::Joint, &crate::rig::Joint, f32, f32)> {
+fn shoulder(rig: &Rig) -> Option<(&crate::rig::Joint, &crate::rig::Joint, &crate::rig::Joint)> {
     if !(rig.anatomy.human_head() && rig.anatomy.human_trunk()) {
         return None;
     }
     let &neck = rig.in_zone(Zone::Neck).first()?;
     let parent = rig.joints[neck].parent?;
     let girdle = &rig.joints[parent];
-    let (reach, acromion) = rig
+    let arm = rig
         .joints
         .iter()
         .enumerate()
         .filter(|(index, joint)| *index != neck && joint.parent == Some(parent))
-        .map(|(_, joint)| (joint.position.x.abs(), joint.position.y + joint.radius))
-        .filter(|(reach, _)| *reach > girdle.radius * 0.5)
-        .max_by(|a, b| a.0.total_cmp(&b.0))?;
-    Some((&rig.joints[neck], girdle, reach, acromion))
+        .map(|(_, joint)| joint)
+        .filter(|joint| joint.position.x.abs() > girdle.radius * 0.5)
+        .max_by(|a, b| a.position.x.abs().total_cmp(&b.position.x.abs()))?;
+    Some((&rig.joints[neck], girdle, arm))
 }
 
-/// Fills the crease between the column and the shoulder with a trapezius.
+/// The neck's root: where the column ends, round its axis (#518).
+///
+/// At the girdle's crown dead ahead, at C7 dead behind, and between them as a
+/// power of how far round a point faces, `behind^γ` with
+/// `behind = (1 − facing) / 2`, `γ` set so that the side stands at
+/// [`SIDE_RISE`] of the way up.
+struct Root {
+    crown: f32,
+    c7: f32,
+    power: f32,
+}
+
+impl Root {
+    fn new(crown: f32, c7: f32) -> Self {
+        Self {
+            crown,
+            c7,
+            power: SIDE_RISE.ln() / 0.5f32.ln(),
+        }
+    }
+
+    /// The root's height at a point facing `facing`, the cosine of its
+    /// azimuth about the column's axis: 1 dead ahead, −1 dead behind.
+    fn at(&self, facing: f32) -> f32 {
+        let behind = ((1.0 - facing) * 0.5).clamp(0.0, 1.0);
+        self.crown + (self.c7 - self.crown) * behind.powf(self.power)
+    }
+}
+
+/// The bin an offset from the column's axis falls in, by its azimuth; `None`
+/// on the axis itself.
+fn bin_of(across: Vec3) -> Option<usize> {
+    if across.x.hypot(across.z) <= f32::EPSILON {
+        return None;
+    }
+    let turn = across.x.atan2(across.z) / std::f32::consts::TAU + 0.5;
+    Some(((turn * BINS as f32) as usize).min(BINS - 1))
+}
+
+/// The cosine of the azimuth at a bin's middle: 1 dead ahead, −1 dead behind.
+fn facing_of(bin: usize) -> f32 {
+    (((bin as f32 + 0.5) / BINS as f32 - 0.5) * std::f32::consts::TAU).cos()
+}
+
+/// The surface's reach off `axis` where the mesh's edges cross the heights
+/// `height(bin) − drop`, for each of `drops`, read into the bins round the
+/// axis: `keep` chooses between two crossings in one bin, and a crossing
+/// nearer the axis than `floor` is not the surface wanted.
+///
+/// A bin no edge crosses in takes the line between its nearest filled
+/// neighbours: below the band [`refine`] fines, the back is coarse enough to
+/// leave one bin in four empty, and an empty bin read as zero drew the upper
+/// back in to the column straight behind it (#518). `None` when no edge
+/// crosses at all.
+fn ring(
+    mesh: &PolyMesh,
+    axis: Vec3,
+    height: impl Fn(usize) -> f32,
+    drops: &[f32],
+    keep: fn(f32, f32) -> f32,
+    floor: f32,
+) -> Option<[f32; BINS]> {
+    let mut ring = [f32::NAN; BINS];
+    for face in &mesh.faces {
+        for corner in 0..face.len() {
+            let a = mesh.positions[face[corner] as usize];
+            let b = mesh.positions[face[(corner + 1) % face.len()] as usize];
+            if (a.y - b.y).abs() <= f32::EPSILON {
+                continue;
+            }
+            let Some(bin) = bin_of((a + b) * 0.5 - axis) else {
+                continue;
+            };
+            for &drop in drops {
+                let level = height(bin) - drop;
+                if (a.y - level) * (b.y - level) > 0.0 {
+                    continue;
+                }
+                let at = a + (b - a) * ((level - a.y) / (b.y - a.y)) - axis;
+                let reach = at.x.hypot(at.z);
+                let Some(bin) = bin_of(at) else {
+                    continue;
+                };
+                if reach > floor {
+                    ring[bin] = if ring[bin].is_nan() {
+                        reach
+                    } else {
+                        keep(ring[bin], reach)
+                    };
+                }
+            }
+        }
+    }
+    if ring.iter().all(|reach| reach.is_nan()) {
+        return None;
+    }
+    let was = ring;
+    for bin in 0..BINS {
+        if !was[bin].is_nan() {
+            continue;
+        }
+        let back = (1..BINS).find(|&d| !was[(bin + BINS - d) % BINS].is_nan())?;
+        let ahead = (1..BINS).find(|&d| !was[(bin + d) % BINS].is_nan())?;
+        let (before, after) = (was[(bin + BINS - back) % BINS], was[(bin + ahead) % BINS]);
+        ring[bin] = before + (after - before) * back as f32 / (back + ahead) as f32;
+    }
+    Some(ring)
+}
+
+/// Two passes of a [1 2 1] average round a ring of bins.
+fn smoothed(mut ring: [f32; BINS]) -> [f32; BINS] {
+    for _ in 0..2 {
+        let was = ring;
+        for bin in 0..BINS {
+            ring[bin] =
+                (was[(bin + BINS - 1) % BINS] + 2.0 * was[bin] + was[(bin + 1) % BINS]) * 0.25;
+        }
+    }
+    ring
+}
+
+/// Tilts the neck's root and hangs the shoulder's slope and the upper back
+/// from it: the trapezius (#302, #518).
 ///
 /// **The shoulder line ran nearly horizontal and met the column at a hard
-/// crease on every body** (#302). A trapezius is the slope from the base of
-/// the neck out to the acromion, and nothing in the cage can say it: the
-/// module docs on `plan::derive::humanoid` record six refuted constructions
-/// — the girdle cannot carry a fifth socket and the neck cannot carry two —
-/// so the mass has to be a carve on the surface, like the chest's and the
-/// jaw's.
+/// crease on every body** (#302), and the column ended in a level ring a few
+/// millimetres above it, front, side and back alike (review 512, finding 3).
+/// A trapezius is the slope from the root of the neck out to the acromion,
+/// and nothing in the cage can say it: the module docs on
+/// `plan::derive::humanoid` record six refuted constructions (the girdle
+/// cannot carry a fifth socket and the neck cannot carry two), so the mass
+/// has to be a carve on the surface, like the chest's and the jaw's.
 ///
 /// **It lives here and not in `torso`, and that is the ownership decision.**
 /// The trapezius band is chest-zone surface, but `owned` already claims the
 /// chest for the column's release, the frame every junction measurement is
-/// taken in — the column's axis, the girdle's crown — is this module's, and
-/// #301 has just closed a seam between two systems that shared one band of
+/// taken in (the column's axis, the girdle's crown) is this module's, and
+/// #301 had just closed a seam between two systems that shared one band of
 /// skin. A `carve_shoulders` beside `carve_chest` would have been the next
 /// one.
 ///
-/// The fill is a crescent: full at the crease, fading up the column over
-/// `TRAPEZIUS_UP`, fading out along the shoulder's top to nothing at the
-/// acromion, and fading to nothing toward the front of the column so the
-/// pit of the throat and the clavicles keep their hollow. Every vertex moves
-/// up and outward along one diagonal (`TRAPEZIUS_FLARE`), so the column's
-/// base flares into the shoulder as the shoulder's top rises toward it and
-/// the right angle between them becomes two gentle turns. The raise falls
-/// off as the square of the distance to the acromion rather than as a
-/// smoothstep: a zero slope at the crease is a shelf, and a shelf's edge is
-/// a lip.
+/// The column now ends at a root that tilts (`Root`): at the girdle's crown
+/// in front, so the pit of the throat keeps its place, and at C7 behind,
+/// `C7_RISE` head radii over the acromion. Two moves hang from it, blended by
+/// how far behind a point faces, squared:
+///
+/// * **At the sides, the slope.** From the root at the column's side out to
+///   the acromion's top falls a concave profile (`SLOPE_POWER`), and the
+///   shoulder moves onto it along one diagonal (`SLOPE_ANGLE`). A vertex
+///   above the shoulder's own top, on the column's wall, climbs to the slope
+///   and flares the column into it. A vertex under the top rides with the
+///   top above it and fades with depth (`TRAPEZIUS_DOWN`, `TOP_MARGIN`).
+/// * **Behind, the upper back.** Under C7 the back is carried back and down
+///   onto a slope that turns plumb and lets go into the body's own back, and
+///   never further back than that back (`BACK_DEPTH`).
+///
+/// Both fade out ahead of the trapezius's front edge (`FORE_FADE`), which
+/// runs from the side of the column to the acromion.
 ///
 /// Runs last of the column's passes, after [`shape`]: the fill is smooth by
 /// construction and the fairing before it would only relax it. Moves
@@ -1147,14 +1396,16 @@ pub fn trapezius(mesh: &mut PolyMesh, rig: &Rig, traits: &HeadTraits) {
     let Some(&head) = rig.in_zone(Zone::Head).first() else {
         return;
     };
-    let Some((column, girdle, reach_x, acromion)) = shoulder(rig) else {
+    let Some((column, girdle, arm)) = shoulder(rig) else {
         return;
     };
     let axis = column.position;
     let crown = girdle.position.y + girdle.radius;
-    // The column's run, border to crown, in metres: the ruler the flare's
-    // reach is a share of.
-    let run = rig.joints[head].position.y + border(rig, head, traits, 1.0) - crown;
+    let (reach_x, acromion) = (arm.position.x.abs(), arm.position.y + arm.radius);
+    // The column's run, border to crown, in metres: the ruler the settle's
+    // reach up the column is a share of.
+    let border_y = rig.joints[head].position.y + border(rig, head, traits, 1.0);
+    let run = border_y - crown;
     if run <= f32::EPSILON {
         return;
     }
@@ -1162,82 +1413,134 @@ pub fn trapezius(mesh: &mut PolyMesh, rig: &Rig, traits: &HeadTraits) {
     if reach_x - base <= f32::EPSILON {
         return;
     }
-    let stand = girdle.radius * TRAPEZIUS_RISE * traits.trapezius;
-    if stand <= 0.0 {
+    let r_head = rig.joints[head].radius;
+    // C7, and never up into the head's own floor: a tenth of the head's
+    // radius under the jaw's border, which no body this crate builds comes
+    // within 18 mm of (#518).
+    let frame = 1.0 + FRAME_SHARE * (traits.trapezius - 1.0);
+    let c7 = (acromion + C7_RISE * r_head * frame).min(border_y - 0.1 * r_head);
+    if c7 <= crown {
         return;
     }
-    let up = run * TRAPEZIUS_UP;
-    let down = girdle.radius * TRAPEZIUS_DOWN;
-    let front = column.radius * column.scale.y;
+    let root = Root::new(crown, c7);
+    let level = |bin: usize| root.at(facing_of(bin));
+
+    // The column's own reach at the root, all round: the nearest crossing,
+    // clear of anything inside the column.
+    let Some(column_reach) = ring(mesh, axis, level, &[0.0], f32::min, 0.3 * column.radius) else {
+        return;
+    };
+    let column_reach = smoothed(column_reach);
+    // How deep the upper back may go, bin by bin: to the body's own back over
+    // a band under the drop, and no deeper than BACK_DEPTH.
+    let (drop, fade) = (BACK_DROP * r_head, BACK_FADE * r_head);
+    let Some(own_back) = ring(
+        mesh,
+        axis,
+        |bin| level(bin) - drop,
+        &[0.0, fade, 2.0 * fade],
+        f32::max,
+        0.0,
+    ) else {
+        return;
+    };
+    let mut depth = [0.0f32; BINS];
+    for bin in 0..BINS {
+        depth[bin] = (own_back[bin] - column_reach[bin]).min(BACK_DEPTH * r_head);
+    }
+    let depth = smoothed(depth);
 
     let mine = owned(mesh, rig);
-    for (vertex, point) in mesh.positions.iter_mut().enumerate() {
+    let front = column.radius * column.scale.y;
+    let fore_fade = FORE_FADE * front;
+    let (rise, out) = SLOPE_ANGLE.to_radians().sin_cos();
+    let margin = TOP_MARGIN * girdle.radius;
+    let down = TRAPEZIUS_DOWN * girdle.radius;
+    let mut moved = vec![Vec3::ZERO; mesh.vertex_count()];
+    for (vertex, point) in mesh.positions.iter().enumerate() {
         if !mine[vertex] {
             continue;
         }
-        // Out along the shoulder: full over the column, nothing at the
-        // acromion, leaving with zero slope and arriving with one.
-        let across = (point.x - axis.x).abs();
-        let t = ((across - base) / (reach_x - base)).clamp(0.0, 1.0);
-        let out = (1.0 - t) * (1.0 - t);
-        // Up and down about the shoulder's own top line, which runs from the
-        // crease at the crown to the acromion's top.
-        let top = crown + (acromion - crown) * t;
-        let rise = point.y - top;
-        let tall = if rise >= 0.0 {
-            smooth((up - rise) / up)
-        } else {
-            smooth((down + rise) / down)
-        };
-        // Fore and aft: full a column's depth behind the axis, gone at the
-        // column's front, so the pit of the throat and the clavicles keep
-        // their hollow. Over two depths rather than one: the fill's front
-        // edge is a line across the base of the throat, and over one depth
-        // the line was a crease.
-        let ahead = point.z - axis.z;
-        let fore = smooth((front - ahead) / (2.0 * front));
         let across = Vec3::new(point.x - axis.x, 0.0, point.z - axis.z);
-        let reach = across.length();
-        // **And nothing dead behind** (#302, the owner's third read). The
-        // fill's backward push at the nape was a hump on every heavy
-        // masculine body — the column's back bulging out above the shoulder
-        // line and dropping to it in a step — and with the push gone and only
-        // the settle below, the same nape runs as one line from the occiput
-        // into the back. The back of a neck does not want mass added; the
-        // ring the hull leaves there wants fairing, and that is the settle's
-        // job. So the fill is a SIDES term: full at the flanks, nothing on
-        // the midline behind, and the throat's own fade in front.
-        let behind = if reach <= f32::EPSILON {
-            0.0
-        } else {
-            (-across.z / reach).max(0.0)
+        let Some(bin) = bin_of(across) else {
+            continue;
         };
-        let w = out * tall * fore * (1.0 - behind * behind);
-        if w <= 0.0 {
+        let reach = across.length();
+        let outward = across / reach;
+        let behind = (-outward.z).max(0.0);
+        let back_share = behind * behind;
+        // Out along the shoulder: 0 at the column's side, 1 at the acromion.
+        let t = ((across.x.abs() - base) / (reach_x - base)).clamp(0.0, 1.0);
+        let edge = axis.z + (arm.position.z - axis.z) * t;
+        let fore = smooth((edge + fore_fade - point.z) / fore_fade);
+        if fore <= 0.0 {
             continue;
         }
-        // **Outward is RADIAL about the column's axis, not lateral.** A plain
-        // sign of `x` flips at the spine, so two vertices either side of the
-        // nape's midline were pushed APART — a pair of lumps flanking a groove
-        // down the back of the neck; and a lateral push that faded to nothing
-        // on the midline folded the flank where it changed direction. The
-        // radial direction is continuous all the way round.
-        let outward = across / reach;
-        *point += (outward * TRAPEZIUS_FLARE + Vec3::Y) * (stand * w);
+        let y_root = root.at(outward.z);
+        let r0 = column_reach[bin];
+
+        // At the sides: up and out along the diagonal onto the slope.
+        let lateral = outward.x.abs();
+        let x0 = r0 * lateral;
+        let span = reach_x - x0;
+        let mut side = Vec3::ZERO;
+        if back_share < 1.0 && lateral > 0.05 && span > f32::EPSILON {
+            let share = |r: f32| (r * lateral - x0) / span;
+            let slope = |s: f32| {
+                y_root - (y_root - acromion) * (1.0 - (1.0 - s.clamp(0.0, 1.0)).powf(SLOPE_POWER))
+            };
+            // The shoulder's top before the fill, and how far under it the
+            // vertex stands: under it, it rides from the top.
+            let top = crown + (acromion - crown) * t - margin;
+            let under = top - point.y;
+            let start = point.y.max(top);
+            let here = share(reach);
+            let gap = slope(here) - start;
+            if gap > 0.0 && here < 1.0 {
+                // How far along the diagonal the start meets the slope. The
+                // slope only falls going out, so a climb of the whole gap
+                // already stands on or over it.
+                let (mut low, mut high) = (0.0f32, gap / rise);
+                for _ in 0..24 {
+                    let along = 0.5 * (low + high);
+                    if start + along * rise < slope(share(reach + along * out)) {
+                        low = along;
+                    } else {
+                        high = along;
+                    }
+                }
+                let along = 0.5 * (low + high);
+                let arrive = share(reach + along * out);
+                let weight = smooth((1.0 - arrive) / LATERAL_FADE) * smooth((down - under) / down);
+                side = (outward * out + Vec3::Y * rise) * (along * weight);
+            }
+        }
+
+        // Behind: under the root, back onto the upper back's slope, which
+        // turns plumb a drop below and lets go over the fade.
+        let mut back = Vec3::ZERO;
+        let below = y_root - point.y;
+        if back_share > 0.0 && below > 0.0 {
+            let v = (below / drop).min(1.0);
+            let target = r0 + depth[bin] * (1.0 - (1.0 - v) * (1.0 - v));
+            let let_go = smooth((drop + fade - below) / fade);
+            back = outward * ((target - reach).max(0.0) * let_go);
+        }
+        moved[vertex] = (side * (1.0 - back_share) + back * back_share) * fore;
+    }
+    ride_hanging(mesh, &mut moved);
+    for (point, by) in mesh.positions.iter_mut().zip(&moved) {
+        *point += *by;
     }
 
     // **And then the junction is faired, because the fill is mass and the
-    // stump is a seam** (#302, the owner's second read). The column's back is
-    // a vertical tube and the girdle hull's back facet leaves it at a hard
-    // ring — a ledge on every body, and a step the size of the gap between
-    // the column's back and the upper back on a heavy masculine one. A fill
-    // that raises the nape above that ring and stops at it sharpens the
-    // ledge; a term that targets the ledge is the knot-by-knot negotiation
-    // the fairing's own docstring records failing. So the band from the
-    // flare's top down into the upper back is faired the way the column is,
-    // all the way round but the throat, and the ledge settles into the slope
-    // the fill put there. Taubin keeps the fill's mass — it is low frequency
-    // — and takes the ring, which is not.
+    // stump is a seam** (#302, the owner's second read). The girdle hull's
+    // facets leave the column at a ring, and a fill that stops at it sharpens
+    // it, so a band about the new root, from up the column down into the
+    // shoulder and the upper back, is faired all the way round but the
+    // throat. Taubin keeps the fill's mass, which is low frequency, and takes
+    // the ring, which is not.
+    let up = SETTLE_UP * run;
     let settle: Vec<f32> = mesh
         .positions
         .iter()
@@ -1248,13 +1551,14 @@ pub fn trapezius(mesh: &mut PolyMesh, rig: &Rig, traits: &HeadTraits) {
             }
             let across = Vec3::new(point.x - axis.x, 0.0, point.z - axis.z);
             let reach = across.length();
-            let ahead = if reach <= f32::EPSILON {
-                0.0
-            } else {
-                (across.z / reach).max(0.0)
-            };
+            if reach <= f32::EPSILON {
+                return 0.0;
+            }
+            let facing = across.z / reach;
+            let ahead = facing.max(0.0);
             let t = ((across.x.abs() - base) / (reach_x - base)).clamp(0.0, 1.0);
-            let rise = point.y - (crown + (acromion - crown) * t);
+            let y_root = root.at(facing);
+            let rise = point.y - (y_root + (acromion - y_root) * t);
             let band = if rise >= 0.0 {
                 smooth((up - rise) / (up * 0.5))
             } else {
@@ -1271,6 +1575,40 @@ pub fn trapezius(mesh: &mut PolyMesh, rig: &Rig, traits: &HeadTraits) {
         // over the claim against 20, and unheld it reads 9 to 18 there (#517).
         for _ in 0..SETTLE_PASSES {
             taubin(mesh, &around, &settle, 1);
+        }
+    }
+}
+
+/// Gives every vertex hanging on a side of a bigger face its side's move,
+/// interpolated between the side's corners.
+///
+/// Moved on its own, a vertex hanging where the fill's field turns moved
+/// unlike its side, and the bigger face creased where the band's resolution
+/// steps down: a mark on the upper back of the first build (#518).
+fn ride_hanging(mesh: &PolyMesh, moved: &mut [Vec3]) {
+    for face in &mesh.faces {
+        if face.len() <= 4 {
+            continue;
+        }
+        let Some(corners) = mesh.quad_corners(face) else {
+            continue;
+        };
+        for side in 0..4 {
+            let (from, to) = (corners[side], corners[(side + 1) % 4]);
+            let (a, b) = (face[from] as usize, face[to] as usize);
+            let (start, end) = (mesh.positions[a], mesh.positions[b]);
+            let length = start.distance_squared(end);
+            if length <= f32::EPSILON {
+                continue;
+            }
+            let mut at = (from + 1) % face.len();
+            while at != to {
+                let hanging = face[at] as usize;
+                let along =
+                    ((mesh.positions[hanging] - start).dot(end - start) / length).clamp(0.0, 1.0);
+                moved[hanging] = moved[a] + (moved[b] - moved[a]) * along;
+                at = (at + 1) % face.len();
+            }
         }
     }
 }
