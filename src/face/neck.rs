@@ -1051,6 +1051,15 @@ pub fn fair(mesh: &mut PolyMesh, rig: &Rig, traits: &HeadTraits) {
 /// default body against about 78, so no single ruler holds both ends; the
 /// render chose this end.
 ///
+/// **And grown with mass** by [`HeadTraits::brawn`] (#519), which holds the
+/// chord from C7 to the acromion across the mass axis, as far as the cap a
+/// tenth of the head's radius under the jaw's border. On a sweep of 245
+/// corners and 60 rolled bodies, 42 reach it: the masculine bodies at mass 2
+/// and nearly every body at mass 3, the masculine extremes at mass 1 and the
+/// lean end, and seed 48, whose cap stands only 99 mm over its acromion. C7
+/// clears the girdle's crown on all of them, by 18 mm at the least (seed 30,
+/// at mass −2.3).
+///
 /// Provenance: **tuned by render** (#518), from behind, side on and three
 /// quarters on thirteen bodies, starting from ANSUR II.
 const C7_RISE: f32 = 0.85;
@@ -1076,6 +1085,28 @@ const FRAME_SHARE: f32 = 0.75;
 ///
 /// Provenance: **tuned by render** (#518), together with [`C7_RISE`].
 const SIDE_RISE: f32 = 0.85;
+
+/// [`SIDE_RISE`] on a whole heroic body ([`HeadTraits::heroic`]), which
+/// blends to it from the plain value (#519).
+///
+/// **The heroic trapezius is the slope standing high up the column's sides,
+/// not C7 standing higher behind.** C7 is already as high as the jaw lets it
+/// on the masculine bodies at mass 2: [`HeadTraits::brawn`] asks 151 to 159
+/// mm over the acromion there, and the cap under the jaw's border allows 138
+/// to 152 across the range of body fat. Lifting C7 a quarter further where
+/// there was room took the feminine mass-2 body's chord to 34 degrees and
+/// folded the back diagonals into a lump that cast a shadow; carrying the
+/// upper back half as deep again grooved the spine. Raised at the sides
+/// instead, the root stands about 10 mm higher there on the mass-2 bodies,
+/// and the slope leaves the column that much higher.
+///
+/// Near the front the root climbs faster too, since one power carries it
+/// from the crown dead ahead to C7 behind (see [`Root`]), but the front fade
+/// keeps the fill off the throat ([`FORE_FADE`]).
+///
+/// Provenance: **tuned by render** (#519), against 0.95 and 1.0: 1.0 ran the
+/// slope up to the angle of the jaw and the neck read as gone.
+const HEROIC_SIDE_RISE: f32 = 0.97;
 
 /// How far back the upper back is carried below C7, at most, in HEAD radii,
 /// and the drop over which it gets there and the drop over which it lets go.
@@ -1113,6 +1144,38 @@ const BACK_FADE: f32 = 1.0;
 ///
 /// Provenance: **tuned by render** (#518).
 const SLOPE_POWER: f32 = 2.0;
+
+/// [`SLOPE_POWER`] on a whole heroic body ([`HeadTraits::heroic`]), which
+/// blends to it from the plain value (#519).
+///
+/// **Fuller, and still concave.** Halfway out, the plain slope has fallen 75
+/// percent of the way to the acromion and this one 59, so the trapezius
+/// stands as a mass between the column and the acromion rather than a flare
+/// at the column's foot: on the mass-2 bodies the slope halfway out stands
+/// about 20 mm higher for this alone.
+///
+/// Provenance: **tuned by render** (#519), against 1.4 and 1.15: 1.15 is all
+/// but straight and, with the side at 1.0, read as no neck at all.
+const HEROIC_SLOPE_POWER: f32 = 1.3;
+
+/// How wide the turn from the slope into the shoulder's own top is rounded on
+/// a whole heroic body ([`HeadTraits::heroic`]), in girdle radii (#519).
+///
+/// Above the shoulder's top a vertex climbs onto the slope; under it, it
+/// rides with the top (see [`TRAPEZIUS_DOWN`]). Where the two meet the
+/// fill's field has a kink, and the slope met the hull in a crease that read
+/// from behind, lit, as a notch in the outline: mild on the plain body,
+/// sharp on the heroic one, whose slope stands furthest over the top. The
+/// vertex's start is a smooth maximum of its own height and the top's
+/// instead, `(y + top + √((y − top)² + w²)) / 2`. That lowers the fill by up
+/// to half the width, at the top line itself, which is why it grows with the
+/// heroic weight: on a plain body the crease is #518's shape, which the owner
+/// passed, and the rounding would have lowered its slope's outline about 5
+/// mm from behind.
+///
+/// Provenance: **tuned by render** (#519), against 0.1, which left the notch
+/// half there.
+const HEROIC_ROUNDING: f32 = 0.2;
 
 /// The diagonal the shoulder moves along onto its slope, in degrees above the
 /// horizontal, outward and up.
@@ -1234,8 +1297,9 @@ fn shoulder(rig: &Rig) -> Option<(&crate::rig::Joint, &crate::rig::Joint, &crate
 ///
 /// At the girdle's crown dead ahead, at C7 dead behind, and between them as a
 /// power of how far round a point faces, `behind^γ` with
-/// `behind = (1 − facing) / 2`, `γ` set so that the side stands at
-/// [`SIDE_RISE`] of the way up.
+/// `behind = (1 − facing) / 2`, `γ` set so that the side stands at the share
+/// of the way up it is given: [`SIDE_RISE`], blended toward
+/// [`HEROIC_SIDE_RISE`] on a heroic body.
 struct Root {
     crown: f32,
     c7: f32,
@@ -1243,11 +1307,11 @@ struct Root {
 }
 
 impl Root {
-    fn new(crown: f32, c7: f32) -> Self {
+    fn new(crown: f32, c7: f32, side: f32) -> Self {
         Self {
             crown,
             c7,
-            power: SIDE_RISE.ln() / 0.5f32.ln(),
+            power: side.ln() / 0.5f32.ln(),
         }
     }
 
@@ -1373,8 +1437,12 @@ fn smoothed(mut ring: [f32; BINS]) -> [f32; BINS] {
 ///
 /// The column now ends at a root that tilts (`Root`): at the girdle's crown
 /// in front, so the pit of the throat keeps its place, and at C7 behind,
-/// `C7_RISE` head radii over the acromion. Two moves hang from it, blended by
-/// how far behind a point faces, squared:
+/// `C7_RISE` head radii over the acromion on the neutral body. That height
+/// grows with mass by [`HeadTraits::brawn`], as the girdle's lean part does
+/// and without its fat (#519), and on a heroic body ([`HeadTraits::heroic`]) the root stands
+/// higher at the column's sides and the slope is fuller (`HEROIC_SIDE_RISE`,
+/// `HEROIC_SLOPE_POWER`). Two moves hang from it, blended by how far behind a
+/// point faces, squared:
 ///
 /// * **At the sides, the slope.** From the root at the column's side out to
 ///   the acromion's top falls a concave profile (`SLOPE_POWER`), and the
@@ -1415,14 +1483,20 @@ pub fn trapezius(mesh: &mut PolyMesh, rig: &Rig, traits: &HeadTraits) {
     }
     let r_head = rig.joints[head].radius;
     // C7, and never up into the head's own floor: a tenth of the head's
-    // radius under the jaw's border, which no body this crate builds comes
-    // within 18 mm of (#518).
+    // radius under the jaw's border.
     let frame = 1.0 + FRAME_SHARE * (traits.trapezius - 1.0);
-    let c7 = (acromion + C7_RISE * r_head * frame).min(border_y - 0.1 * r_head);
+    let wanted = acromion + C7_RISE * r_head * frame * traits.brawn;
+    let c7 = wanted.min(border_y - 0.1 * r_head);
     if c7 <= crown {
         return;
     }
-    let root = Root::new(crown, c7);
+    // The heroic trapezius (#519): the root higher at the column's sides, the
+    // slope fuller, and the turn into the shoulder's top rounded.
+    let heroic = traits.heroic.clamp(0.0, 1.0);
+    let side_rise = SIDE_RISE + (HEROIC_SIDE_RISE - SIDE_RISE) * heroic;
+    let slope_power = SLOPE_POWER + (HEROIC_SLOPE_POWER - SLOPE_POWER) * heroic;
+    let rounding = HEROIC_ROUNDING * heroic * girdle.radius;
+    let root = Root::new(crown, c7, side_rise);
     let level = |bin: usize| root.at(facing_of(bin));
 
     // The column's own reach at the root, all round: the nearest crossing,
@@ -1487,13 +1561,18 @@ pub fn trapezius(mesh: &mut PolyMesh, rig: &Rig, traits: &HeadTraits) {
         if back_share < 1.0 && lateral > 0.05 && span > f32::EPSILON {
             let share = |r: f32| (r * lateral - x0) / span;
             let slope = |s: f32| {
-                y_root - (y_root - acromion) * (1.0 - (1.0 - s.clamp(0.0, 1.0)).powf(SLOPE_POWER))
+                y_root - (y_root - acromion) * (1.0 - (1.0 - s.clamp(0.0, 1.0)).powf(slope_power))
             };
             // The shoulder's top before the fill, and how far under it the
-            // vertex stands: under it, it rides from the top.
+            // vertex stands: under it, it rides from the top. On a heroic
+            // body the turn between the two is rounded (`HEROIC_ROUNDING`).
             let top = crown + (acromion - crown) * t - margin;
             let under = top - point.y;
-            let start = point.y.max(top);
+            let start = if rounding > 0.0 {
+                0.5 * (point.y + top + (point.y - top).hypot(rounding))
+            } else {
+                point.y.max(top)
+            };
             let here = share(reach);
             let gap = slope(here) - start;
             if gap > 0.0 && here < 1.0 {

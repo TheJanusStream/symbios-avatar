@@ -32,10 +32,10 @@
 
 use glam::Vec3;
 
-use super::smooth;
+use super::{smooth, step};
 use crate::mesh::PolyMesh;
 use crate::plan::derive::humanoid::frame;
-use crate::plan::{Composites, Zone};
+use crate::plan::{Composites, DEFAULT_BODY_FAT, Zone};
 use crate::rig::Rig;
 
 /// How much longer a head is than it is wide, before anything else runs.
@@ -884,13 +884,49 @@ pub struct HeadTraits {
     /// carries a big trapezius and a short visible neck, a feminine one a
     /// long visible neck line over a shoulder that falls away. Applied by
     /// [`super::neck::trapezius`] to the height of the neck's root at C7 over
-    /// the acromion (#518), which the acromion's own height and the girdle
-    /// already carry mass into, so this is the frame term alone.
+    /// the acromion (#518). Mass is [`Self::brawn`]'s and its heroic end
+    /// [`Self::heroic`]'s (#519), so this is the frame term alone.
     ///
     /// Provenance: **sized by render** against the two CC0 mannequins'
     /// shoulder lines; its share of C7's height matches ANSUR II's two sexes
     /// (see the neck module's `FRAME_SHARE`).
     pub trapezius: f32,
+    /// How far the body's mass raises C7 over the acromion, as a factor on
+    /// the neutral body's rise (#519).
+    ///
+    /// **The lean budget through the girdle's own exponent**, `1.49^(0.55 ×
+    /// mass)`. The plan builds the shoulder joint off the girdle, whose radius
+    /// grows as the lean budget to the 0.55 (`ribcage` in
+    /// `plan::derive::humanoid`), so a rise grown the same way holds the chord
+    /// from C7 to the acromion across the mass axis, as ANSUR II's holds
+    /// across its build groups (20.2 degrees in men, not moving with arm
+    /// girth). #518's rise did not move with mass, and at the default body fat
+    /// the chord fell from 33.7 degrees at mass −1 to 19.1 at +2; this holds
+    /// it at 28.2 at both.
+    ///
+    /// **And not with fat.** The girdle carries a quarter of its growth as
+    /// fat and this carries none of it, so a fatter body's chord flattens by
+    /// that quarter: 6 percent on the tangent at a body fat of 0.40, where
+    /// ANSUR II's heavy men read 18.5 degrees against 20.2, 9 percent. The
+    /// crescent fill #518 replaced stood a share of the girdle's radius, so a
+    /// heavy body got more trapezius than a lean muscular one (review 512,
+    /// finding 4).
+    ///
+    /// Provenance: **derived** from the plan's girth exponents, checked
+    /// against ANSUR II's chord.
+    pub brawn: f32,
+    /// How far into the heroic trapezius the body is, from 0 to 1 (#519).
+    ///
+    /// The owner's decision on review 512: at mass 2, a heroic trapezius
+    /// beyond the data's proportions. None up to mass +1, the top of the range
+    /// the data covers; whole from +2 on a body no fatter than the default;
+    /// and fading out with fat, gone at a body fat of 0.45, because a heavy
+    /// body is not a heroic one. [`super::neck::trapezius`] reads it as a
+    /// higher root at the column's sides and a fuller slope.
+    ///
+    /// Provenance: **owner decision** (2026-12-05) for where it applies;
+    /// **tuned by render** for what it does.
+    pub heroic: f32,
 }
 
 impl Default for HeadTraits {
@@ -906,6 +942,8 @@ impl Default for HeadTraits {
             gonion: GONION,
             larynx: LARYNX_NEUTRAL,
             trapezius: 1.0,
+            brawn: 1.0,
+            heroic: 0.0,
         }
     }
 }
@@ -915,6 +953,23 @@ impl Default for HeadTraits {
 /// What [`HeadTraits::larynx`] reads at femininity zero, and therefore what
 /// every neutral probe and test body carries. See the field.
 const LARYNX_NEUTRAL: f32 = 0.030;
+
+/// Volume per unit height at `mass` +1, relative to neutral: the humanoid
+/// plan's span, so one `mass` is one amount of body on the trapezius
+/// ([`HeadTraits::brawn`]) as on the girth it is drawn over.
+const MASS_SPAN: f32 = 1.49;
+
+/// The power of the lean budget the girdle's radius grows by: `ribcage` in
+/// `plan::derive::humanoid`, the factor the plan builds the shoulder joint
+/// off. See [`HeadTraits::brawn`].
+const GIRDLE_LEAN: f32 = 0.55;
+
+/// The body fat at which the heroic trapezius is gone (#519): where a big
+/// body reads as heavy rather than strong. Whole at the default's 0.22 and
+/// leaner, an eighth of it at 0.40. See [`HeadTraits::heroic`].
+///
+/// Provenance: **tuned by render** (#519), on the mass-2 body at 0.40.
+const HEROIC_FAT: f32 = 0.45;
 
 impl HeadTraits {
     /// Resolves the profiles' parameters for one body.
@@ -976,6 +1031,13 @@ impl HeadTraits {
             // −1.5 body's stand was 33 mm and the fill read as a slab. Through
             // `FRAME_SHARE` the same 0.15 now gives C7 ANSUR II's two sexes.
             trapezius: (1.0 - 0.15 * femininity).max(0.5),
+            // The whole-body lean budget and not the limbs' wasted one: the
+            // trapezius is trunk muscle, which age leaves (see the plan's
+            // `Girth::wasting`). See the field.
+            brawn: MASS_SPAN.powf(GIRDLE_LEAN * composites.mass),
+            // See the field.
+            heroic: step(1.0, 2.0, composites.mass)
+                * step(HEROIC_FAT, DEFAULT_BODY_FAT, composites.body_fat),
         }
     }
 

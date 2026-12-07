@@ -119,13 +119,16 @@ fn the_back_of_the_neck_leans_into_the_upper_back() {
     // crown down 80 mm, the tree before #518 leaned about 7° on the neutral
     // body and 4° at femininity +1 (a probe on 606bbfb, at 10 mm). With the
     // column ending at C7 and the upper back sloping out under it, the
-    // stations read 16.3°, 17.2°, 14.7°, 10.2° and 21.1°.
+    // stations read 16.3°, 17.2°, 14.7°, 10.2° and 21.1°. #519 raises C7 with
+    // mass, so on the fifth, at mass 2, C7 stands over the reading's top and
+    // the 80 mm read the upper back below it, where it turns plumb: 14.4°.
+    // The four at mass 0 do not move.
     //
     // **A floor, and under the reference on purpose.** The reference sweeps
     // back 34 mm over the 80 mm under C7, 23°. How far back the upper back
     // goes is capped at the body's own back (`face::neck`'s `BACK_DEPTH`), so
     // a torso that stands no deeper than its column keeps its own line: the
-    // slim body leans about 6°, and roll 0, whose neck is broader than its
+    // slim body leans about 5°, and roll 0, whose neck is broader than its
     // girdle, leans forward. Those are the cage's proportions, not a level
     // ring, and neither is a station here.
     let read = junctions();
@@ -156,7 +159,9 @@ fn the_shoulders_slope_like_a_trapezius() {
     // 19.0, 14.9 and 21.3 across the five stations.
     //
     // **#518's tilted root reads 25.6, 25.7, 26.5, 30.8 and 20.0, and the
-    // ceiling is 33° until #524 refits it, from 28°.** The column now ends at
+    // ceiling is 33° until #524 refits it, from 28°.** #519's C7, grown with
+    // mass, and its heroic trapezius take the fifth, at mass 2, to 21.8; the
+    // four at mass 0 do not move. The column now ends at
     // C7 about level with the chin, and the slope hangs from there, so the
     // silhouette leaves the column higher and falls further to the acromion.
     // The feminine end, shallowest under #302, is now the steepest: its
