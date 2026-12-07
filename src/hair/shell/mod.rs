@@ -1173,6 +1173,7 @@ impl Cap {
             cut: *cut,
             breaks: self.breaks,
             lump: self.lump,
+            outer: Outer::of(&Grid::of(head, &self.shell), self.shell.roll),
         })
     }
 }
@@ -1194,6 +1195,8 @@ pub struct Helmet {
     breaks: [f32; 2],
     /// The solid it hangs off the shell, if it has one. See [`Cap::lump`].
     lump: Option<Lump>,
+    /// The shell as it is lofted, which its rim cards are held off.
+    outer: Outer,
 }
 
 impl Helmet {
@@ -1230,14 +1233,67 @@ impl Helmet {
         // Clear of the solid it breaks: past the shell's own outer surface at
         // the rim, by the same tolerance a card keeps off a skull.
         let lift = normal * (STAND + thick + RIM_LIFT);
-        if travel <= RIM_ROOT {
-            // Lying up the shell toward the crown, on the surface itself.
-            return back_along(&walked, RIM_ROOT - travel) + lift;
-        }
-        // Then hanging, leaning out as it goes: hair leaving a mass does not
-        // fall dead against it.
-        let hang = travel - RIM_ROOT;
-        walked[last] + lift + Vec3::NEG_Y * hang + out * (hang * RIM_LEAN)
+        let spine = |travel: f32| {
+            if travel <= RIM_ROOT {
+                // Lying up the shell toward the crown, on the surface itself.
+                return back_along(&walked, RIM_ROOT - travel) + lift;
+            }
+            // Then hanging, leaning out as it goes: hair leaving a mass does
+            // not fall dead against it.
+            let hang = travel - RIM_ROOT;
+            walked[last] + lift + Vec3::NEG_Y * hang + out * (hang * RIM_LEAN)
+        };
+        // **And held off the shell under its whole width, as hair drapes**
+        // (#534). The lift clears the shell along this card's own meridian,
+        // and a card is twenty millimetres wide: round the back of a long bell
+        // the rim hangs lower a few degrees on, where the shell drapes onto
+        // the trapezius and flares out under the card's edge - 39 degrees off
+        // vertical under the default head's left nape card, which dipped
+        // 0.49 mm into the solid there (measured). So the loft's own section
+        // ([`Outer`]) is read across the card's width at every [`DRAPE`] down
+        // to here, and here, and the card is held out by the most any of
+        // those readings asked: over the flare, as hair falls over what it has
+        // passed - the walk's own drape - rather than back in below it. The
+        // width read is the widest the card can be here without asking for
+        // its length (see [`Helmet::half`]).
+        let across = self.across(root);
+        let reach = self.reach();
+        let short = |travel: f32| {
+            let at = spine(travel);
+            let half = self.half(root, travel, reach);
+            let radius = at.dot(out);
+            DRAPED
+                .iter()
+                .filter_map(|share| {
+                    let side = half * share;
+                    let point = at + across * side;
+                    let clear =
+                        self.outer
+                            .clear(point.x.atan2(point.z), point.y, super::clump::LIFT)?;
+                    Some((clear * clear - side * side).max(0.0).sqrt() - radius)
+                })
+                .fold(0.0f32, f32::max)
+        };
+        let held = (0..=(travel / DRAPE) as usize)
+            .map(|step| short(step as f32 * DRAPE))
+            .fold(short(travel), f32::max);
+        spine(travel) + out * held
+    }
+
+    /// How wide a rim card is either side of its spine at `travel` metres
+    /// along itself, if it is `length` long: feathered where it lies on the
+    /// shell and tapered where it hangs.
+    ///
+    /// Asked with the card's [`Helmet::reach`] for its length, it is the widest
+    /// the card can be there, which is what [`Helmet::drawn`] reads its drape
+    /// across: a card the face box stops short tapers over less travel, so it
+    /// is narrower at every point than this, and never wider.
+    fn half(&self, root: &Root, travel: f32, length: f32) -> f32 {
+        let (base, tip) = self.width(root);
+        let out = (travel / RIM_ROOT.max(f32::EPSILON)).clamp(0.0, 1.0);
+        let emerging = RIM_FEATHER + (1.0 - RIM_FEATHER) * crate::face::smooth(out);
+        let hang = ((travel - RIM_ROOT) / (length - RIM_ROOT).max(f32::EPSILON)).clamp(0.0, 1.0);
+        (base + (tip - base) * hang) * emerging
     }
 }
 
@@ -1285,13 +1341,8 @@ impl Shape for Helmet {
         // which are two different jobs on one card (the scalp's `width_at` says
         // the same about its fan and its taper). The lying part is what drew a
         // plate on the helmet at full width; the hanging part is the lock.
-        let (base, tip) = self.width(root);
         let length = self.length(root);
-        let travel = length * along.clamp(0.0, 1.0);
-        let out = (travel / RIM_ROOT.max(f32::EPSILON)).clamp(0.0, 1.0);
-        let emerging = RIM_FEATHER + (1.0 - RIM_FEATHER) * crate::face::smooth(out);
-        let hang = ((travel - RIM_ROOT) / (length - RIM_ROOT).max(f32::EPSILON)).clamp(0.0, 1.0);
-        (base + (tip - base) * hang) * emerging
+        self.half(root, length * along.clamp(0.0, 1.0), length)
     }
 
     fn across(&self, root: &Root) -> Vec3 {
@@ -1341,6 +1392,29 @@ const STRAY: f32 = RIM_WIDTH * 0.5 + STAND + RIM_LIFT;
 ///
 /// Provenance: **derived** from the card's own length and the box's walls.
 const CHECK: f32 = 0.003;
+
+/// How finely a rim card's drape is read down its length, in metres.
+///
+/// A millimetre, because the hold is only as good as the readings it keeps: the
+/// steepest flare a card has been measured over asks about half a millimetre
+/// more of it for every millimetre it drops (39 degrees off vertical against
+/// the card's own lean, #534), so held at this step a card lets go of at most
+/// that much between two readings. Every point the card is drawn through also
+/// reads its own travel, so none is held less than it asks.
+///
+/// Provenance: **derived** from the measured flare.
+const DRAPE: f32 = 0.001;
+
+/// Where across a rim card its drape is read, as shares of its widest
+/// half-width either side of the spine.
+///
+/// Both edges and the spine, and half-way out each side because a card the
+/// face box stops short is drawn narrower than the width it is read at, by as
+/// much as its taper (see [`Helmet::half`]): its true edges are somewhere
+/// between the two.
+///
+/// Provenance: **derived** from [`RIM_TAPER`].
+const DRAPED: [f32; 5] = [-1.0, -0.5, 0.0, 0.5, 1.0];
 
 /// How far a hanging rim card leans out per metre it drops.
 ///
@@ -1646,6 +1720,41 @@ impl Grid {
         cell(self.columns, self.rows, column, row)
     }
 
+    /// Where every column's first row meets on one of the grid's surfaces: the
+    /// welded pole [`loft`] draws the crown's fan from, which [`Outer`] reads
+    /// too.
+    fn pole(&self, points: &[Vec3]) -> Vec3 {
+        let sum: Vec3 = (0..self.columns)
+            .map(|column| points[self.at(column, 0)])
+            .sum();
+        sum / self.columns as f32
+    }
+
+    /// Where one column's rim is closed, between its outer and inner surfaces,
+    /// and the way that bevel faces: the ring [`loft`] closes the solid
+    /// through, which [`Outer`] reads too.
+    fn bevel(&self, column: usize, roll: f32) -> (Vec3, Vec3) {
+        let at = self.at(column, self.rows - 1);
+        let (outer, inner) = (self.outer[at], self.inner[at]);
+        // **Down the head, not down the outer surface, once that surface
+        // rolls** (#348, measured): a rolled rim's last outer step points
+        // back INTO the head, so a bevel carried along it folded back over
+        // the rim - 10 to 30 edges creased past 107 degrees at the rim's
+        // own height on every afro past close-cropped. The inner surface
+        // still runs down the head there.
+        let heading = if roll > 0.0 {
+            (inner - self.inner[self.at(column, self.rows - 2)]).normalize_or(Vec3::NEG_Y)
+        } else {
+            (outer - self.outer[self.at(column, self.rows - 2)]).normalize_or(Vec3::NEG_Y)
+        };
+        let across = (outer - inner).normalize_or(self.normals[at]);
+        let thick = outer.distance(inner);
+        (
+            (outer + inner) * 0.5 + heading * (thick * BEVEL),
+            (across + heading).normalize_or(self.normals[at]),
+        )
+    }
+
     /// Lofts the grid over a measured head.
     fn of(head: &Follicles, shell: &Shell) -> Self {
         let (columns, rows_down) = (shell.columns, shell.rows);
@@ -1827,6 +1936,133 @@ fn cell(columns: usize, rows: usize, column: usize, row: usize) -> usize {
     (column % columns) * rows + row
 }
 
+/// The shell's own section, column by column, as [`loft`] draws it: what a rim
+/// card is held off (#534).
+///
+/// **The lofted surface and not a walk**, which is [`RIM_LIFT`]'s lesson again:
+/// the shell's rows are a polyline through its columns, so its surface is not
+/// where any one meridian's walk says it is, and a card cleared against
+/// anything but the drawn solid is cleared against the wrong thing. Each column
+/// keeps the welded pole, its outer rows down to the rim, the bevel the rim
+/// closes through and the inner surface's last row, in the order the loft
+/// winds them, so the section at any azimuth is the loft's own triangles cut
+/// through.
+#[derive(Clone, Debug, PartialEq)]
+struct Outer {
+    /// Column-major, [`Outer::per`] points a column.
+    points: Vec<Vec3>,
+    /// How many columns: the shell's own.
+    columns: usize,
+    /// How many points each column has: its rows, its bevel and its inner rim.
+    per: usize,
+}
+
+impl Outer {
+    /// The section of the solid this grid lofts into.
+    fn of(grid: &Grid, roll: f32) -> Self {
+        let (columns, rows) = (grid.columns, grid.rows);
+        let pole = grid.pole(&grid.outer);
+        let mut points = Vec::with_capacity(columns * (rows + 2));
+        for column in 0..columns {
+            points.push(pole);
+            points.extend((1..rows).map(|row| grid.outer[grid.at(column, row)]));
+            points.push(grid.bevel(column, roll).0);
+            points.push(grid.inner[grid.at(column, rows - 1)]);
+        }
+        Self {
+            points,
+            columns,
+            per: rows + 2,
+        }
+    }
+
+    /// How far from the head's axis a point at `height` and `azimuth` has to
+    /// be to keep `margin` off the shell, or `None` where no part of the shell
+    /// comes within `margin` of that height there.
+    ///
+    /// Read in the section at that azimuth, in radius and height: the furthest
+    /// out along the height that is within `margin` of any piece of it, so a
+    /// point pushed out to it is outside the solid, and that far off it, under
+    /// a rim's corner as well as beside a flank.
+    fn clear(&self, azimuth: f32, height: f32, margin: f32) -> Option<f32> {
+        let at = azimuth.rem_euclid(TAU) / (TAU / self.columns as f32);
+        let column = at as usize;
+        let (out, across) = (
+            Vec3::new(azimuth.sin(), 0.0, azimuth.cos()),
+            Vec3::new(azimuth.cos(), 0.0, -azimuth.sin()),
+        );
+        let mut most = f32::NEG_INFINITY;
+        // **The quads as the mesh fans them, from their first corner, and not
+        // as chords between rows** (measured). Two neighbouring columns' rows
+        // are shares of their own arcs, so where the rim falls steeply round
+        // the head a quad is sheared - behind the ear of the lean mass-2 body
+        // one column's rows sit 17 and 20 mm below its neighbour's - and there
+        // the fanned triangle stood 2.4 mm proud of the chords, with a card's
+        // root inside it. And the pair of columns on the nearer side of the
+        // one the azimuth falls between as well, since a column's outer
+        // points stand a degree or two off its own meridian where the grid's
+        // normal leans.
+        let beside = if at.fract() < 0.5 {
+            column + self.columns - 1
+        } else {
+            column + 1
+        };
+        for pair in [column, beside] {
+            let one = pair % self.columns * self.per;
+            let two = (pair + 1) % self.columns * self.per;
+            for index in 0..self.per - 1 {
+                let [a, b, c, d] = [one + index, one + index + 1, two + index + 1, two + index]
+                    .map(|at| self.points[at]);
+                let (low, high) = [a, b, c, d]
+                    .iter()
+                    .fold((f32::MAX, f32::MIN), |(low, high), corner| {
+                        (low.min(corner.y), high.max(corner.y))
+                    });
+                if height < low - margin || height > high + margin {
+                    continue;
+                }
+                for triangle in [[a, b, c], [a, c, d]] {
+                    let Some(piece) = cut(triangle, across) else {
+                        continue;
+                    };
+                    let [from, to] = piece.map(|end| Vec2::new(end.dot(out), end.y));
+                    // What is within `margin` of the piece: a disc round each
+                    // end, and the band between them, whose far side along
+                    // this height is one of its two edges.
+                    for end in [from, to] {
+                        let rise = height - end.y;
+                        if rise.abs() <= margin {
+                            most = most.max(end.x + (margin * margin - rise * rise).sqrt());
+                        }
+                    }
+                    let run = to - from;
+                    if run.y.abs() > f32::EPSILON {
+                        let side = Vec2::new(run.y, -run.x).normalize_or_zero() * margin;
+                        for edge in [from + side, from - side] {
+                            let along = (height - edge.y) / run.y;
+                            if (0.0..=1.0).contains(&along) {
+                                most = most.max(edge.x + run.x * along);
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        (most > f32::NEG_INFINITY).then_some(most)
+    }
+}
+
+/// Where a triangle crosses the plane through the head's axis that `across` is
+/// square to, or `None` if it does not reach it.
+fn cut(corners: [Vec3; 3], across: Vec3) -> Option<[Vec3; 2]> {
+    let side = corners.map(|corner| corner.dot(across));
+    let mut ends = [(0, 1), (1, 2), (2, 0)]
+        .into_iter()
+        .filter(|&(one, two)| (side[one] < 0.0) != (side[two] < 0.0))
+        .map(|(one, two)| corners[one].lerp(corners[two], side[one] / (side[one] - side[two])));
+    Some([ends.next()?, ends.next()?])
+}
+
 /// The soft ellipsoid a round mass of hair is placed on (#348).
 ///
 /// **Fitted to the head it covers and not chosen**: its middle and its six
@@ -1996,11 +2232,7 @@ pub(super) fn loft(
     // its 1,764 edges on a default head, measured. One apex a surface, and the
     // rows below it are a fan.
     let (columns, rows_down) = (grid.columns, grid.rows);
-    let apex = |points: &[Vec3]| {
-        let sum: Vec3 = (0..columns).map(|column| points[grid.at(column, 0)]).sum();
-        sum / columns as f32
-    };
-    let (apex_out, apex_in) = (apex(&grid.outer), apex(&grid.inner));
+    let (apex_out, apex_in) = (grid.pole(&grid.outer), grid.pole(&grid.inner));
     // Four blocks - the outer apex and its rows, the inner apex and its rows,
     // the rim's bevel ring - so a face's corners are arithmetic rather than a
     // lookup.
@@ -2048,26 +2280,8 @@ pub(super) fn loft(
             }
         }
         for column in 0..columns {
-            let at = grid.at(column, rows_down - 1);
-            let (outer, inner) = (grid.outer[at], grid.inner[at]);
-            // **Down the head, not down the outer surface, once that surface
-            // rolls** (#348, measured): a rolled rim's last outer step points
-            // back INTO the head, so a bevel carried along it folded back over
-            // the rim - 10 to 30 edges creased past 107 degrees at the rim's
-            // own height on every afro past close-cropped. The inner surface
-            // still runs down the head there.
-            let heading = if shell.roll > 0.0 {
-                (inner - grid.inner[grid.at(column, rows_down - 2)]).normalize_or(Vec3::NEG_Y)
-            } else {
-                (outer - grid.outer[grid.at(column, rows_down - 2)]).normalize_or(Vec3::NEG_Y)
-            };
-            let across = (outer - inner).normalize_or(grid.normals[at]);
-            let thick = outer.distance(inner);
-            push(
-                (outer + inner) * 0.5 + heading * (thick * BEVEL),
-                (across + heading).normalize_or(grid.normals[at]),
-                roots,
-            );
+            let (at, normal) = grid.bevel(column, shell.roll);
+            push(at, normal, roots);
         }
     }
     let rows = (rows_down - 1) as u32;

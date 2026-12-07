@@ -426,8 +426,8 @@ fn along((start, end): (Vec3, Vec3), point: Vec3) -> (f32, f32) {
 /// and every one of the dearest bodies a re-roll made. No cut claims head
 /// skin on its own. So when the fill reaches a head face above the raw
 /// claim's highest point along the neck bone, it is run again from the raw
-/// claim under a level line square to that bone - every face whose centroid
-/// is above the line, and every face of the head, off limits. The line is
+/// claim under a line square to that bone - every face whose centroid is
+/// above the line, and every face of the head, off limits. The line is
 /// the lowest at or above the raw claim's top that leaves the fewest notches,
 /// unclaimed faces touching the claim on two of their sides: none on most
 /// such bodies. Where the neck's refined band meets the coarse surface
@@ -448,6 +448,25 @@ fn along((start, end): (Vec3, Vec3), point: Vec3) -> (f32, f32) {
 /// collar the rows leave notched is tried at every gap wider than `FINE`
 /// too, and a line there is taken only if it leaves strictly fewer notches: a
 /// collar already at its best between rows is cut exactly as before.
+///
+/// **And a collar every line square to the bone leaves notched is tried
+/// under level lines too** (#535), lines of one height in the world, taken on
+/// the same terms: only if one leaves strictly fewer notches. Since #518 the
+/// shoulder top under the collar is carved in world height, round the
+/// column's upright axis, with the neck's root climbing from the girdle's
+/// crown in front to C7 behind. The neck bone leans back, 10 to 15 degrees
+/// on the bodies the collar's guard reads, so a line square to it runs
+/// downhill toward the back across that surface. On seed 42's lean, thin,
+/// tall body with a long, broad head, at frames -1 and -2, every such line
+/// left two mirrored pairs of notches open at the side neck point, 82 and
+/// 103 degrees round the neck, and a level line leaves one pair.
+///
+/// Two other cuts were measured on the same bodies and refuted. Lines that
+/// follow the root itself, rising to C7 behind, left four to eight notches
+/// on those two. And level lines in place of the bone's, rather than after
+/// them, ran the collar of seed 42's lean, thin, tall body as rolled, at
+/// frame -2, up to the head at the sides: 19 mm over the raw claim's top in
+/// height, where the bone's lines stop it at 10.
 pub fn close(mesh: &PolyMesh, rig: &Rig, mine: &mut [bool], blocked: &[bool]) {
     let raw = mine.to_vec();
     let held = |index: usize| blocked.get(index).copied().unwrap_or(false);
@@ -459,25 +478,27 @@ pub fn close(mesh: &PolyMesh, rig: &Rig, mine: &mut [bool], blocked: &[bool]) {
     if !(0..mine.len()).any(|face| mine[face] && collar.climbed(face)) {
         return;
     }
-    let trial = |line: f32| {
+    let trial = |reading: &Reading, line: f32| {
         let mut trial = raw.clone();
         neighbours.fill(&mut trial, |index| {
-            held(index) || collar.column[index] == Some(Zone::Head) || collar.along[index] > line
+            held(index) || collar.column[index] == Some(Zone::Head) || reading.height[index] > line
         });
         (collar.notched(mesh, &neighbours, &trial, held), trial)
     };
     let mut fewest: Option<(usize, Vec<bool>)> = None;
-    for spacing in [ROW, FINE] {
-        if fewest.as_ref().is_some_and(|(least, _)| *least == 0) {
-            break;
-        }
-        for line in collar.lines(spacing) {
-            let (notches, claim) = trial(line);
-            if fewest.as_ref().is_none_or(|(least, _)| notches < *least) {
-                fewest = Some((notches, claim));
-            }
-            if notches == 0 {
+    for reading in [&collar.along, &collar.level] {
+        for spacing in [ROW, FINE] {
+            if fewest.as_ref().is_some_and(|(least, _)| *least == 0) {
                 break;
+            }
+            for line in reading.lines(&collar.column, spacing) {
+                let (notches, claim) = trial(reading, line);
+                if fewest.as_ref().is_none_or(|(least, _)| notches < *least) {
+                    fewest = Some((notches, claim));
+                }
+                if notches == 0 {
+                    break;
+                }
             }
         }
     }
@@ -486,16 +507,17 @@ pub fn close(mesh: &PolyMesh, rig: &Rig, mine: &mut [bool], blocked: &[bool]) {
     }
 }
 
-/// How close along the neck bone two faces stand and still count as one row
-/// of the collar's level lines, in metres (#353): the neck's rows are not
-/// level, and a line between two faces of one row cuts it into a staircase.
+/// How close two faces stand by a reading of the collar's height (along the
+/// neck bone, or level, #535) and still count as one row of its lines, in
+/// metres (#353): the neck's rows are not level, and a line between two faces
+/// of one row cuts it into a staircase.
 const ROW: f32 = 0.001;
 
-/// How close along the neck bone two faces stand and still count as one
-/// height, in metres, for the finer lines [`close`] tries when every line
-/// between rows leaves a notch (#514). Mirrored faces share a height to the
-/// last bit, and two lines nearer than a tenth of a millimetre cut the same
-/// faces.
+/// How close two faces stand by a reading of the collar's height and still
+/// count as one height, in metres, for the finer lines [`close`] tries when
+/// every line between rows leaves a notch (#514). Mirrored faces share a
+/// height to the last bit, and two lines nearer than a tenth of a millimetre
+/// cut the same faces.
 const FINE: f32 = 0.0001;
 
 /// Which faces share each edge of each face, measured once per [`close`].
@@ -560,18 +582,62 @@ impl Neighbours {
     }
 }
 
-/// Where a raw claim's collar stands on the neck (#353): each face's owner
-/// and its height along the neck bone, and the highest any raw-claimed face
-/// reaches.
+/// Where a raw claim's collar stands on the neck (#353): each face's owner,
+/// and its height read two ways - along the neck bone, and level (#535).
 struct Collar {
     /// Whether each face's nearest bone is the neck's or the head's.
     column: Vec<Option<Zone>>,
     /// Each face's centroid along the neck bone, in metres from its root.
-    along: Vec<f32>,
-    /// The raw claim's highest point along the neck bone.
+    along: Reading,
+    /// Each face's centroid's height in the world, in metres (#535).
+    level: Reading,
+}
+
+/// One reading of the faces' heights on the neck (#535), and where the raw
+/// claim's top and the head's lowest face stand by it.
+struct Reading {
+    /// Each face's height.
+    height: Vec<f32>,
+    /// The raw claim's highest face.
     line: f32,
-    /// The lowest face of the head along the same bone.
+    /// The lowest face of the head.
     jaw: f32,
+}
+
+impl Reading {
+    /// The raw claim `raw`'s top and the head's lowest face by `height`;
+    /// `None` for an empty claim.
+    fn of(height: Vec<f32>, raw: &[bool], column: &[Option<Zone>]) -> Option<Self> {
+        let line = (0..height.len())
+            .filter(|&face| raw.get(face).copied().unwrap_or(false))
+            .map(|face| height[face])
+            .reduce(f32::max)?;
+        let jaw = (0..height.len())
+            .filter(|&face| column[face] == Some(Zone::Head))
+            .map(|face| height[face])
+            .fold(f32::INFINITY, f32::min);
+        Some(Self { height, line, jaw })
+    }
+
+    /// The lines a collar may stand at by this reading, lowest first: the raw
+    /// claim's top, then midway between each pair of neck-owned faces'
+    /// heights above it more than `apart` apart, short of the jaw.
+    fn lines(&self, column: &[Option<Zone>], apart: f32) -> Vec<f32> {
+        let mut heights: Vec<f32> = (0..self.height.len())
+            .filter(|&face| column[face] == Some(Zone::Neck))
+            .map(|face| self.height[face])
+            .filter(|&height| height > self.line && height < self.jaw)
+            .collect();
+        heights.sort_by(f32::total_cmp);
+        let mut lines = vec![self.line];
+        for pair in heights.windows(2) {
+            // `apart` or less is one row, not two.
+            if pair[1] - pair[0] > apart {
+                lines.push(0.5 * (pair[0] + pair[1]));
+            }
+        }
+        lines
+    }
 }
 
 impl Collar {
@@ -584,52 +650,27 @@ impl Collar {
         let axis = (tip - root).try_normalize()?;
         let mut column = Vec::with_capacity(mesh.faces.len());
         let mut along = Vec::with_capacity(mesh.faces.len());
+        let mut level = Vec::with_capacity(mesh.faces.len());
         for face in 0..mesh.faces.len() {
             let at = mesh.face_centroid(face);
             let zone = rig.joints[rig.nearest_bone(at).joint].zone;
             column.push(matches!(zone, Zone::Neck | Zone::Head).then_some(zone));
             along.push((at - root).dot(axis));
+            level.push(at.y);
         }
-        let line = (0..mesh.faces.len())
-            .filter(|&face| raw.get(face).copied().unwrap_or(false))
-            .map(|face| along[face])
-            .reduce(f32::max)?;
-        let jaw = (0..mesh.faces.len())
-            .filter(|&face| column[face] == Some(Zone::Head))
-            .map(|face| along[face])
-            .fold(f32::INFINITY, f32::min);
+        let along = Reading::of(along, raw, &column)?;
+        let level = Reading::of(level, raw, &column)?;
         Some(Self {
             column,
             along,
-            line,
-            jaw,
+            level,
         })
     }
 
-    /// A face of the head above the raw claim's top: one the fill has no
-    /// business reaching.
+    /// A face of the head above the raw claim's top along the neck bone: one
+    /// the fill has no business reaching.
     fn climbed(&self, face: usize) -> bool {
-        self.column[face] == Some(Zone::Head) && self.along[face] > self.line
-    }
-
-    /// The level lines a collar may stand at, lowest first: the raw claim's
-    /// top, then midway between each pair of neck-owned faces' heights above
-    /// it more than `apart` apart, short of the jaw.
-    fn lines(&self, apart: f32) -> Vec<f32> {
-        let mut heights: Vec<f32> = (0..self.along.len())
-            .filter(|&face| self.column[face] == Some(Zone::Neck))
-            .map(|face| self.along[face])
-            .filter(|&height| height > self.line && height < self.jaw)
-            .collect();
-        heights.sort_by(f32::total_cmp);
-        let mut lines = vec![self.line];
-        for pair in heights.windows(2) {
-            // `apart` or less is one row, not two.
-            if pair[1] - pair[0] > apart {
-                lines.push(0.5 * (pair[0] + pair[1]));
-            }
-        }
-        lines
+        self.column[face] == Some(Zone::Head) && self.along.height[face] > self.along.line
     }
 
     /// How many notches a claim leaves open: unclaimed faces no other garment

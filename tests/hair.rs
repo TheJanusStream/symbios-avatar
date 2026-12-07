@@ -1325,6 +1325,11 @@ impl Capped {
         if let Some(seed) = seed {
             record.reroll(seed);
         }
+        Self::wearing(record, cap)
+    }
+
+    /// [`Capped::of`] on a record of the caller's own: a body no seed rolls.
+    fn wearing(mut record: AvatarRecord, cap: Option<ScalpStyle>) -> Self {
         if let Some(style) = cap {
             record.hair.scalp.style = style;
             record.hair.brows.style = BrowStyle::None;
@@ -2381,9 +2386,30 @@ fn a_rim_card_keeps_its_edges_outside_the_shell_it_breaks() {
     // head still had two. The shell's rows are a polyline through a walk, so its
     // surface bulges between them by as much as a card's chords sag, and the two
     // tolerances add.
-    for (roll, style) in helmets() {
-        let seed = format!("seed {roll:?} wearing {style:?}");
-        let head = Capped::of(roll, Some(style));
+    //
+    // **And on one body no seed rolls** (#534): the lean mass-2 body, behind
+    // whose ear one column of a long bell's shell has its rows 17 and 20 mm
+    // below its neighbour's. The quads there are sheared, and a card held off
+    // them as chords between the rows rather than as the mesh's own fanned
+    // triangles left its root 0.01 mm inside a face standing 2.4 mm proud of
+    // those chords.
+    let lean = {
+        let mut record = AvatarRecord::new("Helmet", Archetype::default());
+        record.composites.mass = 2.0;
+        record.composites.body_fat = 0.08;
+        record
+    };
+    let heads = helmets()
+        .into_iter()
+        .map(|(roll, style)| {
+            let seed = format!("seed {roll:?} wearing {style:?}");
+            (seed, style, Capped::of(roll, Some(style)))
+        })
+        .chain([ScalpStyle::Bell { length: 1.0 }].map(|style| {
+            let seed = format!("the lean mass-2 body wearing {style:?}");
+            (seed, style, Capped::wearing(lean.clone(), Some(style)))
+        }));
+    for (seed, style, head) in heads {
         let mesh = &head.hair.mesh;
         let mut corners: Vec<u32> = head
             .cards()
@@ -2439,16 +2465,16 @@ fn a_rim_card_keeps_its_edges_outside_the_shell_it_breaks() {
             }
             nearest = nearest.min(off);
         }
-        // **TEMPORARY, until #534: one vertex may sit up to a millimetre in.**
-        // #518 tilted the neck's root up to C7, so a long bell's columns at the
-        // back diagonals drape onto the trapezius and flare out at the hem, and
-        // the default head's left nape card dipped 0.49 mm into the shell it
-        // hangs past (it cleared by 2.01 before; masc, not built here, reads
-        // 0.51 in). The card did not move: the shell under its back edge did.
-        // #534 clears a card against the shell under its whole width and puts
-        // this back to none.
-        assert!(
-            inside <= 1 && deepest < 0.001,
+        // **None, under the card's whole width** (#534). #518 tilted the neck's
+        // root up to C7, so a long bell's columns at the back diagonals drape
+        // onto the trapezius and flare out at the hem, and the default head's
+        // left nape card dipped 0.49 mm into the shell it hangs past while its
+        // own meridian stayed clear: the card did not move, the shell under its
+        // back edge did. A card is now held off the loft's own section across
+        // its width, as hair drapes, and every head here is back to none.
+        assert_eq!(
+            inside,
+            0,
             "{seed}: {inside} of the rim's {} card vertices are inside the shell, the deepest \
              {:.2} mm in (the nearest any of them comes to its surface is {:.2} mm)",
             corners.len(),

@@ -2127,8 +2127,13 @@ fn no_top_climbs_onto_the_head() {
     // stand no more than [`COLLAR_RISE`] over the raw claim's own top, and at
     // most one mirrored pair of notches may stay open - the grid's step where
     // the neck's refined band meets the coarse surface, which `close`'s own
-    // docstring explains no level line avoids. Six bodies may open more until
-    // #535: see [`NOTCHED_UNTIL_535`].
+    // docstring explains no line avoids.
+    //
+    // **One pair on the tilted root too** (#535). After #518 carved the
+    // shoulder top up to a root that climbs to C7 behind, every line square to
+    // the neck bone left seed 42's long broad lean thin tall body two pairs at
+    // frames -1 and -2, 82 and 103 degrees round the neck; `close` now tries
+    // level lines after them, which leave one.
     let read = costed(&bodies, |at, record| {
         let avatar =
             Avatar::build_for_shape(record).unwrap_or_else(|| panic!("{at} does not build"));
@@ -2159,11 +2164,7 @@ fn no_top_climbs_onto_the_head() {
                 rise * 1000.0
             ));
         }
-        let allowed = NOTCHED_UNTIL_535
-            .iter()
-            .find(|(body, _)| at.as_str() == *body)
-            .map_or(2, |&(_, open)| open);
-        if notches > allowed {
+        if notches > 2 {
             climbed.push(format!("{at}: {notches} notches open in the collar"));
         }
     }
@@ -2176,7 +2177,7 @@ fn no_top_climbs_onto_the_head() {
 /// Stopped at the head alone, the fill stood 20 mm and more over it (36 at
 /// seed 8 long broad), with up to eight notches open where it met the head.
 ///
-/// **TEMPORARY at 27 mm, until #535 and #524** (it was 20). #518 tilted the
+/// **TEMPORARY at 27 mm, until #524** (it was 20). #518 tilted the
 /// neck's root up to C7 and the trapezius now climbs to it, so the skin at the
 /// side neck point stands higher: on seed 63 long broad lean thin tall at frame
 /// +1 both trees claim the same 858 faces and the collar's top is the same
@@ -2184,23 +2185,13 @@ fn no_top_climbs_onto_the_head() {
 /// collar read 3 to 15 mm higher on most bodies, 25.7 at most. The cloth covers
 /// the same skin, so it is the gauge, height along the neck bone, that has to
 /// follow the tilted root, re-derived on the agreed shape.
+///
+/// #535's level lines read higher by this gauge than they stand: a level
+/// collar's back is further up a neck bone that leans back. Four bodies take
+/// one, and the highest reads 24.6 mm (seed 99 long broad lean thin tall at
+/// frame -1, 14.7 under the bone's lines), where in height it stands 18.9 mm
+/// over the raw claim's top against 12.4.
 const COLLAR_RISE: f32 = 0.027;
-
-/// The bodies whose collars open more than one mirrored pair of notches since
-/// #518, each with its measured count: **TEMPORARY, until #535** re-cuts the
-/// collar for the tilted root. They sit at the side neck point, 81 to 110
-/// degrees round the neck and 6 to 9 mm over the raw claim's top, where the
-/// nearest-bone boundary wanders over the reshaped shoulder top and no level
-/// line square to the neck bone leaves fewer. Rendered, they are small teeth at
-/// the collar's sides. Every other body is still held to one pair.
-const NOTCHED_UNTIL_535: [(&str, usize); 6] = [
-    ("seed 246 as rolled", 4),
-    ("seed 42 as rolled lean thin tall at frame -2", 4),
-    ("seed 42 long broad lean thin tall at frame -2", 6),
-    ("seed 42 long broad lean thin tall at frame -1", 4),
-    ("seed 99 long broad lean thin tall at frame -2", 4),
-    ("seed 99 long broad lean thin tall at frame -1", 4),
-];
 
 /// How a body's top meets its neck: how far its highest neck- or head-owned
 /// face's centroid stands over the raw claim's highest face along the neck
