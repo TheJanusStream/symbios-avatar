@@ -161,6 +161,23 @@ const STAND: f32 = 0.003;
 /// at a cosine under this only at a patch's very edge.
 const GRAZE: f32 = 0.3;
 
+/// How much of each neighbour's stand a station takes, along its column.
+///
+/// **A lift read station by station follows its mask's edge, and an edge
+/// crosses a column aslant** (#517, measured). The chin's lift over the flanks
+/// is full a tenth of the way into the flanks' mask (see [`OVER_FROM`]), and on
+/// seed 42 the mask's edge crosses the chin's side column between one row and
+/// the next. When the neck's re-mesh split the coarse face whose chords had
+/// stood for the skull's width at the jaw's height, that width read 6 mm
+/// narrower, the flanks' mask moved 2 to 3 mm toward the chin with it, and two
+/// rows of the side column stood 4 and 6 mm further off the skin than the rows
+/// either side: its wall folded 172 degrees. Taking a quarter of each
+/// neighbour's stand brings a lift in over two rows, and the sharpest turn is
+/// 131; where the mask sits as it did, the turn moves by 2.
+///
+/// Provenance: **measured** against the fold guard (#517).
+const EASE: f32 = 0.25;
+
 /// How far a facial rim's bevel is carried at most, in thin edges.
 ///
 /// Provenance: **derived** from the defect (see [`close`]).
@@ -617,17 +634,35 @@ fn walk(skin: &Skin, patch: &dyn Patch, cx: &Context) -> Option<Vec<Vec<Station>
         let plane = patch.plane(cx, u_search);
         let among = skin.slice(&plane);
         let (top, bottom) = span(skin, &among, patch, cx, &plane)?;
-        let mut stations = Vec::with_capacity(rows);
+        let mut exits = Vec::with_capacity(rows);
         for row in 0..rows {
             let s = row as f32 / (rows - 1).max(1) as f32;
             let angle = top + (bottom - top) * s;
             let ray = plane.ray(angle);
-            let exit = skin.exit(&among, plane.centre, ray)?;
+            exits.push((s, ray, skin.exit(&among, plane.centre, ray)?));
+        }
+        // Each station's stand, eased along the column: see [`EASE`]. Written
+        // as differences, so a column of equal stands - every patch's but the
+        // chin's - keeps them to the bit.
+        let stands: Vec<f32> = exits
+            .iter()
+            .map(|(_, _, exit)| patch.stand(cx, exit.at))
+            .collect();
+        let eased: Vec<f32> = (0..rows)
+            .map(|row| {
+                let here = stands[row];
+                let above = stands[row.saturating_sub(1)];
+                let below = stands[(row + 1).min(rows - 1)];
+                here + ((above - here) + (below - here)) * EASE
+            })
+            .collect();
+        let mut stations = Vec::with_capacity(rows);
+        for (row, (s, ray, exit)) in exits.into_iter().enumerate() {
             // **A stand is off the SKIN, so it is taken square to it** (#349,
             // measured): along a ray that grazes the jaw a few millimetres of
             // ray is under one of skin, and the chin's side column on seed 42
             // put its corner inside the flank it was lifted over.
-            let inner = exit.distance + patch.stand(cx, exit.at) / exit.square.max(GRAZE);
+            let inner = exit.distance + eased[row] / exit.square.max(GRAZE);
             let mut station = Station {
                 centre: plane.centre,
                 ray,

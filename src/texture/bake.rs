@@ -330,8 +330,22 @@ impl Footprints {
 /// 3,599,840 under the gate's four libm nudges. A face's texel area swings
 /// that much on small edits (#496). 600 tiles clear every reading by 2
 /// percent or more, for 0.15 MB more a build than the owner's 576.
+///
+/// **600 -> 625 during milestone #25's re-mesh** (#517, 2026-12-07, under
+/// the same word and the owner's standing rule for a re-mesh; #525
+/// re-tightens it). Meshing the neck's sides and nape splits the back of the
+/// head and its coarse faces below the joint, and a person's head asks for
+/// its atlas by its vertices' mean distance off its axis (`uv`'s
+/// `PersonHead`), which the re-mesh takes from 85 mm to 98 on this body, and
+/// from 80 to 92 and 38 to 45 on seed 2 at frame 0 and the default body.
+/// The same body keeps 3,759,168 bytes where it kept 3,574,976, 1.4 percent
+/// past 600 tiles' 3,705,600, and 3,747,104 to 3,780,000 under the gate's
+/// four libm nudges, where it kept 3,517,536 to 3,558,784. (Before
+/// `uv::Projection::round_once` its head asked round 1.5 turns and it kept
+/// 4,717,504.) 625 tiles clear every reading by 2 percent or more, for 0.15
+/// MB more a build.
 #[cfg(test)]
-const CEILING: usize = 600 * (TILE * TILE * 24 + TILE * TILE / 8);
+const CEILING: usize = 625 * (TILE * TILE * 24 + TILE * TILE / 8);
 
 /// The two eigenvalues of the symmetric 2 x 2 `[[a, b], [b, c]]`, the larger
 /// first and neither below zero, and the unit direction of the larger.

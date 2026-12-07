@@ -109,6 +109,9 @@ const RAMP: f32 = 0.16;
 /// swell, where a neck narrows into its shoulder and stops. Held, it counts
 /// one.
 ///
+/// It is also the floor of [`refine`]'s size-graded passes, for the collar's
+/// sake: see the comment there.
+///
 /// Provenance: **tuned by render**.
 const RELEASE: f32 = 0.72;
 
@@ -130,18 +133,58 @@ const RELEASE: f32 = 0.72;
 /// Provenance: **tuned by render, against a fold**.
 const THROAT_HOLD: f32 = 0.33;
 
+/// How much of the carve's fore-and-aft pull still reaches the nape, dead
+/// behind: [`THROAT_HOLD`]'s twin at the back of the column.
+///
+/// **The whole pull drew the nape in under the skull as a ledge** (#517).
+/// Taken in fore and aft as far as the sides are taken in laterally, the back
+/// of the re-meshed column stepped in under the occiput, and on rows 19 mm
+/// apart the step rendered as a row of dark teeth across the back of the neck.
+/// No split of the rows took it out and a height-only split drew it sharper:
+/// the step was in the shape, not the mesh. Eased in over half the run instead
+/// of [`RAMP`] it was a slope, but a slope that still moved the nape forward
+/// of the agreed tree. Held at three tenths behind, the back's line stays 2.6
+/// to 6.1 mm RMS from the agreed tree's on five bodies, from a third of a head
+/// radius below the joint to 1.6, the hollow under the skull sits 0.80 to 1.15
+/// radii down where the agreed tree has it at 0.75 to 1.35, and
+/// `the_nape_has_no_ledge` reads at most
+/// 1.1 mm of overhang and 11.6 degrees of bend where the agreed tree read
+/// 1.1 mm and 13. Blended by the square of the aft cosine, as the throat's
+/// hold is by the fore, so the sides keep the whole pull.
+///
+/// Provenance: **tuned by render**, against 0.4 and 0.5, **measured** against
+/// the agreed tree's profile.
+const NAPE_HOLD: f32 = 0.3;
+
+/// Where the shoulders take the column back dead behind, in [`RELEASE`]'s
+/// fractions: the fore-and-aft pull lets go from here down.
+///
+/// **The back of the column is where the trapezius rises into it** (#517), and
+/// a pull held down to [`RELEASE`] has to let go over the last quarter of the
+/// run, which on the re-meshed rows turned the collar into a ledge. Letting go
+/// from a third of the way down spreads it over the rest of the run. Blended by
+/// the square of the aft cosine, so the sides and the throat keep [`RELEASE`],
+/// which is where the lateral narrowing has to hold.
+///
+/// Provenance: **tuned by render**, against 0.40 and 0.45.
+const NAPE_RELEASE: f32 = 0.35;
+
 /// How far the nape cuts in under the occiput, as a fraction of the column's
 /// own radius at that height.
 ///
 /// **The other half of what reads as a stump, and it is the BACK.** With no
 /// undercut at all the occiput runs straight down into the column and the
 /// silhouette from behind is one tube from crown to shoulders — the head has no
-/// bottom. `OCCIPUT`'s own negative tail cuts this hollow where the head owns
-/// the surface; below the head's floor nothing else does, and without this the
-/// hollow stops dead at a zone boundary.
+/// bottom. Nothing else cuts it: `OCCIPUT` ends at zero below the head joint
+/// (#517), so this draws the whole hollow, on the head's surface and the
+/// neck's alike, arriving over [`RAMP`] as the carve does.
 ///
-/// Provenance: **tuned by render**.
-const NAPE_CUT: f32 = 0.14;
+/// **A fifth, where it was a seventh** (#517): with the back held at
+/// [`NAPE_HOLD`] the carve no longer takes the nape in, and this is what is
+/// left to draw the hollow.
+///
+/// Provenance: **tuned by render**, against 0.14.
+const NAPE_CUT: f32 = 0.20;
 
 /// How far down the column the nape's cut has faded out, in the same fractions.
 ///
@@ -174,7 +217,34 @@ const WAIST: f32 = 0.18;
 /// of a run about 90 mm long is 9 mm either side.
 const WINDOW: f32 = 0.10;
 
-/// How many times the column's own faces are split before anything shapes it.
+/// How much wider than the carved waist the column may stand by the release,
+/// as a share of the waist's width, before the carve takes a section in.
+///
+/// **One factor narrows the column evenly, and the column is not even**
+/// (#517). The waist reading sets how far the whole column comes in, but
+/// below the waist the section steps out where the skull's shaping hands the
+/// surface over to the neck, at a depth the rig fixes in head radii, and an
+/// even narrowing carries the step down with it: on the refined column it
+/// rendered as a soft shoulder down the side of the neck, plainest on the long
+/// necks. A second reading at the release helped only where the release fell
+/// at the hand-over. So below the waist every section is read for itself, and
+/// one that stands wider than a smooth taper is taken in to it. The taper
+/// grows from the carved waist by this share, in the square of the way down so
+/// it leaves the waist level, and never stands wider than the straight line to
+/// the release's own carved width. A column already inside it is left as the
+/// waist reading leaves it.
+///
+/// Provenance: **tuned by render**, against 0.05.
+const SECTION_TAPER: f32 = 0.10;
+
+/// How far apart the sections [`SECTION_TAPER`] reads are, in head radii.
+///
+/// Each one is exact, read where the column's edges cross its depth, so the
+/// step only has to resolve the taper and the step it takes in: a fiftieth of
+/// the head's radius is several times finer than the refined rows.
+const SECTION_STEP: f32 = 0.02;
+
+/// How many of [`PASSES`] split the neck's own faces whatever their size.
 ///
 /// **A carve cannot draw a curve on a surface with no rows to hold it.**
 /// `refine_face` rejects every face whose nearest
@@ -195,9 +265,76 @@ const REFINEMENT: usize = 1;
 /// A resolution boundary is a curvature spike wherever the surface is curved,
 /// so the split has to finish somewhere the carve is not working.
 /// Below, that is inside the shoulder, where the release has already returned
-/// the surface to the cage's own; above, it is inside the head, whose faces are
-/// refined eight times over by `refine_face` and cannot notice one more.
+/// the surface to the cage's own; above, it is inside the head, whose faces
+/// the split takes only while they are coarser than [`CELL`], so where
+/// `refine_face` has been it adds nothing.
 const MARGIN: f32 = 0.05;
+
+/// How many passes the column's split makes in all: [`REFINEMENT`]'s over
+/// the neck's own faces, then as many more as a face still coarser than
+/// [`CELL`] needs.
+///
+/// **The column arrives at three resolutions, and one pass kept all three**
+/// (#517). Under the jaw the face's own passes end two splits finer than the
+/// neck below them, the neck's bone got [`REFINEMENT`], and the head-owned
+/// surface at the sides and the nape, which neither took, came down at the
+/// base subdivision: crude cells behind the ear, a valence-16 pole where the
+/// flank's passes end, and one straight edge 67 mm long down the nape. Two
+/// passes bring the coarse side of every step down to [`CELL`].
+///
+/// Provenance: **tuned by render**.
+const PASSES: usize = 2;
+
+/// The largest a cell of the column may stay, as its longest edge in head
+/// radii: a face in the split's window still longer than this is split again,
+/// up to [`PASSES`].
+///
+/// **By size, because the steps between the column's resolutions are what
+/// render** (#517). A uniform pass keeps every step and doubles the cost of
+/// the fine side; a size test splits only the coarse side, and
+/// [`PolyMesh::refine_curved_graded`] meets the finer neighbour corner for
+/// corner instead of fanning slivers out of the corners it fed.
+///
+/// Provenance: **tuned by render**.
+const CELL: f32 = 0.15;
+
+/// How far behind the neck's axis a face of the head must stand for the split
+/// to take it above the head joint, as the cosine of its azimuth aft.
+///
+/// **The back of the head is the nape's ceiling, and it arrived coarse**
+/// (#517). Above the window the head is `refine_face`'s, and its passes are
+/// drawn for the face: the occiput came down to the nape coarser than the
+/// column under it, and the nape's cut drew pleats on it. Coarse head
+/// faces behind this cosine are split once wherever they stand, and a second
+/// time below the head joint, which is where the nape's hollow is drawn: one
+/// pass left a zigzag band across seed 42's nape, two give an even grid from
+/// the scalp to the neck, and higher up the scalp a second pass only buys
+/// triangles under the hair. Widened, the band made seed 42 worse.
+///
+/// **Below the joint the split takes the head's coarse faces whatever their
+/// azimuth.** Ahead of this cosine the side of the head under the ear came
+/// down as faces of six to twelve corners and 34 mm across, half to
+/// four-fifths of a head radius below the joint, and fanned into triangles
+/// they creased 86 to 97 degrees: a row of teeth down the side of the neck on
+/// the heavy body. Split, the heavy body's skin costs 452 triangles more and
+/// the default body's 332.
+///
+/// Provenance: **tuned by render**.
+const BEHIND: f32 = 0.30;
+
+/// How far ahead of the neck's axis a face of the head may stand and still be
+/// split in the window, as the cosine of its azimuth ahead.
+///
+/// **Under the chin the head's faces are the face's** (#517). The window reaches
+/// up under the jaw, where `refine_face` has drawn the face's own rows and the
+/// face's chart is laid, and on the slider body whose neck zone reaches the
+/// lower lip (rc8) splitting the head's coarse faces there put a chin face
+/// outside the face's chart. Ahead of this cosine the window leaves the head's
+/// faces as they came; the sides and the nape, which are what the split is for,
+/// stand behind it.
+///
+/// Provenance: **measured** against `a_person_s_face_is_one_island_laid_once`.
+const AHEAD: f32 = 0.7;
 
 /// Gives the column enough surface to carry the shape [`shape`] draws on it.
 ///
@@ -210,38 +347,75 @@ pub fn refine(mesh: &PolyMesh, rig: &Rig, traits: &HeadTraits) -> PolyMesh {
     };
     let (top, bottom, joint, radius) = bounds;
     let reach = (bottom - top) * MARGIN;
+    // **No size-graded split below the release, for the collar's sake**
+    // (#517). There the carve has handed the surface back to the cage, and
+    // `dress::garment::close` fills any face that shares two edges with the
+    // claim: a face that took a finer neighbour's midpoints meets a straight
+    // hem on two edges, so each resolution step near the collar let the fill
+    // climb a row (#353), and the top rose onto the head on lean bodies.
+    let floor = top + (bottom - top) * RELEASE;
+    // How far round the neck's own axis a face stands, as the cosine of its
+    // azimuth aft: "behind" as `shape` reads it.
+    let Some(&neck) = rig.in_zone(Zone::Neck).first() else {
+        return mesh.clone();
+    };
+    let axis = rig.joints[neck].position;
+    let aft = |at: Vec3| {
+        let across = Vec3::new(at.x - axis.x, 0.0, at.z - axis.z);
+        let far = across.length();
+        if far > f32::EPSILON {
+            -across.z / far
+        } else {
+            0.0
+        }
+    };
     let mut refined = mesh.clone();
-    for _ in 0..REFINEMENT {
+    for pass in 0..PASSES {
         let selected: Vec<bool> = (0..refined.face_count())
             .map(|face| {
                 let at = refined.face_centroid(face);
-                // **By DEPTH and not by zone, because the carve spans the
-                // junction and a split that stopped at it would leave half the
-                // curve unsupported** (#176). The first version took
-                // `Zone::Neck` faces only, on the argument that the head above
-                // is `refine_face`'s business — and the throat directly under
-                // the jaw is head-owned, so it kept exactly the eleven
-                // millimetre facets this exists to remove. It is not
-                // double-paying either: that band falls below `FACE_PASSES`'
-                // third region, whose floor is −0.714 profile heights, so the
-                // throat gets two of the face's nine passes and nothing else
-                // reaches it.
-                //
-                // The chest is excluded because the shoulder's own mass is the
-                // girdle's business, and the head is excluded ABOVE the depth
-                // its own passes reach — dropping that test entirely was
-                // measured and it takes the default body from 27,182 triangles
-                // to 59,916, because one more pass over a face already split
-                // eight times is most of a body.
                 let depth = (joint - at.y) / radius;
-                match rig.joints[rig.nearest_bone(at).joint].zone {
-                    Zone::Chest | Zone::Head => return false,
-                    _ => {}
+                let zone = rig.joints[rig.nearest_bone(at).joint].zone;
+                let coarse = || longest_edge(&refined, face) > CELL * radius;
+                // Above the window, the head alone: its back once wherever
+                // it stands, and all of it below the head joint. See
+                // `BEHIND`.
+                if depth <= top - reach {
+                    return zone == Zone::Head
+                        && (depth > 0.0 || (pass == 0 && aft(at) > BEHIND))
+                        && coarse();
                 }
-                depth > top - reach && depth < bottom + reach
+                // Not the head's faces under the chin: see `AHEAD`.
+                if zone == Zone::Head && -aft(at) > AHEAD {
+                    return false;
+                }
+                if depth >= bottom + reach {
+                    return false;
+                }
+                // **By size, and the head's faces too** (#517). This pass was
+                // first written to go by depth and not by zone, so that the
+                // throat under the jaw, which is head-owned, would not keep
+                // its eleven-millimetre facets (#176), and then it skipped
+                // every head-owned face anyway: the band below the jaw at the
+                // sides and the nape came down at the base subdivision. Now
+                // the neck's own faces are split `REFINEMENT` times whatever
+                // their size, and any face in the window while it is coarser
+                // than `CELL`: where `refine_face` has been, the head's faces
+                // are finer than that already, which keeps this from the
+                // uniform pass over the head that #176 measured at more than
+                // twice the body.
+                //
+                // The chest stays out: the shoulder's own mass is the
+                // girdle's business, and the band below samples it.
+                let graded = depth < floor && coarse();
+                match zone {
+                    Zone::Chest => false,
+                    Zone::Head => graded,
+                    _ => pass < REFINEMENT || graded,
+                }
             })
             .collect();
-        refined = refined.refine_curved(&selected);
+        refined = refined.refine_curved_graded(&selected);
     }
 
     // **The shoulder band, split LINEARLY, and the distinction is a streak
@@ -290,6 +464,75 @@ fn span(rig: &Rig, traits: &HeadTraits) -> Option<(f32, f32, f32, f32)> {
     let top = -border(rig, head, traits, 1.0) / radius;
     let bottom = (joint - rig.joints[parent].position.y - rig.joints[parent].radius) / radius;
     (bottom - top > f32::EPSILON).then_some((top, bottom, joint, radius))
+}
+
+/// The longest edge of one face of `mesh`, in metres.
+fn longest_edge(mesh: &PolyMesh, face: usize) -> f32 {
+    let corners = &mesh.faces[face];
+    (0..corners.len())
+        .map(|at| {
+            let from = mesh.positions[corners[at] as usize];
+            let to = mesh.positions[corners[(at + 1) % corners.len()] as usize];
+            from.distance(to)
+        })
+        .fold(0.0, f32::max)
+}
+
+/// The column's widest half-width off `axis`, at depths [`SECTION_STEP`]
+/// apart from `waist` down to `bottom`, read where its edges cross each depth;
+/// zero at a depth no edge crosses.
+///
+/// **Edges and not vertices**: a maximum over a band of vertices reports
+/// where the rings fall, which is why the waist is read through one wide
+/// window (#176), while an edge that crosses a depth is the surface at that
+/// depth on any tessellation. The column is the surface the head and the neck
+/// own, without the chest's, whose shoulder is wider than any neck.
+fn sections(
+    mesh: &PolyMesh,
+    rig: &Rig,
+    axis: f32,
+    depth: impl Fn(Vec3) -> f32,
+    waist: f32,
+    bottom: f32,
+) -> Vec<f32> {
+    let samples = ((bottom - waist) / SECTION_STEP).ceil().max(1.0) as usize + 1;
+    let mut widths = vec![0.0f32; samples];
+    let column: Vec<bool> = mesh
+        .positions
+        .iter()
+        .map(|&point| {
+            matches!(
+                rig.joints[rig.nearest_bone(point).joint].zone,
+                Zone::Head | Zone::Neck
+            )
+        })
+        .collect();
+    for face in &mesh.faces {
+        for corner in 0..face.len() {
+            let (a, b) = (
+                face[corner] as usize,
+                face[(corner + 1) % face.len()] as usize,
+            );
+            if !(column[a] && column[b]) {
+                continue;
+            }
+            let (from, to) = (mesh.positions[a], mesh.positions[b]);
+            let (start, end) = (depth(from), depth(to));
+            let (shallow, deep) = (start.min(end), start.max(end));
+            if deep < waist || shallow > bottom || deep - shallow <= f32::EPSILON {
+                continue;
+            }
+            let first = ((shallow - waist) / SECTION_STEP).ceil().max(0.0) as usize;
+            let last = (((deep - waist) / SECTION_STEP).floor() as usize).min(samples - 1);
+            for (sample, widest) in widths.iter_mut().enumerate().take(last + 1).skip(first) {
+                let at = waist + sample as f32 * SECTION_STEP;
+                let along = (at - start) / (end - start);
+                let x = from.x + (to.x - from.x) * along;
+                *widest = widest.max((x - axis).abs());
+            }
+        }
+    }
+    widths
 }
 
 /// Narrows the column between the jaw and the shoulders, in place.
@@ -398,9 +641,45 @@ pub fn shape(mesh: &mut PolyMesh, rig: &Rig, traits: &HeadTraits) {
     // a slender neck, and inflating it to meet a ratio would be this module
     // causing the defect it exists to remove.
     let narrow = 1.0 - (want / at_waist.max(f32::EPSILON)).min(1.0);
-    if narrow <= 0.0 {
-        return;
-    }
+
+    // **Below the waist, every section read for itself** (#517): see
+    // `SECTION_TAPER`. The lateral narrowing at each depth is the waist's, or
+    // more where the section stands wider than the taper allows. That applies
+    // to a column the waist reading leaves alone too, which is why nothing
+    // returns early here any more: a slender neck can still carry the step.
+    let root = top + run * RELEASE;
+    let widths = sections(mesh, rig, axis.x, depth, waist, bottom);
+    let width_at = |at: f32| {
+        let last = widths.len() - 1;
+        let place = ((at - waist) / SECTION_STEP).clamp(0.0, last as f32);
+        let below = (place.floor() as usize).min(last.saturating_sub(1));
+        let (upper, lower) = (widths[below], widths[(below + 1).min(last)]);
+        // A depth no edge of the column crosses has no width to correct.
+        if upper <= 0.0 || lower <= 0.0 {
+            return 0.0;
+        }
+        upper + (lower - upper) * (place - below as f32).clamp(0.0, 1.0)
+    };
+    let achieved = at_waist * (1.0 - narrow);
+    let root_width = width_at(root) * (1.0 - narrow);
+    let target = |at: f32| {
+        let down = (at - waist) / (root - waist).max(f32::EPSILON);
+        let taper = achieved * (1.0 + SECTION_TAPER * down * down);
+        if root_width <= f32::EPSILON {
+            return taper;
+        }
+        taper.min(achieved + (root_width - achieved) * down)
+    };
+    let narrow_at = |at: f32| {
+        let have = width_at(at);
+        if at <= waist || have <= f32::EPSILON {
+            return narrow;
+        }
+        narrow.max(1.0 - target(at) / have)
+    };
+    // The nape's cut belongs to a column the carve narrows: a slender one had
+    // none before the sections were read, and keeps none.
+    let nape = if narrow > 0.0 { NAPE_CUT } else { 0.0 };
 
     for (point, mine) in mesh.positions.iter_mut().zip(&mine) {
         if !*mine {
@@ -424,11 +703,18 @@ pub fn shape(mesh: &mut PolyMesh, rig: &Rig, traits: &HeadTraits) {
         // In below its own border, held through the waist, and out again into
         // the shoulders. Both edges are smoothsteps, so the carve arrives and
         // leaves with zero slope and puts no curvature spike at either end.
-        let hold = smooth(under / (run * RAMP)) * smooth((bottom - at) / (run * (1.0 - RELEASE)));
-        if hold <= 0.0 {
+        let release = smooth((bottom - at) / (run * (1.0 - RELEASE)));
+        let arrive = smooth(under / (run * RAMP));
+        let hold = arrive * release;
+        // Behind, the fore-aft pull lets go higher up the column: see
+        // `NAPE_RELEASE`.
+        let let_go = RELEASE + (NAPE_RELEASE - RELEASE) * behind * behind;
+        let hold_back = arrive * smooth((bottom - at) / (run * (1.0 - let_go)));
+        if hold <= 0.0 && hold_back <= 0.0 {
             continue;
         }
-        let factor = 1.0 - narrow * hold;
+        let factor = 1.0 - narrow_at(at) * hold;
+        let factor_back = 1.0 - narrow * hold_back;
 
         // **The narrowing is LATERAL, and the throat is nearly held** (#175).
         // Scaling the whole section about the column's axis drew the throat
@@ -443,20 +729,18 @@ pub fn shape(mesh: &mut PolyMesh, rig: &Rig, traits: &HeadTraits) {
         let across = point.x - axis.x;
         let fore = point.z - axis.z;
         // The nape, which is the same carve asked of the back alone. Squared in
-        // the aft cosine like `OCCIPUT`'s own tail, so it is nothing at the
-        // throat and full behind — a hollow under the skull rather than a
-        // groove down the neck.
-        let cut = NAPE_CUT
-            * behind
-            * behind
-            * smooth(under / (run * RAMP))
-            * smooth((run * NAPE_FADE - under) / (run * NAPE_FADE));
+        // the aft cosine, so it is nothing at the throat and full behind - a
+        // hollow under the skull rather than a groove down the neck.
+        let cut =
+            nape * behind * behind * arrive * smooth((run * NAPE_FADE - under) / (run * NAPE_FADE));
         point.x = axis.x + across * factor * (1.0 - cut);
-        // Fore and aft the carve is held back by how far forward the point is,
-        // so the back of the column follows the sides in and the throat very
-        // nearly stays. `THROAT_HOLD` is what is left of it dead ahead.
-        let keep = 1.0 - (1.0 - THROAT_HOLD) * ahead * ahead;
-        point.z = axis.z + fore * (1.0 + (factor * (1.0 - cut) - 1.0) * keep);
+        // Fore and aft the carve is held back at the throat and at the nape,
+        // and the sides take it whole: `THROAT_HOLD` is what is left of it dead
+        // ahead and `NAPE_HOLD` dead behind. It is the waist's narrowing alone:
+        // the sections are lateral half-widths, which is all `SECTION_TAPER`
+        // corrects. The nape's cut takes the point in whole.
+        let keep = 1.0 - (1.0 - THROAT_HOLD) * ahead * ahead - (1.0 - NAPE_HOLD) * behind * behind;
+        point.z = axis.z + fore * (1.0 + (factor_back - 1.0) * keep) * (1.0 - cut);
     }
 }
 
@@ -549,8 +833,15 @@ const LARYNX_WIDTH: f32 = 0.09;
 /// the rim is built. Its amplitude is [`HeadTraits::larynx`], the frame axis's:
 /// prominent at the masculine end, absent at the feminine.
 ///
-/// Runs after [`shape`], does nothing to the bodies [`shape`] declines, and
-/// moves vertices without adding any — the budget cannot see it.
+/// Each Taubin pair is followed by taking back what it slid every vertex that
+/// hangs alone on a side of a quad, at the column's sides, across that side:
+/// the pull that left three of them as a row of teeth on seed 42 (#517). Faces
+/// with more corners are not held (#533), nor the vertices ahead and behind.
+/// See `Hang`.
+///
+/// Runs before [`shape`], which narrows the faired column, does nothing to the
+/// bodies [`shape`] declines, and moves vertices without adding any: the
+/// budget cannot see it.
 pub fn fair(mesh: &mut PolyMesh, rig: &Rig, traits: &HeadTraits) {
     if !rig.anatomy.human_head() {
         return;
@@ -663,7 +954,14 @@ pub fn fair(mesh: &mut PolyMesh, rig: &Rig, traits: &HeadTraits) {
     }
 
     let around = neighbours(mesh);
-    taubin(mesh, &around, &weight, FAIR_PASSES);
+    // Each Taubin pair, then every vertex hanging alone on a side held to it,
+    // at the column's sides: see `Hang` and `HOLD_AHEAD`. Found before
+    // anything moves them, while each still lies on its side.
+    let hangs = hangs(mesh, axis);
+    for _ in 0..FAIR_PASSES {
+        taubin(mesh, &around, &weight, 1);
+        hold(mesh, &hangs, &weight);
+    }
 
     // **The wattle's pocket, melted rather than faired** — and the distinction
     // is the whole finding. The drip under the chin survived forty-eight
@@ -706,6 +1004,7 @@ pub fn fair(mesh: &mut PolyMesh, rig: &Rig, traits: &HeadTraits) {
     if pocket.iter().any(|&w| w > 0.0) {
         for _ in 0..MELT_PASSES {
             relax(mesh, &around, &pocket, FAIR_SMOOTH);
+            hold(mesh, &hangs, &pocket);
         }
     }
 
@@ -966,7 +1265,13 @@ pub fn trapezius(mesh: &mut PolyMesh, rig: &Rig, traits: &HeadTraits) {
         .collect();
     if settle.iter().any(|&w| w > 0.0) {
         let around = neighbours(mesh);
-        taubin(mesh, &around, &settle, SETTLE_PASSES);
+        // Not held as the column's fairing holds its hanging vertices (see
+        // `Hang`): held here too, a top's collar fill climbed past
+        // `COLLAR_RISE` in `tests/budget.rs` on eight lean bodies, 21 to 27 mm
+        // over the claim against 20, and unheld it reads 9 to 18 there (#517).
+        for _ in 0..SETTLE_PASSES {
+            taubin(mesh, &around, &settle, 1);
+        }
     }
 }
 
@@ -993,6 +1298,134 @@ pub(super) fn neighbours(mesh: &PolyMesh) -> Vec<Vec<u32>> {
         }
     }
     around
+}
+
+/// A vertex that hangs alone on a side of a quad: the face it hangs on, and
+/// the two corners of that side.
+///
+/// **A fairing slid them off their sides, and the carve turned the slide into
+/// teeth** (#517, measured). [`refine`]'s graded split leaves a quad beside a
+/// finer neighbour with the neighbour's midpoint on its side, on the chord.
+/// [`neighbours`] lists that midpoint's two neighbours along the side and its
+/// one neighbour in the finer face twice each, so the mean [`relax`] draws it
+/// toward lies a third of the way from the side to that one neighbour. On seed
+/// 42, under the ear, the passes of [`fair`] left three of them 3.2 to 3.4 mm
+/// off their sides; [`shape`], which narrows the column steeply with depth
+/// there, carved each less than the corners of its side and left it 3 mm
+/// proud, and the row rendered as three dark teeth.
+///
+/// **Quads alone, because the bigger faces folded.** Held on every face with
+/// extra corners, a fan triangle of a big face folded into a dark wedge on the
+/// masculine body and on seed 42, and held in the plane of the faces beside
+/// each vertex rather than its own face's, the wedges got worse. Held on quads
+/// alone, the ten bodies of the render sweep are as they were but for seed
+/// 42's teeth.
+///
+/// **And at the column's sides alone, because ahead the hold unsettled the
+/// face's UV chart**: see [`HOLD_AHEAD`].
+///
+/// **Everything else still slides** (#533). After [`fair`], on eight bodies, no
+/// vertex it holds has slid more than 0.6 mm across its side; ahead and behind,
+/// 8 to 36 hanging alone on quads have slid more than 2 mm, the worst 7.5 mm,
+/// and 18 to 64 on bigger faces, the worst 11 mm on the side of the neck about
+/// 1.4 head radii below the head's joint. The trapezius pass slides more, its
+/// settle unheld for the collar's sake (see [`trapezius`]), and so does the
+/// shelf `skull::shape_submental` fairs under the chin. The render shows
+/// nothing at any of them, and before #517 the finished column had about as
+/// many, as far off.
+///
+/// Provenance: **measured** (#517), the quads by
+/// `the_fairing_keeps_a_lone_hanging_vertex_on_its_side`, the rest by a probe
+/// and against the render.
+struct Hang {
+    vertex: u32,
+    from: u32,
+    to: u32,
+    face: usize,
+}
+
+/// How near dead ahead or dead behind [`fair`] still holds a vertex hanging
+/// alone on a quad's side, as the cosine of its azimuth about the column's
+/// axis: the column's sides, where [`shape`]'s narrowing moves the surface at
+/// least half as far as it does square to the side (the sine's square at least
+/// a half).
+///
+/// **Held all round, the face's UV chart came apart** (#517, measured). With
+/// every quad's hanging vertex held, roll 0 laid 6 of its face's texels twice
+/// in `uv::a_person_s_face_is_one_island_laid_once`, which allows 4, and 3 to 6
+/// under a nudge of libm, and slider corner rc10 turned 11.4 texels over at the
+/// corners of its mouth under one; without the hold none of the twenty bodies
+/// laid a texel twice or turned one over, plain or nudged. A vertex held on its
+/// side leaves a needle in a fan from a corner of that side, which is how
+/// `uv::unfold` fans a face, and the face's chart reaches down the column: that
+/// is the likely way in. Held only inside 0.3, 0.5 or 0.7, none of the twenty
+/// lays a texel twice or turns one over, plain or under the gate's four nudges.
+///
+/// **Ahead and behind, nothing needs it.** There the carve is held back
+/// ([`THROAT_HOLD`], [`NAPE_HOLD`]), and the render sweep before the hold drew
+/// teeth only at the side of seed 42's neck, at 85 to 105 degrees, inside 0.26
+/// of this.
+///
+/// Provenance: **measured** (#517): the chart by that test, plain and nudged,
+/// and the teeth against the render.
+const HOLD_AHEAD: f32 = 0.7;
+
+/// Every vertex hanging alone on a side of a quad, by the corners
+/// [`PolyMesh::refine_curved_graded`] reads in the face, whose azimuth about
+/// `axis` is inside [`HOLD_AHEAD`]. See [`Hang`].
+fn hangs(mesh: &PolyMesh, axis: Vec3) -> Vec<Hang> {
+    let mut found = Vec::new();
+    for (index, face) in mesh.faces.iter().enumerate() {
+        if face.len() != 5 {
+            continue;
+        }
+        let Some(corners) = mesh.quad_corners(face) else {
+            continue;
+        };
+        for side in 0..4 {
+            let (from, to) = (corners[side], corners[(side + 1) % 4]);
+            let mut at = (from + 1) % face.len();
+            while at != to {
+                let point = mesh.positions[face[at] as usize];
+                let across = Vec3::new(point.x - axis.x, 0.0, point.z - axis.z);
+                let reach = across.length();
+                if reach > f32::EPSILON && (across.z / reach).abs() < HOLD_AHEAD {
+                    found.push(Hang {
+                        vertex: face[at],
+                        from: face[from],
+                        to: face[to],
+                        face: index,
+                    });
+                }
+                at = (at + 1) % face.len();
+            }
+        }
+    }
+    found
+}
+
+/// Takes back what a fairing step slid each weighted vertex of `hangs` across
+/// its side, in the plane of the face it hangs on. It still moves along the
+/// side, and off the face's plane with the surface's own curvature. See
+/// [`Hang`].
+fn hold(mesh: &mut PolyMesh, hangs: &[Hang], weight: &[f32]) {
+    for hang in hangs {
+        if weight[hang.vertex as usize] <= 0.0 {
+            continue;
+        }
+        let from = mesh.positions[hang.from as usize];
+        let along = (mesh.positions[hang.to as usize] - from).normalize_or_zero();
+        let ring = &mesh.faces[hang.face];
+        let mut facing = Vec3::ZERO;
+        for (at, &corner) in ring.iter().enumerate() {
+            let here = mesh.positions[corner as usize] - from;
+            let next = mesh.positions[ring[(at + 1) % ring.len()] as usize] - from;
+            facing += (here - next).cross(here + next);
+        }
+        let across = facing.cross(along).normalize_or_zero();
+        let point = &mut mesh.positions[hang.vertex as usize];
+        *point -= across * (*point - from).dot(across);
+    }
 }
 
 /// One Laplacian step: each weighted vertex moves toward its neighbours'
@@ -1040,4 +1473,88 @@ fn owned(mesh: &PolyMesh, rig: &Rig) -> Vec<bool> {
             )
         })
         .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{Archetype, AvatarRecord, BODY_SUBDIVISIONS, CageConfig};
+
+    /// A rolled body's surface as `build_body` hands it to [`fair`].
+    fn before_the_fairing(seed: i64) -> (PolyMesh, Rig, HeadTraits) {
+        let mut record = AvatarRecord::new("Hold", Archetype::default());
+        record.reroll(seed);
+        record.sanitize();
+        let skeleton = record.skeleton();
+        let traits = HeadTraits::of(&record.composites);
+        let rig = Rig::from_skeleton(&skeleton).expect("a rolled body rigs");
+        let cage = crate::cage::build_cage(&skeleton, &CageConfig::default())
+            .expect("a rolled body cages");
+        let mut mesh = crate::subdiv::catmull_clark(&cage, BODY_SUBDIVISIONS);
+        mesh = super::super::skull::refine_face(&mesh, &rig, crate::FACE_REFINEMENT);
+        mesh = refine(&mesh, &rig, &traits);
+        mesh = crate::torso::refine_chest(&mesh, &rig, crate::CHEST_REFINEMENT);
+        super::super::skull::shape(&mut mesh, &rig, &traits);
+        (mesh, rig, traits)
+    }
+
+    /// How far a hanging vertex stands across its side, in the plane of the
+    /// face it hangs on.
+    fn slid(mesh: &PolyMesh, hang: &Hang) -> f32 {
+        let from = mesh.positions[hang.from as usize];
+        let along = (mesh.positions[hang.to as usize] - from).normalize_or_zero();
+        let ring = &mesh.faces[hang.face];
+        let mut facing = Vec3::ZERO;
+        for (at, &corner) in ring.iter().enumerate() {
+            let here = mesh.positions[corner as usize] - from;
+            let next = mesh.positions[ring[(at + 1) % ring.len()] as usize] - from;
+            facing += (here - next).cross(here + next);
+        }
+        let across = facing.cross(along).normalize_or_zero();
+        (mesh.positions[hang.vertex as usize] - from)
+            .dot(across)
+            .abs()
+    }
+
+    #[test]
+    fn the_fairing_keeps_a_lone_hanging_vertex_on_its_side() {
+        // The defect (#517): the neck's graded split leaves quads with one
+        // midpoint of a finer neighbour on a side, and the fairing's umbrella
+        // pulled that midpoint a third of the way toward the finer side every
+        // pass. On seed 42 three of them, under the ear, stood 3.2 to 3.4 mm
+        // off their sides after the fairing, the carve turned that into a
+        // bump 3 mm out, and the render drew a row of teeth. Read on the ones
+        // the fairing holds, at the column's sides (`HOLD_AHEAD`).
+        for seed in [42, 3, 0] {
+            let (mut mesh, rig, traits) = before_the_fairing(seed);
+            let neck = *rig.in_zone(Zone::Neck).first().expect("a neck");
+            let lone = hangs(&mesh, rig.joints[neck].position);
+            assert!(
+                lone.len() > 20,
+                "seed {seed}: only {} vertices hang alone on a side; the reading of a face's corners has changed",
+                lone.len()
+            );
+            let was = mesh.clone();
+            fair(&mut mesh, &rig, &traits);
+            // What the fairing slid, not where a vertex stood: the skull's
+            // own shaping leaves a few a fraction of a millimetre off. Half a
+            // millimetre is a tenth of the defect: where the melt under the
+            // chin moves a corner more than the vertex hanging beside it, a
+            // few tenths stay.
+            let worst = lone
+                .iter()
+                .map(|hang| slid(&mesh, hang) - slid(&was, hang))
+                .fold(0.0f32, f32::max);
+            println!(
+                "seed {seed}: {} lone hanging vertices, the most slid {:.3} mm",
+                lone.len(),
+                worst * 1000.0
+            );
+            assert!(
+                worst < 0.5e-3,
+                "seed {seed}: the fairing slid a lone hanging vertex {:.2} mm across its side",
+                worst * 1000.0
+            );
+        }
+    }
 }

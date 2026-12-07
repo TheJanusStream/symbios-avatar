@@ -901,6 +901,22 @@ const JAW_EASE: f32 = 0.4;
 /// Provenance: **measured** (#473, its fixer and its second).
 const PERSON_HEAD_SHARE: f32 = 0.97;
 
+#[cfg(test)]
+thread_local! {
+    /// The most turns any person's head on this thread asked round since
+    /// [`wrapped_since`] last read it; `None` if no head was charted. How a
+    /// test reads the wrap a real build asks with (#517): see
+    /// [`Projection::round_once`].
+    static WRAPPED: std::cell::Cell<Option<f32>> = const { std::cell::Cell::new(None) };
+}
+
+/// The turns the person's heads charted on this thread asked round since this
+/// was last asked, the most of them: see [`WRAPPED`].
+#[cfg(test)]
+pub(crate) fn wrapped_since() -> Option<f32> {
+    WRAPPED.with(std::cell::Cell::take)
+}
+
 /// The least share of a person's head, by area, its face chart may cover
 /// (#473): a head whose face comes out smaller keeps its face in its wrap.
 ///
@@ -1220,7 +1236,15 @@ pub(crate) fn unwrap_framed(
             kind: Kind::Cylindrical,
             faces: head,
         };
-        let asked = project(mesh, rig, &whole, beast, tail.as_ref(), None).atlas_size(config);
+        // Round it once: see [`Projection::round_once`].
+        let mut wrap = project(mesh, rig, &whole, beast, tail.as_ref(), None);
+        wrap.round_once(mesh, &whole.faces);
+        #[cfg(test)]
+        WRAPPED.with(|wrapped| {
+            let now = wrap.u_range.1 - wrap.u_range.0;
+            wrapped.set(Some(wrapped.get().map_or(now, |was| was.max(now))));
+        });
+        let asked = wrap.atlas_size(config);
         let asked = PERSON_HEAD_SHARE * asked.x * asked.y;
         // How far from the axis the face lies, and the rest of the head.
         let radius = |kind: Kind| {
@@ -1769,6 +1793,64 @@ struct Projection {
 }
 
 impl Projection {
+    /// Reads [`Self::u_range`] of a wrap again, in turns, as a wrap round its
+    /// axis once: without the faces in `faces`, the group's own in order, whose
+    /// corners reach further than [`CAP_SPAN`] round the axis, which it passes
+    /// through or nearly and which no wrap can chart, and with a face its seam
+    /// lifted wholly past it counted a turn back, where it stands. A wrap with
+    /// neither keeps its range to the bit, and so does one whose such faces
+    /// stand inside the others' range.
+    ///
+    /// **A head asked for up to half a turn more by where its seam's faces
+    /// fell** (#517, measured). A person's head asks round its vertices'
+    /// centroid (see [`PersonHead`]), and the cap taken out of it is read round
+    /// the head's own axis point ([`PersonHead::at_the_pole`]), so the faces
+    /// round where the wrap's own axis leaves the crown stay in it. Those
+    /// facing it stand at every angle at once, and those beside it often have
+    /// a corner on the midline behind the axis, whose angle reads a whole turn
+    /// or none by the sign of a zero. On most heads the seam's lift lays them
+    /// all under one turn. The neck's re-mesh moved the centroid, and on seed
+    /// 2 long broad, lean, thin and tall at frame -2 it lifted three of them a
+    /// whole turn over the seam, to 1.5 turns: the head asked 2.2 where it
+    /// asked 1.3 before the re-mesh, and the bake kept 4,717,504 bytes of
+    /// footprints against its 3,705,600 (`texture::bake::CEILING`). Leaving out
+    /// the faces round the axis alone, it still read 1.125 and kept 3,919,040.
+    /// Read this way it reads 1.025 and keeps 3,759,168, which is the re-mesh's
+    /// own share (see `texture::bake::CEILING`); seed 2 at frame 0 and the
+    /// default body read 1.029 and 1.017 either way, to the bit.
+    fn round_once(&mut self, mesh: &PolyMesh, faces: &[u32]) {
+        debug_assert!(self.radii.is_empty(), "a wrap unrolled in turns");
+        let mut range = (f32::INFINITY, f32::NEG_INFINITY);
+        for (face, shifts) in faces.iter().zip(&self.shifts) {
+            let corners = &mesh.faces[*face as usize];
+            let mut turns: Vec<f32> = corners.iter().map(|corner| self.angle[corner]).collect();
+            turns.sort_unstable_by(f32::total_cmp);
+            let widest_gap = turns
+                .windows(2)
+                .map(|pair| pair[1] - pair[0])
+                .fold(1.0 - (turns[turns.len() - 1] - turns[0]), f32::max);
+            if (1.0 - widest_gap) * std::f32::consts::TAU > CAP_SPAN {
+                continue;
+            }
+            let lifted: Vec<f32> = corners
+                .iter()
+                .zip(shifts)
+                .map(|(corner, &shift)| unrolled(self.angle[corner], shift, None))
+                .collect();
+            let back = if lifted.iter().all(|&u| u >= 1.0) {
+                1.0
+            } else {
+                0.0
+            };
+            for u in lifted {
+                range = (range.0.min(u - back), range.1.max(u - back));
+            }
+        }
+        if range.0 <= range.1 {
+            self.u_range = range;
+        }
+    }
+
     /// Where a vertex lands in the chart's own unit square.
     fn unit_uv(&self, vertex: u32, shift: u8) -> Vec2 {
         let u = unrolled(self.angle[&vertex], shift, self.radii.get(&vertex));

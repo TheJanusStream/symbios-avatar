@@ -78,17 +78,32 @@ fn the_nape_has_no_ledge() {
     // fill on the nape at all — the hull's ring there is faired — and reads
     // at most 1.1 mm of overhang and a 13° bend; the pre-throat tree bends
     // 34° on the heavy body, at the ring.
-    for (femininity, mass, read) in junctions() {
+    let read = junctions();
+    let listed = read
+        .iter()
+        .map(|(femininity, mass, read)| {
+            format!(
+                "{femininity:+.1}/{mass:+.1}: {:.1} mm, {:.1}°",
+                read.nape * 1000.0,
+                read.turn
+            )
+        })
+        .collect::<Vec<_>>()
+        .join("; ");
+    println!("nape overhang and bend: {listed}");
+    for (femininity, mass, read) in &read {
         assert!(
             read.nape < 0.003,
             "femininity {femininity:+.1}, mass {mass:+.1}: the back reaches {:.1} mm further \
-             behind at some height than 10 mm below it — a ledge or a hump on the nape",
+             behind at some height than 10 mm below it - a ledge or a hump on the nape \
+             ({listed})",
             read.nape * 1000.0
         );
         assert!(
             read.turn < 16.0,
             "femininity {femininity:+.1}, mass {mass:+.1}: the back line bends {:.1}° between \
-             successive 10 mm segments — the hull's ring at the column's foot, unfaired",
+             successive 10 mm segments - the hull's ring at the column's foot, unfaired \
+             ({listed})",
             read.turn
         );
     }

@@ -142,7 +142,16 @@ use symbios_avatar::{Archetype, Avatar, AvatarRecord, Vec3};
 /// same corner, now **21,946**, and with the hair ceiling and the slack on it
 /// that is 25,319. Set at 25,550, which spares 231, about what it spared
 /// before; hair is left 3,604 and spends 93 percent of it.
-const TRIANGLE_TARGET: usize = 25_550;
+///
+/// **25,550 -> 26,850 during the same re-mesh** (2026-12-06), by the same
+/// rule. Meshing the neck's sides and nape (#517), the column split by size
+/// down to 0.15 head radii, the back of the head with it and the head's coarse
+/// faces below its joint at any azimuth, puts 1,324 more on the same corner,
+/// now **23,270**, and with the hair ceiling and the slack on it that is
+/// 26,643. Set at 26,850, which spares 207, about what it spared before; hair
+/// is left 3,580 and spends 93 percent of it. The default body reads 22,410
+/// and the greedy-hair body 24,308.
+const TRIANGLE_TARGET: usize = 26_850;
 
 /// Triangles a WebGL2-tier beast may draw.
 ///
@@ -423,7 +432,15 @@ const MESH_TARGET: usize = 4;
 /// 0, at **24,242**: 272 over 23,970, the chin's turn drawn on twice the rows
 /// (#531) adding 264 to the body and its hair 8. Set at 24,450, the mark plus
 /// about the same libm cushion.
-const TRIANGLE_CEILING: usize = 24_450;
+///
+/// **24,450 -> 25,700 during the same re-mesh** (2026-12-06), by the same
+/// rule. The dearest corner is now seed 2 long broad, lean thin tall at frame
+/// 0, at **25,460**, 1,218 over 24,242: meshing the neck's sides and nape
+/// (#517) splits the column by size, the back of the head with it and the
+/// head's coarse faces below its joint. Seed 2 as rolled at frame 0, the
+/// dearest until now, is still the dearest bald body. Set at 25,700, the mark
+/// plus about the same libm cushion.
+const TRIANGLE_CEILING: usize = 25_700;
 
 /// Draw calls the crate currently costs.
 ///

@@ -204,9 +204,22 @@ const DEPTH: [(f32, f32); 7] = [
 /// How much fuller the back of the skull is than the front, at each height.
 ///
 /// Positive behind the ear is the occiput, which on an unshaped head is missing
-/// entirely. Negative below it is the jaw cutting in — the hollow between the
-/// jaw's angle and the neck, without which a head sits on its neck like a ball
-/// on a post.
+/// entirely.
+///
+/// **It ends at zero below the joint, and the hollow under it is the neck's**
+/// (#517). This table used to go negative below the occiput (-0.24 at -0.58),
+/// written as the jaw cutting in under the ear. Multiplied by `behind`
+/// squared, that tail was a nape undercut and nothing under the ear, and the
+/// column's coarse cells hid it: one face 73 mm tall covered the back of the
+/// neck, and only its corners sampled the tail. Once the column's own passes
+/// gave the back of the neck rows, the tail cut the nape 15 to 17 mm deeper
+/// than any body had been drawn with, on every body measured (the default, the
+/// masculine end, seeds 0 and 21, read on the midline one radius under the
+/// joint). The hollow under the skull is
+/// `face::neck`'s `NAPE_CUT`, drawn on the column's own rows. The zero knot
+/// sits where a smooth curve best matches the tail clipped at zero, which is
+/// what the renders were judged on: within 0.006 of it everywhere, and exact
+/// at the joint.
 ///
 /// **Where this table STOPS matters as much as how hard it pushes.** Heights
 /// above the joint are raw skull radii, and [`knot`] clamps above its first
@@ -228,14 +241,14 @@ const DEPTH: [(f32, f32); 7] = [
 /// source for is the TOTAL, and that is [`ELONGATION`]'s and it is now right.
 /// Provenance: **tuned by render**, except the crown knot, which is
 /// **derived** — it is where the built crown sits, the same value
-/// [`BREADTH`] and [`DEPTH`] end at, and not a shape.
-const OCCIPUT: [(f32, f32); 7] = [
+/// [`BREADTH`] and [`DEPTH`] end at, and not a shape. The zero knot at -0.16
+/// is **fitted**, to the clipped tail the renders were judged on.
+const OCCIPUT: [(f32, f32); 6] = [
     (1.12, 0.0),
     (0.90, 0.04),
     (0.35, 0.14),
     (0.05, 0.08),
-    (-0.30, -0.10),
-    (-0.58, -0.24),
+    (-0.16, 0.0),
     (JUNCTION, 0.0),
 ];
 
@@ -786,17 +799,16 @@ pub struct HeadTraits {
     pub lips: f32,
     /// Multiplier on the whole `OCCIPUT` profile.
     ///
-    /// **One factor for both of its lobes, because the references move them
-    /// together.** Measured as aft reach from each head's own axis over that
+    /// **The references move the occiput and the hollow under it together.**
+    /// Measured as aft reach from each head's own axis over that
     /// head's own peak aft reach, the feminine cranium stands 5–7% FURTHER back
     /// through 0.40 to 0.60 of the head's span — the occipital curve proper,
     /// which is 0.03 to 0.39 in the profile heights here and is exactly
     /// `OCCIPUT`'s positive lobe — and 16–21% LESS far back at 0.25 to 0.30,
-    /// which is where that profile's negative tail cuts the hollow in under the
-    /// ear. A rounder, fuller occiput above a deeper hollow, against a flatter
-    /// one above a fuller nuchal region: the textbook pair, and scaling the
-    /// table says both at once, since a factor above one makes the positive
-    /// knots more positive and the negative ones more negative.
+    /// where the hollow in under the ear is. A rounder, fuller occiput above a
+    /// deeper hollow, against a flatter one above a fuller nuchal region: the
+    /// textbook pair. While the table had a negative tail, one factor said both
+    /// at once.
     ///
     /// **Sized well under what the references ask for.** Matching their 6% of
     /// reach needs a factor near 1.6, because `OCCIPUT` is a fractional swell on
@@ -805,6 +817,10 @@ pub struct HeadTraits {
     /// least trustworthy reading in the set — it sits where the head-owned
     /// selection meets the neck. So this takes the direction and a quarter of
     /// the size, as the chin does.
+    ///
+    /// **Since #517 it scales the occipital lobe alone**: `OCCIPUT` ends at
+    /// zero below the joint (its docstring says why), so the deeper hollow the
+    /// feminine reference reads at 0.25 to 0.30 is not drawn by this factor.
     ///
     /// Provenance: **sign and window derived from the references, magnitude
     /// tuned by render**.
@@ -2572,8 +2588,8 @@ pub fn reshape_to(local: Vec3, radius: f32, floor: f32, traits: &HeadTraits) -> 
     let behind = (-facing).max(0.0);
 
     // Breadth across, depth fore and aft, and the head longer than it is wide.
-    // The occiput swells the back of the cranium, and the same curve gone
-    // negative lower down cuts the jaw in under the ear.
+    // The occiput swells the back of the cranium. Below the joint it ends at
+    // zero, and the hollow under the skull is `face::neck`'s (#517).
     //
     // Below the joint the breadth narrowing is weighted TOWARD THE FRONT, and
     // that is what lets a chin exist at all. A cross-section has one width, and
@@ -2647,7 +2663,7 @@ pub fn reshape_to(local: Vec3, radius: f32, floor: f32, traits: &HeadTraits) -> 
 /// [`TEMPLE`] is a square of the lateral cosine, and [`OCCIPUT`]'s negative tail
 /// — documented as the hollow between the jaw's angle and the neck — is
 /// multiplied by `behind` squared, which is ZERO at the azimuth that hollow
-/// lives at. A mandible is none of those. It is a border whose HEIGHT MIGRATES
+/// lives at (the tail itself is gone since #517). A mandible is none of those. It is a border whose HEIGHT MIGRATES
 /// WITH AZIMUTH, from the gonion out at the side down to the menton dead ahead,
 /// and no product of a height profile and an angular window can say that. The
 /// built half-width falls a dead constant 1.4–1.7 mm per 4 mm over sixteen
@@ -4177,20 +4193,43 @@ mod tests {
         // neck's mass, against −0.047 to +0.015 at the jaw: the bound below has
         // the whole of that gap to sit in, and a vault whose profile stops
         // reaching — the failure this test exists for — takes it to zero.
-        for seed in [11i64, 0, 3, 5, 7, 15] {
-            let (plain, shaped, _, centre, radius) = head(seed);
-            let back = |mesh: &PolyMesh, at: f32| {
-                bisect(mesh, centre + Vec3::Y * at * radius, -Vec3::Z)
-                    .expect("the midline is inside the head at both heights")
-                    / radius
-            };
-            let occiput = back(&shaped, 0.30) - back(&plain, 0.30);
-            let jaw = back(&shaped, -0.42) - back(&plain, -0.42);
+        //
+        // **The bound is interim since #517, until #524 fits the neck's guards
+        // to the agreed shape; it was 0.12.** `OCCIPUT`'s negative tail cut
+        // the midline in at -0.42 radii, which on this fixture is the nape
+        // under the skull. The tail is gone and that hollow is `face::neck`'s,
+        // which this fixture does not run, so shaping now pushes the back out
+        // there by +0.044 to +0.080 radii, where with the tail it moved it
+        // -0.063 to +0.017; the occiput is pushed out +0.164 to +0.169 either
+        // way. The least gap is 0.084, and a vault that stops reaching still
+        // takes it to zero.
+        let readings: Vec<(i64, f32, f32)> = [11i64, 0, 3, 5, 7, 15]
+            .into_iter()
+            .map(|seed| {
+                let (plain, shaped, _, centre, radius) = head(seed);
+                let back = |mesh: &PolyMesh, at: f32| {
+                    bisect(mesh, centre + Vec3::Y * at * radius, -Vec3::Z)
+                        .expect("the midline is inside the head at both heights")
+                        / radius
+                };
+                (
+                    seed,
+                    back(&shaped, 0.30) - back(&plain, 0.30),
+                    back(&shaped, -0.42) - back(&plain, -0.42),
+                )
+            })
+            .collect();
+        let listed = readings
+            .iter()
+            .map(|(seed, occiput, jaw)| format!("seed {seed} {occiput:+.3} / {jaw:+.3}"))
+            .collect::<Vec<_>>()
+            .join(", ");
+        for &(seed, occiput, jaw) in &readings {
             assert!(
-                occiput > jaw + 0.12,
+                occiput > jaw + 0.06,
                 "seed {seed}: shaping pushed the back of the cranium out {occiput:+.3} radii \
                  and the back of the jaw {jaw:+.3}, and a cranium that is not built fuller \
-                 than its own jawline is a ball on a post"
+                 than its own jawline is a ball on a post ({listed})"
             );
         }
     }

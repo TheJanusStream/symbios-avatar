@@ -144,3 +144,26 @@ fn a_real_body_keeps_its_footprints_under_the_ceiling() {
         failures.join("\n")
     );
 }
+
+#[test]
+fn a_person_s_head_is_asked_round_once() {
+    // **A head asked for up to half a turn more by where its seam's faces
+    // fell** (#517): see `uv::Projection::round_once`. Seed 2 long broad,
+    // lean, thin and tall at frame -2 read 1.5 turns and kept 4,717,504 bytes
+    // of footprints; the same seed at frame 0 read 1.029. A head is wrapped
+    // once, with its seam's faces a few hundredths over.
+    for (name, record) in [
+        person(2, Some(-2.0)),
+        person(2, Some(0.0)),
+        rolled("person", Archetype::default(), 2),
+    ] {
+        crate::uv::wrapped_since();
+        Avatar::build(&record).expect("a body builds");
+        let turns = crate::uv::wrapped_since().expect("a person's head is charted");
+        println!("{name}: its head asks round {turns:.4} turns");
+        assert!(
+            turns < 1.1,
+            "{name}: its head asked round {turns:.3} turns, where a wrap goes round once"
+        );
+    }
+}

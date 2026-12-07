@@ -43,6 +43,24 @@ fn edge_key(a: u32, b: u32) -> (u32, u32) {
     if a < b { (a, b) } else { (b, a) }
 }
 
+/// Where [`PolyMesh::refine_curved_graded`] splits one side of a face it
+/// takes as a quad, by place in the face's own ring.
+#[derive(Clone, Copy)]
+enum QuadSplit {
+    /// At the extra corner in this place.
+    At(usize),
+    /// At a new midpoint of the edge that starts in this place.
+    Edge(usize),
+}
+
+/// A face as [`PolyMesh::refine_curved_graded`] reads it: the places of its
+/// four corners in its ring, in ring order, and where each side from one
+/// corner to the next is split.
+struct QuadPlan {
+    corners: [usize; 4],
+    splits: [QuadSplit; 4],
+}
+
 /// How tight a fold [`PolyMesh::crease`] calls fully creased, in metres.
 ///
 /// A curvature radius, not a gain, and that is what makes the measure independent
@@ -818,6 +836,258 @@ impl PolyMesh {
                 })
             })
             .collect()
+    }
+
+    /// [`PolyMesh::refine_curved`]'s quartering, for a selection whose faces a
+    /// finer neighbour has already given extra corners (#517).
+    ///
+    /// **Every face with more than four corners in this mesh is a quad that a
+    /// neighbour's split fed midpoints**: [`crate::subdiv::catmull_clark`]
+    /// makes quads alone, and a split makes more corners only by handing a
+    /// midpoint to the face across an edge it cut. Quartered about its
+    /// centroid, as [`PolyMesh::refine_curved`] quarters it, such a face makes
+    /// one quad per corner, and the quads along the side that holds the extra
+    /// corners are slivers. Under the jaw, where the flank's face passes end
+    /// two splits finer than the neck below them, the neck's own pass shaded
+    /// them as a comb of streaks down the side of the neck.
+    ///
+    /// So here a face is split as the quad it is. Its four corners are the
+    /// four where its outline turns most, and the corners between them lie
+    /// along its sides. Each side is split at the extra corner nearest its
+    /// middle when one is within a fifth of the side's length of it, which is
+    /// exactly where a neighbour split once or more put one, and otherwise at
+    /// a new midpoint of the edge across its middle. The four quarters meet at
+    /// a point lifted from the four corners' mean. Each quarter keeps the extra
+    /// corners of its two outer half-sides, so a face beside one split finer
+    /// meets it corner for corner, and the next pass that takes it finds its
+    /// sides already split where it would split them.
+    ///
+    /// A quad with no extra corners is quartered exactly as
+    /// [`PolyMesh::refine_curved`] quarters it. A face whose outline does not
+    /// read as four corners with nearly straight runs between them is
+    /// quartered about its centroid, as before.
+    #[must_use]
+    pub fn refine_curved_graded(&self, selected: &[bool]) -> PolyMesh {
+        let chosen = |face: usize| selected.get(face).copied().unwrap_or(false);
+        if !(0..self.faces.len()).any(chosen) {
+            return self.clone();
+        }
+        let normals = self.vertex_normals();
+        let lifted = |at: Vec3, corners: &[u32]| {
+            let pull: Vec3 = corners
+                .iter()
+                .map(|&corner| {
+                    let normal = normals[corner as usize];
+                    -(at - self.positions[corner as usize]).dot(normal) * normal
+                })
+                .sum();
+            at + pull * (ROUND / corners.len() as f32)
+        };
+        let plans: Vec<Option<QuadPlan>> = self
+            .faces
+            .iter()
+            .enumerate()
+            .map(|(index, face)| {
+                if chosen(index) {
+                    self.quad_plan(face)
+                } else {
+                    None
+                }
+            })
+            .collect();
+
+        // **The edges the selection shares with a face it leaves alone, whose
+        // midpoints stay on the chord**, which is the shoulder band's argument
+        // in `face::neck` (#302). A lifted midpoint there stands out of the
+        // unsplit neighbour's plane, and the neighbour takes it as a corner of
+        // an n-gon that the renderer fans into tilted triangles; a midpoint on
+        // the chord is on the neighbour's edge already. It was written against
+        // a row of dark teeth across the nape, where the back of the head split
+        // once meets the neck split twice, and the teeth turned out to be the
+        // carve's own ledge (#517, `face::neck`'s `NAPE_HOLD`). It stays for
+        // the argument: a border is the one place a lift cannot be matched.
+        let mut border: std::collections::HashSet<(u32, u32)> = std::collections::HashSet::new();
+        for (index, face) in self.faces.iter().enumerate() {
+            if chosen(index) {
+                continue;
+            }
+            for at in 0..face.len() {
+                border.insert(edge_key(face[at], face[(at + 1) % face.len()]));
+            }
+        }
+
+        let mut refined = PolyMesh::new();
+        refined.positions.clone_from(&self.positions);
+        // The midpoints this split makes: on the edge across each side's
+        // middle that has no extra corner there, and on every edge of a face
+        // quartered about its centroid. Shared with the face across the edge.
+        let mut midpoints: HashMap<(u32, u32), u32> = HashMap::new();
+        for (index, face) in self.faces.iter().enumerate() {
+            if !chosen(index) || face.len() < 3 {
+                continue;
+            }
+            let edges: Vec<usize> = match &plans[index] {
+                Some(plan) => plan
+                    .splits
+                    .iter()
+                    .filter_map(|split| match split {
+                        QuadSplit::Edge(at) => Some(*at),
+                        QuadSplit::At(_) => None,
+                    })
+                    .collect(),
+                None => (0..face.len()).collect(),
+            };
+            for at in edges {
+                let (a, b) = (face[at], face[(at + 1) % face.len()]);
+                if let std::collections::hash_map::Entry::Vacant(slot) =
+                    midpoints.entry(edge_key(a, b))
+                {
+                    let middle = (self.positions[a as usize] + self.positions[b as usize]) * 0.5;
+                    let middle = if border.contains(&edge_key(a, b)) {
+                        middle
+                    } else {
+                        lifted(middle, &[a, b])
+                    };
+                    slot.insert(refined.push_vertex(middle));
+                }
+            }
+        }
+        let absorbed = |ring: &[u32]| -> Vec<u32> {
+            let mut corners = Vec::with_capacity(ring.len() + 4);
+            for corner in 0..ring.len() {
+                let next = (corner + 1) % ring.len();
+                corners.push(ring[corner]);
+                if let Some(&between) = midpoints.get(&edge_key(ring[corner], ring[next])) {
+                    corners.push(between);
+                }
+            }
+            corners
+        };
+
+        for (index, face) in self.faces.iter().enumerate() {
+            if face.len() < 3 {
+                continue;
+            }
+            if !chosen(index) {
+                refined.push_face(absorbed(face));
+                continue;
+            }
+            match &plans[index] {
+                Some(plan) => {
+                    let corners = plan.corners.map(|at| face[at]);
+                    let splits = plan.splits.map(|split| match split {
+                        QuadSplit::At(at) => face[at],
+                        QuadSplit::Edge(at) => {
+                            midpoints[&edge_key(face[at], face[(at + 1) % face.len()])]
+                        }
+                    });
+                    let mean = corners
+                        .iter()
+                        .map(|&corner| self.positions[corner as usize])
+                        .sum::<Vec3>()
+                        / 4.0;
+                    let centre = refined.push_vertex(lifted(mean, &corners));
+                    let ring = absorbed(face);
+                    let place = |vertex: u32| ring.iter().position(|&at| at == vertex);
+                    let places = splits.map(place);
+                    let Some(places) = places.into_iter().collect::<Option<Vec<usize>>>() else {
+                        continue;
+                    };
+                    for quarter in 0..4 {
+                        let (from, to) = (places[(quarter + 3) % 4], places[quarter]);
+                        let mut outline = Vec::new();
+                        let mut at = from;
+                        loop {
+                            outline.push(ring[at]);
+                            if at == to {
+                                break;
+                            }
+                            at = (at + 1) % ring.len();
+                        }
+                        outline.push(centre);
+                        refined.push_face(outline);
+                    }
+                }
+                None => {
+                    let centre = refined.push_vertex(lifted(self.face_centroid(index), face));
+                    for corner in 0..face.len() {
+                        let previous = (corner + face.len() - 1) % face.len();
+                        let next = (corner + 1) % face.len();
+                        let ahead = midpoints[&edge_key(face[corner], face[next])];
+                        let behind = midpoints[&edge_key(face[previous], face[corner])];
+                        refined.push_face([behind, face[corner], ahead, centre]);
+                    }
+                }
+            }
+        }
+        refined
+    }
+
+    /// The four corners [`PolyMesh::refine_curved_graded`] reads in a face, as
+    /// places in its outline, or `None` where it reads none. Every other place
+    /// in the outline of a face of more than four corners is a vertex that
+    /// hangs on one of its sides.
+    pub(crate) fn quad_corners(&self, face: &[u32]) -> Option<[usize; 4]> {
+        self.quad_plan(face).map(|plan| plan.corners)
+    }
+
+    /// How [`PolyMesh::refine_curved_graded`] splits one face as a quad: its
+    /// four corners and where each of its sides is split, or `None` when its
+    /// outline does not read as four corners with straight runs between.
+    ///
+    /// A corner is where the outline turns: about a right angle on a quad,
+    /// and a few degrees at an extra corner a neighbour's midpoint made, which
+    /// was lifted off a chord by at most the curvature across one edge. The
+    /// four that turn most are the corners when the least of them turns more
+    /// than twice as far as the most any other does.
+    fn quad_plan(&self, face: &[u32]) -> Option<QuadPlan> {
+        let count = face.len();
+        if count < 4 {
+            return None;
+        }
+        if count == 4 {
+            return Some(QuadPlan {
+                corners: [0, 1, 2, 3],
+                splits: [0, 1, 2, 3].map(QuadSplit::Edge),
+            });
+        }
+        let point = |at: usize| self.positions[face[at % count] as usize];
+        let turn: Vec<f32> = (0..count)
+            .map(|at| {
+                let inward = (point(at) - point(at + count - 1)).normalize_or_zero();
+                let outward = (point(at + 1) - point(at)).normalize_or_zero();
+                inward.dot(outward).clamp(-1.0, 1.0).acos()
+            })
+            .collect();
+        let mut order: Vec<usize> = (0..count).collect();
+        order.sort_by(|&a, &b| turn[b].total_cmp(&turn[a]));
+        if turn[order[3]] < 2.0 * turn[order[4]] {
+            return None;
+        }
+        let mut corners = [order[0], order[1], order[2], order[3]];
+        corners.sort_unstable();
+        let splits = [0, 1, 2, 3].map(|side| {
+            let (from, to) = (corners[side], corners[(side + 1) % 4]);
+            let steps = (to + count - from) % count;
+            let mut run = vec![0.0f32];
+            for step in 0..steps {
+                let length = (point(from + step + 1) - point(from + step)).length();
+                run.push(run[step] + length);
+            }
+            let half = run[steps] * 0.5;
+            let nearest =
+                (1..steps).min_by(|&a, &b| (run[a] - half).abs().total_cmp(&(run[b] - half).abs()));
+            match nearest {
+                Some(step) if (run[step] - half).abs() <= 0.2 * run[steps] => {
+                    QuadSplit::At((from + step) % count)
+                }
+                _ => {
+                    let step = (0..steps).find(|&step| run[step + 1] >= half).unwrap_or(0);
+                    QuadSplit::Edge((from + step) % count)
+                }
+            }
+        });
+        Some(QuadPlan { corners, splits })
     }
 
     /// Which pair of opposite edges a quad's halving along the unit `axis`
@@ -1958,6 +2228,109 @@ mod tests {
                 halved.manifold_report()
             );
         }
+    }
+
+    #[test]
+    fn a_graded_split_takes_a_fed_quad_as_the_quad_it_is() {
+        // #517. The middle cell of a flat sheet, split once, feeds a midpoint
+        // to each of its four neighbours, which arrive as pentagons. Split
+        // again, each is cut at the corner it was fed and at the middles of its
+        // other three sides, into four squares: no new vertex where it already
+        // has one, and no narrow face fanned out of the corner it took.
+        let flat = sheet(3, 3, 1.0, 1.0);
+        let mut middle = vec![false; flat.face_count()];
+        middle[4] = true;
+        let fed = flat.refine(&middle);
+        let pentagons: Vec<bool> = fed.faces.iter().map(|face| face.len() == 5).collect();
+        assert_eq!(pentagons.iter().filter(|&&five| five).count(), 4);
+
+        let graded = fed.refine_curved_graded(&pentagons);
+        assert_eq!(
+            &graded.positions[..fed.positions.len()],
+            &fed.positions[..],
+            "the graded split moved a vertex that already existed"
+        );
+        assert_eq!(
+            graded.positions.len(),
+            fed.positions.len() + 4 * 4,
+            "three midpoints and a centre a pentagon, none at the corner it was fed"
+        );
+        let area =
+            |face: &Vec<u32>| fanned_areas(&graded.positions, face).iter().sum::<f32>() / 2.0;
+        let squares = graded
+            .faces
+            .iter()
+            .filter(|face| face.len() == 4 && (area(face) - 0.25).abs() < 1e-6)
+            .count();
+        assert_eq!(
+            squares,
+            4 * 4 + 4,
+            "every quarter a square, with the middle cell's four"
+        );
+        let covered: f32 = graded.faces.iter().map(area).sum();
+        assert!(
+            (covered - 9.0).abs() < 1e-5,
+            "the split should cover the sheet once: {covered}"
+        );
+    }
+
+    #[test]
+    fn a_graded_split_keeps_its_border_midpoints_on_the_chord() {
+        // #302's argument, in the graded split: where the selection meets a
+        // face it leaves alone, a lifted midpoint would stand out of that
+        // face's plane, and the face takes it as a corner. Inside the selection
+        // the midpoints are lifted onto the curve as the curved split lifts
+        // them, and the surface stays watertight across the border.
+        let rounded = crate::catmull_clark(&cube(), 2);
+        let selected: Vec<bool> = (0..rounded.face_count())
+            .map(|face| rounded.face_centroid(face).z > 0.5)
+            .collect();
+        let graded = rounded.refine_curved_graded(&selected);
+        assert!(
+            graded.is_closed_manifold(),
+            "a partly graded mesh is not watertight: {:?}",
+            graded.manifold_report()
+        );
+
+        let mut beside: HashMap<u32, Vec<u32>> = HashMap::new();
+        for face in &graded.faces {
+            for corner in 0..face.len() {
+                let (a, b) = (face[corner], face[(corner + 1) % face.len()]);
+                beside.entry(a).or_default().push(b);
+                beside.entry(b).or_default().push(a);
+            }
+        }
+        let mut sides: HashMap<(u32, u32), Vec<bool>> = HashMap::new();
+        for (index, face) in rounded.faces.iter().enumerate() {
+            for corner in 0..face.len() {
+                let edge = edge_key(face[corner], face[(corner + 1) % face.len()]);
+                sides.entry(edge).or_default().push(selected[index]);
+            }
+        }
+        let old = rounded.positions.len();
+        let (mut border, mut lifted) = (0, 0);
+        for (&(a, b), split) in &sides {
+            if !split.contains(&true) {
+                continue;
+            }
+            let middle = beside[&a]
+                .iter()
+                .copied()
+                .find(|&new| new as usize >= old && beside[&b].contains(&new))
+                .expect("every edge of the selection is split");
+            let chord = (rounded.positions[a as usize] + rounded.positions[b as usize]) * 0.5;
+            let off = graded.positions[middle as usize].distance(chord);
+            if split.contains(&false) {
+                assert!(off < 1e-6, "a border midpoint stands {off} off its chord");
+                border += 1;
+            } else if off > 1e-4 {
+                lifted += 1;
+            }
+        }
+        assert!(
+            border > 0 && lifted > 0,
+            "{border} border midpoints, {lifted} lifted ones"
+        );
     }
 
     #[test]
