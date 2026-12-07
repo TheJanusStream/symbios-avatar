@@ -1312,6 +1312,13 @@ fn fingerprinted_bodies() -> Vec<(String, Skeleton)> {
 /// different person. Judged on `render --seed N` front sheets of seeds 0-15
 /// before and after. Every other row held: the defaults, the frame, age and
 /// corner rows (set, not rolled), and every quadruped row.
+///
+/// **Humanoid seeds 2 and 5 re-pinned for #520** (2026-12-07): rolls whose
+/// girdle has grown, so their neck's radius now grows with it and its section
+/// is swept astern. Judged on `--root` and `--throat` renders before and
+/// after: a little more neck, the trapezius's junction as it was or smoother.
+/// Every other row held; the corners set their sliders on neutral
+/// composites, so their girdles have not grown.
 const FINGERPRINTS: [(&str, u64); 28] = [
     ("humanoid default", 0x9173c75bf766fde2),
     ("quadruped default", 0xa5a2688192fb3fde),
@@ -1329,13 +1336,13 @@ const FINGERPRINTS: [(&str, u64); 28] = [
     ("quadruped seed 0", 0x6c51f1a1790c3b6e),
     ("humanoid seed 1", 0x75bb1a8e20b4c5d3),
     ("quadruped seed 1", 0x6fed81869a0384ba),
-    ("humanoid seed 2", 0x2166f5ef823655bb),
+    ("humanoid seed 2", 0xf9b77de451305672),
     ("quadruped seed 2", 0xe5b1607b0b6ddc6f),
     ("humanoid seed 3", 0xc6c196fa9d504a8c),
     ("quadruped seed 3", 0x0933948dfc07bd04),
     ("humanoid seed 4", 0x59ea3ee634876f1f),
     ("quadruped seed 4", 0xeafd9d43ea2f28ff),
-    ("humanoid seed 5", 0x67d952214d303f85),
+    ("humanoid seed 5", 0x5e742f82259d8038),
     ("quadruped seed 5", 0x30fed88f09248dc2),
     ("humanoid seed 6", 0xdc8205fe405b9c7e),
     ("quadruped seed 6", 0x430ab38008d0d025),
@@ -1563,6 +1570,18 @@ fn the_neck_is_the_width_of_a_neck_on_every_head_it_carries() {
     // corner also swells below its waist, to 68 mm at 1.4 head radii down,
     // and dips to 64.7 at 1.65, where it widened evenly: the girth and the
     // junction are #518 to #520's.
+    //
+    // **The ceiling 0.86 -> 0.89 during milestone #25 (#520, 2026-12-07),
+    // until #524 fits the neck's guards to the agreed shape.** The neck follows
+    // the shoulders now: on a body whose girdle has grown, the carve lets the
+    // column keep the skull's share grown by the girdle's growth
+    // (`HeadTraits::bulk`, never past one skull wide), and the plan's neck
+    // radius grows with the girdle. So the three mass-1 cells read 0.876,
+    // 0.825 and 0.749 from the small head to the large, where HEAD 2d7781e read
+    // 0.691 and 0.726 on the small and the default head; the other nine cells
+    // are unchanged, 0.595 to 0.715. The small head's column is 47.4 mm
+    // against a skull of 54.1, judged by render as a heavy body's thick neck
+    // under a small head.
     for &head_size in &[-1.0f32, 0.0, 1.0] {
         for &(mass, femininity) in &[(0.0f32, 0.0f32), (1.0, 0.0), (-1.0, 0.0), (0.0, 1.0)] {
             let mut record = AvatarRecord::new("Column", Archetype::default());
@@ -1654,7 +1673,7 @@ fn the_neck_is_the_width_of_a_neck_on_every_head_it_carries() {
             }
             let ratio = column / skull_wide.max(f32::EPSILON);
             assert!(
-                (0.58..0.86).contains(&ratio),
+                (0.58..0.89).contains(&ratio),
                 "head_size {head_size:+.1}, mass {mass:+.1}, femininity {femininity:+.1}: \
                  the column is {:.1} mm against a skull of {:.1}, a ratio of {ratio:.3}",
                 column * 1000.0,

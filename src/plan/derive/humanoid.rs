@@ -401,6 +401,14 @@ const NECK_SECTION: Vec2 = Vec2::new(1.0, 0.94);
 /// mechanism stays for the day shoulder mass gives the rear reach something
 /// to stand on — the full record, and why the reference's own rear reach is
 /// deferred rather than matched, is on [`NECK_SECTION`].
+///
+/// **#520 is that day, on the bodies that built their shoulders.** #519's
+/// trapezius stands behind the column, and on a body whose girdle has grown
+/// the neck's radius grows with it ([`NECK_FOLLOW`]). The section is then
+/// swept astern by what holds its front where the radius before that growth
+/// put it (`neck_lobe` in [`Dimensions::of`]), so the growth goes into the
+/// column's width and its rear reach. This constant stays the floor, and is
+/// the whole lobe on every other body.
 const NECK_LOBE: f32 = 0.00;
 
 /// How far behind the midline the neck node sits, in neck radii.
@@ -429,6 +437,11 @@ const NECK_LOBE: f32 = 0.00;
 /// 167. That is what a node's POSITION cannot say and its section can: see
 /// [`NECK_LOBE`], which closed it without touching this.
 ///
+/// **Of the radius before the shoulders' share** (#520). The lean is bounded
+/// by the head's floor (below), so a body that grows its neck with its girdle
+/// ([`NECK_FOLLOW`]) grows it astern of a joint that stays where the softened
+/// radius put it, and the floor does not move with the shoulders.
+///
 /// 0.35 rather than the reference's own 0.73 of a neck radius, because ours is
 /// bounded by what it does to the FLOOR rather than by the reference: see
 /// `HEAD_BELOW_JOINT`, which had to be re-derived for it.
@@ -438,6 +451,67 @@ const NECK_LOBE: f32 = 0.00;
 /// radius; ours is 0.35 because past that the lower face stretches faster
 /// than `HEAD_BELOW_JOINT` can be brought back.
 const NECK_BACK: f32 = 0.35;
+
+/// How far the neck's radius follows the girdle's growth: the base radius
+/// grown by [`girdle_growth`] to this power, on a body whose girdle has grown
+/// (#520).
+///
+/// **The neck's own girth gain is softened and the shoulders' is not**, so the
+/// more a body built, the further its neck fell behind its shoulders. Review
+/// 512 reads ANSUR II's men at 0.77 to 0.78 of neck girth over shoulder
+/// breadth in every build group. On its ruler (the convex hull of a level cut,
+/// the narrowest from the chin down to the girdle's crown, over twice the arm
+/// joint's reach plus its radius) HEAD 2d7781e read the mass-1 body at 0.69,
+/// the mass-2 body at 0.66, the masculine lean mass-2 body at 0.68 and the
+/// feminine lean mass-2 body at 0.73.
+///
+/// So the radius is the larger of the softened one and the base radius grown
+/// by the girdle's own factor to this power: equal on the neutral body, and
+/// the softened one on every slighter body. With
+/// [`crate::face::HeadTraits::bulk`] letting the carve leave such a column
+/// standing, the same four read 0.74, 0.72, 0.76 and 0.76, and the lean
+/// mass-2 body 0.79. This term's own share of that is 2 to 22 mm of girth at
+/// the narrowest (up to 0.03 of the ratio; least where the carve still
+/// narrows, on the masculine lean mass-1 body and the small head) and up to
+/// 7 mm of depth. The carve's release is the rest.
+///
+/// **A half, not the whole factor.** Measured before the trapezius's back
+/// took its blend (`face::neck`'s `BACK_BLEND`, which takes about 0.02 off),
+/// the whole factor read 0.81 on the mass-1 and mass-2 bodies and 0.87 on the
+/// lean mass-2 body, against 0.76, 0.74 and 0.81 at the half. And with the
+/// whole of it the throat filled forward under the jaw on every mass-2 body,
+/// even with the section swept astern (`neck_lobe` in [`Dimensions::of`]),
+/// most likely because the limit surface at the front of a ring averages
+/// neighbours that all moved out ([`NECK_SECTION`] records the same effect
+/// the other way). At the half the throats read as before, judged in the
+/// three-quarter, side and throat views on ten bodies with mass.
+///
+/// The fat corners stay short (mass 1 at 40% fat 0.69, mass 2 at 40% fat
+/// 0.63): their shoulders carry fat their necks do not, which is #526's.
+///
+/// Provenance: **derived** from the girdle's factor, the power **tuned by
+/// render** (#520).
+const NECK_FOLLOW: f32 = 0.5;
+
+/// Where the shoulders' share of the neck ([`NECK_FOLLOW`]) stops: at one and
+/// a half head radii (#520).
+///
+/// Over a head of size 0 the share reaches at most 1.12 head radii (mass 3,
+/// femininity −3, 60% fat), so this binds only below `head_size` −1.0, where
+/// a small head sits on a heavy girdle. There the share widened a neck that
+/// had already outgrown its head, and the face paid for it: `tests/uv.rs`'s
+/// slider corner 8 (`head_size` −3, mass 3, femininity 3), whose neck's zone
+/// already took in half its lower lip, went from 92.6 to 105.8 mm of neck on a
+/// 39.2 mm head, the neck's zone took the face's window from 350 faces to 558,
+/// and the nose was charted apart from the rest of the face
+/// (`a_person_s_face_is_one_island_laid_once`). Bound, slider corners 0, 8
+/// and 12 keep the radius they had before #520: 92.6 mm on corner 8's head
+/// and 169.5 on the 45.7 mm head of corners 0 and 12, both already past it.
+///
+/// Provenance: **a guard**, set on the slider corners (#520): the widest share
+/// over a head of size 0 and about a third more, a margin chosen rather than
+/// measured.
+const NECK_FOLLOW_HEAD: f32 = 1.5;
 
 /// Where the crown node sits above the head joint, in head radii.
 ///
@@ -897,14 +971,18 @@ pub(crate) struct Dimensions {
     pub girdle_r: f32,
     /// Cross-section of the shoulder girdle.
     pub girdle_section: Vec2,
-    /// Where the neck's joint sits, behind the midline by [`NECK_BACK`].
+    /// Where the neck's joint sits, behind the midline by [`NECK_BACK`] of the
+    /// radius before the shoulders' share (#520).
     pub neck_at: Vec3,
-    /// Radius of the neck node.
+    /// Radius of the neck node, the shoulders' share included: see
+    /// [`NECK_FOLLOW`] and, on a small head, [`NECK_FOLLOW_HEAD`].
     pub neck_r: f32,
     /// Cross-section of the neck node.
     pub neck_section: Vec2,
     /// How far astern of its own joint the neck's section is swept. See
-    /// [`NECK_LOBE`]: the joint stays on the axis and the mass goes behind it.
+    /// [`NECK_LOBE`]: the joint stays on the axis and the mass goes behind it,
+    /// and on a body whose girdle has grown the shoulders' share of the
+    /// radius goes behind it too (#520).
     pub neck_offset: Vec2,
     /// Height of the head's joint.
     pub head_y: f32,
@@ -1211,6 +1289,27 @@ impl Girth {
     }
 }
 
+/// The girdle's growth with the body, one on the neutral body: the lean
+/// budget to the 0.55, a quarter of it fat (`ribcage` in [`Dimensions::of`],
+/// which builds the girdle, the chest and so the shoulders from it).
+///
+/// The head reads it as [`crate::face::HeadTraits::bulk`] (#520), so the
+/// neck's girth follows the shoulders by the factor the shoulders are built
+/// from, and the two cannot drift apart. It reads the frame axis as the body
+/// does, through [`body_femininity`], so that holds by construction and not
+/// only because the two references spend the same power here, which leaves
+/// the axis out of this factor today.
+pub(crate) fn girdle_growth(composites: &Composites) -> f32 {
+    Girth::of(composites, body_femininity(composites)).at(0.55, 0.55, 0.25)
+}
+
+/// The frame axis as the body reads it: the record's femininity, saturated at
+/// −1.25 and +2.85. Why those two walls, and why on this reading rather than
+/// on the axis, is written where [`Dimensions::of`] takes it.
+fn body_femininity(composites: &Composites) -> f32 {
+    composites.femininity.clamp(-1.25, 2.85)
+}
+
 /// The factor that carries one quantity between the two measured references.
 ///
 /// **Every use of this names the two figures it interpolates**, rather than a
@@ -1302,7 +1401,7 @@ impl Dimensions {
         // inside ±1 while doing it — the pelvis narrowing is as much of the
         // squeeze as the waist widening, and a clamp on either one alone pays
         // for half of it at full price.
-        let femininity = composites.femininity.clamp(-1.25, 2.85);
+        let femininity = body_femininity(composites);
         let girth = Girth::of(composites, femininity);
         let shoulder_frame = frame(femininity, 0.0911, 0.0702);
         // **Two things fall out of that factor that nobody asked for, and both
@@ -1448,7 +1547,7 @@ impl Dimensions {
         // more bone than the neck's own length term asks for at neutral. A
         // heavy person has a thicker neck, not a longer one, so the cap goes
         // here rather than there.
-        let ribcage = girth.at(0.55, 0.55, 0.25);
+        let ribcage = girdle_growth(composites);
         // The girdle is bone where the ribcage is not, so it grows far less —
         // and it has to, because `neck_y`'s floor buys this node's socket
         // clearance in NECK BONE at 1.02 girdle radii. A girdle that inflated
@@ -1574,7 +1673,7 @@ impl Dimensions {
         //
         // Provenance: **derived from the reference mannequins** (#166), on top
         // of the derivation above.
-        let neck_r = h
+        let neck_soft = h
             * (0.040 + 0.020 * (girth.at(0.30, 0.30, 0.25) - 1.0))
             * frame(femininity, 0.05387, 0.04411);
         // Provenance: **unsourced**, both the 0.075 and the 0.25 gain. 0.075 of
@@ -1584,6 +1683,14 @@ impl Dimensions {
         // the built head is 214 mm tall on a 160 mm breadth (#79), which is not
         // a number this coefficient predicts.
         let head_r = h * 0.059 * (1.0 + 0.25 * params.head_size);
+        // The shoulders' share (#520): on a body whose girdle has grown, the
+        // base radius grown by the girdle's own factor to `NECK_FOLLOW`, where
+        // that is the larger, and never past `NECK_FOLLOW_HEAD` head radii.
+        // See the constants.
+        let neck_r = neck_soft.max(
+            (h * 0.040 * ribcage.powf(NECK_FOLLOW) * frame(femininity, 0.05387, 0.04411))
+                .min(NECK_FOLLOW_HEAD * head_r),
+        );
 
         // Provenance: **unsourced**, from the very first commit. Compare
         // `examples/measure`, whose canon column has no ankle row, so nothing
@@ -2657,11 +2764,19 @@ impl Dimensions {
             .min(MAX_SOCKET_FRACTION * neck_bone)
             / neck_bone)
             .min(1.0);
-        let neck_r = neck_r.min(
-            (clavicle_x / NECK_RING_UNDER_SHOULDER
-                - (1.0 - neck_blend) * GIRDLE_SECTION.x * girdle_r)
-                / neck_blend,
-        );
+        let ring = (clavicle_x / NECK_RING_UNDER_SHOULDER
+            - (1.0 - neck_blend) * GIRDLE_SECTION.x * girdle_r)
+            / neck_blend;
+        let neck_r = neck_r.min(ring);
+        let neck_soft = neck_soft.min(ring);
+        // Where the shoulders' share goes (#520): astern. The joint keeps the
+        // lean of the radius before it (`neck_at` below, and `NECK_BACK`), and
+        // the section is swept back by what holds its front where that radius
+        // put it, `NECK_SECTION.y * neck_soft` ahead of the joint, so the
+        // section's front stands where it stood and the growth is the column's
+        // width and rear reach. Zero on every body whose girdle has not grown.
+        // See `NECK_LOBE`.
+        let neck_lobe = NECK_LOBE + NECK_SECTION.y * (1.0 - neck_soft / neck_r);
         //
         // How high the shoulder mass arrives — and **raising it does not
         // shorten the visible neck, which was measured and is worth not
@@ -3011,10 +3126,10 @@ impl Dimensions {
             girdle_y,
             girdle_r,
             girdle_section: GIRDLE_SECTION,
-            neck_at: Vec3::new(0.0, neck_y, -NECK_BACK * neck_r),
+            neck_at: Vec3::new(0.0, neck_y, -NECK_BACK * neck_soft),
             neck_r,
             neck_section: NECK_SECTION,
-            neck_offset: Vec2::new(0.0, -NECK_LOBE * neck_r),
+            neck_offset: Vec2::new(0.0, -neck_lobe * neck_r),
             head_y,
             head_r,
             skull_section,

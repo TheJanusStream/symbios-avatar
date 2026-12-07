@@ -13,6 +13,13 @@
 //! provides is surface; what this decides is how much of it there is, in HEAD
 //! RADII, which is what makes a mismatch impossible rather than unlikely.
 //!
+//! **And in the shoulders' growth** (#520). A body that has built its girdle
+//! builds its neck with it, so the most this lets a column keep is the
+//! skull's share grown by the girdle's own growth ([`HeadTraits::bulk`]),
+//! never past one skull wide. On most such bodies the column the cage built,
+//! whose radius grows with the shoulders in the plan, stands inside that and
+//! is left as built.
+//!
 //! **It spans the junction deliberately, and that is the whole trick.** The
 //! visible neck is not one region: measured on the default body, 46 mm of it is
 //! head-owned surface hanging below the chin, 13 mm is the gap down to the neck
@@ -87,6 +94,31 @@ const NECK_SKULL: f32 = 0.72;
 ///
 /// Provenance: **measured over the parameter grid**.
 const SKULL_OF_NODE: f32 = 0.781;
+
+/// The widest the girdle's growth may let the column keep, as a fraction of
+/// the built skull's widest half-width: [`NECK_SKULL`] grown by
+/// [`HeadTraits::bulk`] stops here (#520).
+///
+/// **The skull's share is the floor, and the shoulders stand on it.**
+/// [`NECK_SKULL`] is what a neck is worth against its skull on the neutral
+/// body, but a body that builds its girdle builds its neck with it: review 512
+/// reads ANSUR II's men at 0.77 to 0.78 of neck girth over shoulder breadth
+/// in every build group, where HEAD 2d7781e read the mass-1 body at 0.69 and
+/// the mass-2 body at 0.66. So the target is the skull's share grown by the
+/// girdle's growth, and the carve, which only ever narrows, leaves most built
+/// columns as the cage made them: the mass-1 body asks 64.9 mm of half-width,
+/// stands 59.0 at its waist, and is not narrowed. On every body that has not
+/// grown its girdle the target is the skull's share, as it was.
+///
+/// **One skull wide at most**, because a column wider than the head it carries
+/// is this module's knob on a post, come back from the other side. It binds
+/// from a girdle grown by 1.39, which is every mass-2 body measured. Of those
+/// only the masculine corner at femininity −1.5 stands wider at its waist than
+/// its skull, 75.8 mm against 72.3, and is narrowed, by 4.5%.
+///
+/// Provenance: **derived**: the cap is a column no wider than its skull, and
+/// the growth is the plan's own girdle factor.
+const NECK_CAP: f32 = 1.0;
 
 /// How much of the run the carve takes to arrive, below each point's own
 /// border, as a fraction of the whole column.
@@ -610,7 +642,12 @@ pub fn shape(mesh: &mut PolyMesh, rig: &Rig, traits: &HeadTraits) {
     // `Skull::measure`, which bins the same way and says so — and the carve
     // wants the envelope.
     let mine = owned(mesh, rig);
-    let want = NECK_SKULL * SKULL_OF_NODE * radius;
+    // What the skull alone allows, and what the shoulders let the column keep
+    // on top of it (#520): the skull's share grown by the girdle's own growth,
+    // never less than the skull's share and never wider than the skull. See
+    // `NECK_CAP`.
+    let held = NECK_SKULL * SKULL_OF_NODE * radius;
+    let want = (NECK_SKULL * traits.bulk.max(1.0)).min(NECK_CAP) * SKULL_OF_NODE * radius;
     let run = bottom - top;
 
     // **How much this column has to come in, as ONE number** (#176). The first
@@ -678,8 +715,12 @@ pub fn shape(mesh: &mut PolyMesh, rig: &Rig, traits: &HeadTraits) {
         narrow.max(1.0 - target(at) / have)
     };
     // The nape's cut belongs to a column the carve narrows: a slender one had
-    // none before the sections were read, and keeps none.
-    let nape = if narrow > 0.0 { NAPE_CUT } else { 0.0 };
+    // none before the sections were read, and keeps none. Slender against the
+    // SKULL's share, not against the shoulders' (#520): a column the shoulders
+    // let stand wider is still one the skull would narrow. Keyed to what the
+    // carve takes in, the default body's hollow under the occiput went between
+    // mass 0 and mass 1, all at once, where the carve stopped narrowing.
+    let nape = if at_waist > held { NAPE_CUT } else { 0.0 };
 
     for (point, mine) in mesh.positions.iter_mut().zip(&mine) {
         if !*mine {
@@ -1138,6 +1179,41 @@ const BACK_DEPTH: f32 = 0.30;
 const BACK_DROP: f32 = 1.2;
 const BACK_FADE: f32 = 1.0;
 
+/// How far the back's carry eases in, in HEAD radii of push, and over how much
+/// of the girdle's growth that ease arrives (#520): under `b` the move starts
+/// at no slope rather than at full slope.
+///
+/// **The carry was a clamp, and a clamp has a kink where it starts.** Each
+/// vertex under the root behind is carried out onto the line above if it
+/// stands inside it and left alone if it stands outside, so where a column
+/// reaches that line part of the way round, the start of the carry runs
+/// across the faces as a crease. #520's wider column took the mass-1 body's
+/// reach behind from about 53 to 60 mm with the depth still capped at 31,
+/// which put that crease on the junction's coarse faces: a wedge of shadow
+/// where the neck meets the trapezius, in the three-quarter view from behind.
+///
+/// So a push `p` under `b`, this many head radii, is carried as
+/// `p² (2b − p) / b²`: nothing with no slope where the carry starts, the
+/// whole push with the whole slope at `b`, and never more than the clamp, so
+/// no back moves out past the line.
+/// The mass-1 body's wedge is gone; the masculine lean mass-1 body keeps the
+/// notch it had before #520. A blend centred on the kink pushed some vertices
+/// past the line instead and moved the approved bodies' backs out: the
+/// default's narrowest section went from 129 to 133 mm deep.
+///
+/// **And only on a girdle that has grown.** `b` comes in with
+/// [`HeadTraits::bulk`] over `BLEND_GROWTH`: the whole of it from a quarter's
+/// growth (bulk 1.25, the mass-1 body) and none on a body whose girdle has not
+/// grown, so every body below mass 0, and at mass 0 every one no fatter than
+/// the default, keeps #518's clamp exactly; the muscular mass-1 body (bulk
+/// 1.16) takes 64% of it. Applied on every body, the blend took about two
+/// degrees off the lean behind of the approved mass-0 bodies, and the
+/// default's narrowest section from 129 to 126 mm deep.
+///
+/// Provenance: **tuned by render** (#520).
+const BACK_BLEND: f32 = 0.25;
+const BLEND_GROWTH: f32 = 0.25;
+
 /// How concave the shoulder's slope is. From the root to the acromion's top
 /// it falls `1 − (1 − s)^k` of the way, `s` being the share of the way out,
 /// so it leaves the column steep and arrives at the acromion level.
@@ -1508,6 +1584,9 @@ pub fn trapezius(mesh: &mut PolyMesh, rig: &Rig, traits: &HeadTraits) {
     // How deep the upper back may go, bin by bin: to the body's own back over
     // a band under the drop, and no deeper than BACK_DEPTH.
     let (drop, fade) = (BACK_DROP * r_head, BACK_FADE * r_head);
+    // The blend is the widened column's (see `BACK_BLEND`): none on a body
+    // whose girdle has not grown, the whole of it from a quarter's growth.
+    let blend = BACK_BLEND * r_head * ((traits.bulk - 1.0) / BLEND_GROWTH).clamp(0.0, 1.0);
     let Some(own_back) = ring(
         mesh,
         axis,
@@ -1603,7 +1682,15 @@ pub fn trapezius(mesh: &mut PolyMesh, rig: &Rig, traits: &HeadTraits) {
             let v = (below / drop).min(1.0);
             let target = r0 + depth[bin] * (1.0 - (1.0 - v) * (1.0 - v));
             let let_go = smooth((drop + fade - below) / fade);
-            back = outward * ((target - reach).max(0.0) * let_go);
+            // Blended into the body's own surface rather than clamped onto
+            // it: see `BACK_BLEND`.
+            let push = target - reach;
+            let push = if push > 0.0 && push < blend {
+                push * push * (2.0 * blend - push) / (blend * blend)
+            } else {
+                push.max(0.0)
+            };
+            back = outward * (push * let_go);
         }
         moved[vertex] = (side * (1.0 - back_share) + back * back_share) * fore;
     }

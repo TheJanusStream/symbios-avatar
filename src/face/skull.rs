@@ -34,7 +34,7 @@ use glam::Vec3;
 
 use super::{smooth, step};
 use crate::mesh::PolyMesh;
-use crate::plan::derive::humanoid::frame;
+use crate::plan::derive::humanoid::{frame, girdle_growth};
 use crate::plan::{Composites, DEFAULT_BODY_FAT, Zone};
 use crate::rig::Rig;
 
@@ -927,6 +927,21 @@ pub struct HeadTraits {
     /// Provenance: **owner decision** (2026-12-05) for where it applies;
     /// **tuned by render** for what it does.
     pub heroic: f32,
+    /// How much the body's build has grown the girdle, as a factor on the
+    /// neutral body's (#520).
+    ///
+    /// **The plan's own girdle factor**, the lean budget to the 0.55 with a
+    /// quarter of it fat: the factor the plan builds the girdle, the chest and
+    /// so the shoulders from, read off the same function. Review 512 reads
+    /// ANSUR II's men at 0.77 to 0.78 of neck girth over shoulder breadth in
+    /// every build group, so a neck that follows the shoulders follows this,
+    /// and [`super::neck::shape`] lets the column stand that much wider than
+    /// the skull alone would allow. 0.80 at mass −1, 1.25 at mass 1, 1.55 at
+    /// mass 2 (1.42 at 8% body fat, 1.65 at 40%). Below 1 nothing reads it:
+    /// a slight body's floor stays the skull's share.
+    ///
+    /// Provenance: **derived** from the plan's girth exponents.
+    pub bulk: f32,
 }
 
 impl Default for HeadTraits {
@@ -944,6 +959,7 @@ impl Default for HeadTraits {
             trapezius: 1.0,
             brawn: 1.0,
             heroic: 0.0,
+            bulk: 1.0,
         }
     }
 }
@@ -1038,6 +1054,8 @@ impl HeadTraits {
             // See the field.
             heroic: step(1.0, 2.0, composites.mass)
                 * step(HEROIC_FAT, DEFAULT_BODY_FAT, composites.body_fat),
+            // See the field.
+            bulk: girdle_growth(composites),
         }
     }
 
