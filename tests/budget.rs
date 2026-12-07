@@ -2177,20 +2177,30 @@ fn no_top_climbs_onto_the_head() {
 /// Stopped at the head alone, the fill stood 20 mm and more over it (36 at
 /// seed 8 long broad), with up to eight notches open where it met the head.
 ///
-/// **TEMPORARY at 27 mm, until #524** (it was 20). #518 tilted the
-/// neck's root up to C7 and the trapezius now climbs to it, so the skin at the
-/// side neck point stands higher: on seed 63 long broad lean thin tall at frame
-/// +1 both trees claim the same 858 faces and the collar's top is the same
-/// face, 18.8 mm higher, while the front did not move and C7 rose 3 mm. The
-/// collar read 3 to 15 mm higher on most bodies, 25.7 at most. The cloth covers
-/// the same skin, so it is the gauge, height along the neck bone, that has to
-/// follow the tilted root, re-derived on the agreed shape.
+/// **27 mm since #518 (it was 20), fitted to the agreed shape (#524).** #518
+/// tilted the neck's root up to C7 and the trapezius now climbs to it, so the
+/// skin at the side neck point stands higher: on seed 63 long broad lean thin
+/// tall at frame +1 both trees claim the same 858 faces and the collar's top is
+/// the same face, 18.8 mm higher, while the front did not move and C7 rose 3 mm.
+/// The collar read 3 to 15 mm higher on most bodies, 25.7 at most. The cloth
+/// covers the same skin; it is the gauge, height along the neck bone, that
+/// reads the tilted root.
 ///
 /// #535's level lines read higher by this gauge than they stand: a level
 /// collar's back is further up a neck bone that leans back. Four bodies take
 /// one, and the highest reads 24.6 mm (seed 99 long broad lean thin tall at
 /// frame -1, 14.7 under the bone's lines), where in height it stands 18.9 mm
-/// over the raw claim's top against 12.4.
+/// over the raw claim's top against 12.4. On the agreed shape the collars read
+/// 2.6 to 24.6 mm, that body still the highest.
+///
+/// **The gauge stays the neck bone's, and that costs the bound the low end of
+/// its defect.** Read per azimuth instead, each collar against the raw claim
+/// under it in the same sector of 24 round the neck bone, it reads up to
+/// 120 mm: the zones give the upper back under C7 and the front of the throat
+/// to the neck, so the raw claim's top there sits far under the root the
+/// collar follows. A gauge that follows the root needs `face::neck`'s own root,
+/// which no test can reach. At 27 mm the defect's worst, 36 mm, still fails,
+/// and so do its notches; a fill climbing 20 to 27 mm with none open would pass.
 const COLLAR_RISE: f32 = 0.027;
 
 /// How a body's top meets its neck: how far its highest neck- or head-owned

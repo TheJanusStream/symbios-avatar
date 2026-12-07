@@ -285,18 +285,28 @@ fn vault(mesh: &symbios_avatar::PolyMesh, chin: f32) {
     );
 }
 
-/// Every point where a face edge crosses the plane at `height`.
+/// Every point where a face edge crosses the plane at `height`, and every
+/// corner that lies on it.
 ///
 /// **Not vertices in a band.** A cut needs no tolerance and does not care how a
 /// surface is tessellated, which is the whole reason this is not the obvious
 /// thing — see the module docs for what the obvious thing produced.
+///
+/// **A corner ON the plane is a point of the cut** (#523). #515 cuts a row
+/// through the chin's anchor and `Skull::chin` lands on it exactly, so the
+/// plane at the chin's own height lies along that row, and a crossing test,
+/// which needs an edge's two ends on either side of the plane, skipped every
+/// edge of it: seed 0's chin read 85.0 mm forward, where its midline stands at
+/// 96.4, and the drop under it read 13.5 mm where it is 24.9.
 fn cut(mesh: &symbios_avatar::PolyMesh, height: f32) -> Vec<(f32, f32)> {
     let mut points = Vec::new();
     for face in &mesh.faces {
         for corner in 0..face.len() {
             let a = mesh.positions[face[corner] as usize];
             let b = mesh.positions[face[(corner + 1) % face.len()] as usize];
-            if (a.y - height) * (b.y - height) < 0.0 {
+            if a.y == height {
+                points.push((a.x, a.z));
+            } else if (a.y - height) * (b.y - height) < 0.0 {
                 let along = (height - a.y) / (b.y - a.y);
                 points.push((a.x + along * (b.x - a.x), a.z + along * (b.z - a.z)));
             }
@@ -499,7 +509,26 @@ fn built(record: &AvatarRecord, chin: Option<f32>) -> Option<(PolyMesh, Rig)> {
 /// `CHIN` underneath a ceiling it is already touching moves nothing, which is
 /// why the same tail knot moved seed 0's −20 row by 2.7 mm and seed 12's by
 /// 22.9. `face::skull::SUBMENTAL_SPEND` gives that chord the reference's own shape, and
-/// the row now reads +9.5, +6.9, +3.0 and −5.8.
+/// the row then read +9.5, +6.9, +3.0 and −5.8.
+///
+/// # The reference no longer binds
+///
+/// The owner, 2026-12-05 (review 512): the shape under the chin is judged by
+/// render, not by these rows. #514 shapes a shelf and a corner after the neck's
+/// fairing and #515 gives the chin a pad, and `Skull::chin` is the turn under
+/// that pad. So "the reference" and "ours, proud by" are a comparison, not a
+/// target, and a change here is read against the agreed shape (#523), proud of
+/// the reference at 0, −10, −20, −30 and −40 mm:
+///
+/// ```text
+///   seed  0    -2.2  -12.5   +2.1   +0.6   +2.8
+///   seed  3    +3.1   -9.3   +2.5   -0.3   +2.3
+///   seed  6   -15.7  -21.9   -5.4   -4.5   -2.7
+///   seed 12   -14.6  -21.2   -3.8   -3.1   -0.6
+/// ```
+///
+/// The first centimetre under the chin gives up 24.9, 27.0, 22.2 and 23.1 mm
+/// there, the reference's 9.6: the shelf runs back from the turn.
 ///
 /// # The calibration, said out loud
 ///
@@ -571,6 +600,7 @@ fn shelf(record: &AvatarRecord, shipped: &PolyMesh, chin: f32, avatar_head: symb
         }
     }
     println!();
+    println!("  (a comparison, not a target: the shape under the chin is judged by render)");
 
     // And the drop over the first centimetre, which is the figure #94 has been
     // quoting all week — kept so the two rulers can be read against each other,

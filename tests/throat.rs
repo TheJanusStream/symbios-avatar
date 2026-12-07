@@ -15,6 +15,10 @@
 //! height ladder from the column into the shoulder: the same line the renders
 //! were judged on, so a guard here can disagree with the render on the
 //! render's own terms. `examples/neckaudit` prints the same readings.
+//!
+//! **Fitted again after milestone #25** (#524), once the owner had agreed the
+//! tilted root, the trapezius and the neck's girth by render, and checked
+//! against the tree before that milestone (c98467f) the same way.
 
 use symbios_avatar::{Archetype, Avatar, AvatarRecord, Vec3, Zone};
 
@@ -80,6 +84,14 @@ fn the_nape_has_no_ledge() {
     // on the heavy body, at the ring. #518 slopes the upper back out under C7
     // again, never past the body's own back, and reads at most 0.1 mm and
     // 9.3°.
+    //
+    // **3 mm and 16° -> 1.5 mm and 12°, fitted to the agreed shape** (#524).
+    // The stations read -0.5, -0.3, 0.1, -0.2 and -1.8 mm of overhang and
+    // bends of 9.3°, 6.1°, 8.3°, 5.5° and 4.1°, where the tree before the
+    // milestone (c98467f) read -0.1, 0.9, 1.1, 0.5 and -1.5 mm and 9.5°,
+    // 13.0°, 11.4°, 3.8° and 10.8°: the tilted root took the ring out of the
+    // back line. The bend's bound fails that tree at femininity -1; its
+    // overhang, which #302 judged clean, passes.
     let read = junctions();
     let listed = read
         .iter()
@@ -95,14 +107,14 @@ fn the_nape_has_no_ledge() {
     println!("nape overhang and bend: {listed}");
     for (femininity, mass, read) in &read {
         assert!(
-            read.nape < 0.003,
+            read.nape < 0.0015,
             "femininity {femininity:+.1}, mass {mass:+.1}: the back reaches {:.1} mm further \
              behind at some height than 10 mm below it - a ledge or a hump on the nape \
              ({listed})",
             read.nape * 1000.0
         );
         assert!(
-            read.turn < 16.0,
+            read.turn < 12.0,
             "femininity {femininity:+.1}, mass {mass:+.1}: the back line bends {:.1}° between \
              successive 10 mm segments - the hull's ring at the column's foot, unfaired \
              ({listed})",
@@ -122,7 +134,9 @@ fn the_back_of_the_neck_leans_into_the_upper_back() {
     // stations read 16.3°, 17.2°, 14.7°, 10.2° and 21.1°. #519 raises C7 with
     // mass, so on the fifth, at mass 2, C7 stands over the reading's top and
     // the 80 mm read the upper back below it, where it turns plumb: 14.4°.
-    // The four at mass 0 do not move.
+    // The four at mass 0 do not move. #520's girth takes the fifth to 15.8°,
+    // and the agreed shape reads 16.3°, 17.2°, 14.7°, 10.2° and 15.8°; the
+    // floor, fitted at #518, stays (#524).
     //
     // **A floor, and under the reference on purpose.** The reference sweeps
     // back 34 mm over the 80 mm under C7, 23°. How far back the upper back
@@ -159,18 +173,26 @@ fn the_shoulders_slope_like_a_trapezius() {
     // 19.0, 14.9 and 21.3 across the five stations.
     //
     // **#518's tilted root reads 25.6, 25.7, 26.5, 30.8 and 20.0, and the
-    // ceiling is 33° until #524 refits it, from 28°.** #519's C7, grown with
-    // mass, and its heroic trapezius take the fifth, at mass 2, to 21.8; the
-    // four at mass 0 do not move. The column now ends at
+    // ceiling is 33°, from 28°.** #519's C7, grown with mass, and its heroic
+    // trapezius take the fifth, at mass 2, to 21.8, and #520's girth to 22.6;
+    // the four at mass 0 do not move. The column now ends at
     // C7 about level with the chin, and the slope hangs from there, so the
     // silhouette leaves the column higher and falls further to the acromion.
     // The feminine end, shallowest under #302, is now the steepest: its
     // acromion stands 143 mm out against the neutral body's 164. Our C7 to
     // acromion chord is about 28° where ANSUR II reads 20.2 in men and 18.3
     // in women, because our acromion stands further under the chin than
-    // theirs; which end gives is a render decision for the owner (#518). The
+    // theirs; the owner agreed it by render (#518, #519). The
     // floor is 12° at the feminine end and 16° from neutral to masculine,
     // where the pre-throat tree read 12.5° and 12.7°.
+    //
+    // **The ceiling fitted to the agreed shape, as it stands** (#524). The
+    // stations read 25.6, 25.7, 26.5, 30.8 and 22.5, so 33° is 2.2° over the
+    // steepest, and the tree before the milestone read 20.7, 19.0, 19.0, 14.9
+    // and 21.3 (c98467f), inside the band: the floors guard #302's level
+    // shoulder, and `the_back_of_the_neck_leans_into_the_upper_back` holds the
+    // tilted root. The ceiling bounds the stations and no more: off them,
+    // #519 read the slim body (frame 0, mass -1) at 33.1°.
     //
     // **The pre-throat tree reads 21.8° at −1.5 and this guard passes it
     // there, on purpose.** That body's collar rim stands proud of the column

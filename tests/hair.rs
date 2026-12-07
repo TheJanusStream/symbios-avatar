@@ -289,6 +289,11 @@ fn scalp_cards_are_spaced_round_the_head() {
         } else {
             3.0
         };
+        println!(
+            "{style:?}: the widest bare sector {:.2} spacings, {} cards",
+            gap / sector,
+            cards.len()
+        );
         assert!(
             gap <= sector * bound,
             "{style:?}: the widest bare sector round the head is {:.0}° against a mean card \
@@ -311,7 +316,9 @@ fn scalp_cards_are_spaced_round_the_head() {
 /// about 52 degrees apart, and any change to the skin re-draws which card is
 /// in which. On the neck's re-meshed skin the default head reads 3.53; across
 /// 48 seeds the tree before it read past three on 22. 3.55 still fails the
-/// bald side #316 was written for, 3.58 (46 degrees at 28 cards).
+/// bald side #316 was written for, 3.58 (46 degrees at 28 cards). On the
+/// agreed shape the default head reads the same 3.53 of 28 cards (#523), so
+/// the bound is fitted as it stands, and comes down when #532 holds the draw.
 const TIED_BACK_GAP: f32 = 3.55;
 
 #[test]
@@ -763,7 +770,9 @@ fn a_tied_back_head_covers_its_painted_scalp_behind_the_temples() {
 /// before the re-mesh left more than 7% bare at some tail on 46, the worst tail
 /// a median 14.6% and a tenth of the seeds past 20.2%. The neck's re-meshed skin
 /// re-draws the default head into a typical seed: 7.3%, 10.1% and 16.4%. 17%
-/// still fails the bare temples #342 was written for, 27.3% at tail 0.9.
+/// still fails the bare temples #342 was written for, 27.3% at tail 0.9. The
+/// agreed shape reads the same three (#523), so the bound is fitted as it
+/// stands, and comes down when #532 holds the draw.
 const BARE_BEHIND_THE_TEMPLES: f32 = 0.17;
 
 /// A ribbon of cards read segment by segment, by area: all of it, where a
@@ -995,20 +1004,24 @@ impl Beard {
     }
 }
 
-/// How many of a beard's jawline points, from the angle of the jaw round to the
-/// menton on both sides, are further than [`JAWLINE_REACH`] from any card; how
-/// many were read; and the furthest any point is, with its signed facing (the
-/// side's sign on the azimuth's cosine).
-fn bare_jawline(beard: &Beard) -> (usize, usize, (f32, f32)) {
+/// A beard's jawline read against its cards, from the angle of the jaw round to
+/// the menton on both sides: how many points are further than
+/// [`JAWLINE_REACH`] from any card, how many were read, the furthest any point
+/// is with its signed facing (the side's sign on the azimuth's cosine), and the
+/// longest run of neighbouring points past the reach, in order round the jaw
+/// from one angle through the menton to the other.
+fn bare_jawline(beard: &Beard) -> (usize, usize, (f32, f32), usize) {
     const STEPS: usize = 40;
     let hair = beard.triangles();
-    let (mut bare, mut read, mut worst) = (0usize, 0usize, (0.0f32, 0.0f32));
+    // Each side's points from its angle to the menton, which only the first
+    // side reads.
+    let mut sides: [Vec<(f32, f32)>; 2] = [Vec::new(), Vec::new()];
     for step in 0..=STEPS {
         let facing = step as f32 / STEPS as f32;
         let on = beard
             .skull
             .surface_at(beard.follicles.jawline(facing), facing.acos());
-        for side in [1.0f32, -1.0] {
+        for (slot, side) in [1.0f32, -1.0].into_iter().enumerate() {
             if step == STEPS && side < 0.0 {
                 continue;
             }
@@ -1024,16 +1037,27 @@ fn bare_jawline(beard: &Beard) -> (usize, usize, (f32, f32)) {
                 .iter()
                 .map(|[a, b, c]| closest_on_triangle(point, *a, *b, *c).0.distance(point))
                 .fold(f32::MAX, f32::min);
-            read += 1;
-            if apart.min(1.0) > worst.0 {
-                worst = (apart.min(1.0), facing * side);
-            }
-            if apart > JAWLINE_REACH {
-                bare += 1;
-            }
+            sides[slot].push((apart, facing * side));
         }
     }
-    (bare, read, worst)
+    let [right, left] = sides;
+    let line: Vec<(f32, f32)> = right.into_iter().chain(left.into_iter().rev()).collect();
+    let worst = line
+        .iter()
+        .map(|&(apart, facing)| (apart.min(1.0), facing))
+        .fold((0.0f32, 0.0f32), |worst, point| {
+            if point.0 > worst.0 { point } else { worst }
+        });
+    let bare = line
+        .iter()
+        .filter(|(apart, _)| *apart > JAWLINE_REACH)
+        .count();
+    let (mut run, mut longest) = (0usize, 0usize);
+    for (apart, _) in &line {
+        run = if *apart > JAWLINE_REACH { run + 1 } else { 0 };
+        longest = longest.max(run);
+    }
+    (bare, line.len(), worst, longest)
 }
 
 /// How far a jawline point may be from a card, in metres; see
@@ -1043,32 +1067,35 @@ const JAWLINE_REACH: f32 = 0.004;
 /// How many jawline points at full flanks may stand further than
 /// [`JAWLINE_REACH`] from a card.
 ///
-/// **Two, during milestone #25's re-mesh (#514 and #517, 2026-12-06), until
-/// that milestone fits its guards to the agreed shape (#523) and #532 holds the
-/// cards still.** A point's reading is
-/// the gap between cards whose roles and roots come from a random draw, and any
-/// change to the skin the cards are fitted to re-draws them, so the furthest of
-/// the 81 points is a noisy extreme. Measured at full flanks 0 on this test's
-/// record, with neither of the chin's rows and shelf, the shelf alone, the rows
-/// alone and both: the furthest 3.96, 4.38, 4.62 and 4.05 mm, each a single
-/// point (at the menton, the menton, beside it and at the angle of the jaw),
-/// while the median held at 1.82 to 2.20 mm and no build had more than six
-/// points past 3 mm. With both, full flanks 0.7 and 1 read one point each too,
-/// 4.23 mm toward the chin. With the chin's turn and pad (#515) none was past,
-/// and with the turn drawn on twice the rows (#531) one is again, 5.42 mm at
-/// the chin's front at full flanks 0 and 0.7. With the neck's sides and nape
-/// re-meshed (#517) one is at every reach, 4.02 mm at the menton, and on the
-/// way there up to two were, 4.21 mm at the jaw's side and 4.02 to 5.99 mm at
-/// or beside the menton; across splits of the neck that touch nothing near the
-/// jaw the furthest point read 2.94 to 6.33 mm, at the angle of the jaw, beside
-/// the menton or on it. Held at none, the guard read which build drew the
-/// luckiest layout.
+/// **Two since milestone #25's re-mesh (#514 and #517, 2026-12-06), fitted to
+/// the agreed shape (#523), until #532 holds the cards still.** A point's
+/// reading is the gap between cards whose roles and roots come from a random
+/// draw, and any change to the skin the cards are fitted to re-draws them, so
+/// the furthest of the 81 points is a noisy extreme. Measured at full flanks 0
+/// on this test's record, with neither of the chin's rows and shelf, the shelf
+/// alone, the rows alone and both: the furthest 3.96, 4.38, 4.62 and 4.05 mm,
+/// each a single point (at the menton, the menton, beside it and at the angle
+/// of the jaw), while the median held at 1.82 to 2.20 mm and no build had more
+/// than six points past 3 mm. With both, full flanks 0.7 and 1 read one point
+/// each too, 4.23 mm toward the chin. With the chin's turn and pad (#515) none
+/// was past, and with the turn drawn on twice the rows (#531) one is again,
+/// 5.42 mm at the chin's front at full flanks 0 and 0.7. With the neck's sides
+/// and nape re-meshed (#517) one is at every reach, 4.02 mm at the menton, and
+/// on the way there up to two were, 4.21 mm at the jaw's side and 4.02 to 5.99
+/// mm at or beside the menton; across splits of the neck that touch nothing
+/// near the jaw the furthest point read 2.94 to 6.33 mm, at the angle of the
+/// jaw, beside the menton or on it. Held at none, the guard read which build
+/// drew the luckiest layout.
 ///
-/// **Two no longer fails the defect this was written for**, two of 81 points
-/// bare at the menton before the fix (#344), the worst 4.3 mm. Until #523
-/// refits it, what still sees a missing flank is the liveness, a chin with its
-/// flanks shaved reading most of the line bare, and the render is the check on
-/// a thin one.
+/// **On the agreed shape two are past at every reach, and they are
+/// neighbours** (#523): beside the menton on one side, the furthest 4.21 mm at
+/// facing +0.975. That is also what the defect this was written for read, two
+/// of 81 points bare at the menton before the fix (#344), the worst 4.3 mm, so
+/// neither a count nor a run of neighbours can tell that defect from the
+/// layout's draw while the draw moves with the skin, and none cannot come back
+/// with margin. What sees a missing flank is the liveness, a chin with its
+/// flanks shaved reading 76 of 81 points bare in a run of 35, and the render is
+/// the check on a thin one.
 const STRAY: usize = 2;
 
 #[test]
@@ -1082,10 +1109,13 @@ fn a_full_beard_draws_its_whole_jawline() {
     // bare was under the jaw, and paint as coverage is what closed it. So this
     // held the line at none, which the jaw row along the border does, and its
     // liveness is a chin with its flanks shaved. It holds it at [`STRAY`] while
-    // milestone #25 re-meshes the jaw and the neck and #532 is open: points past
-    // it are the layout's draw, and STRAY says what that no longer fails.
+    // #532 is open: points past it are the layout's draw, and STRAY says what
+    // that no longer fails.
     let shaved = bare_jawline(&Beard::wearing(ChinStyle::Full, FlankStyle::None));
-    println!("flanks shaved: {} of {} bare", shaved.0, shaved.1);
+    println!(
+        "flanks shaved: {} of {} bare, the longest run {}",
+        shaved.0, shaved.1, shaved.3
+    );
     assert!(
         shaved.0 * 2 > shaved.1,
         "a full chin with its flanks shaved reads only {} of {} jawline points bare, so the \
@@ -1094,12 +1124,13 @@ fn a_full_beard_draws_its_whole_jawline() {
         shaved.1
     );
     for reach in [0.0f32, 0.7, 1.0] {
-        let (bare, read, worst) = bare_jawline(&Beard::wearing(
+        let (bare, read, worst, run) = bare_jawline(&Beard::wearing(
             ChinStyle::Full,
             FlankStyle::FullConnect { reach },
         ));
         println!(
-            "full flanks {reach}: {bare} of {read} bare, the furthest {:.2} mm at facing {:+.3}",
+            "full flanks {reach}: {bare} of {read} bare, the longest run {run}, the furthest \
+             {:.2} mm at facing {:+.3}",
             worst.0 * 1000.0,
             worst.1
         );
@@ -1114,20 +1145,6 @@ fn a_full_beard_draws_its_whole_jawline() {
     }
 }
 
-/// The most of a braid's card area that may be turned over or folded: one
-/// percent while milestone #25 re-meshes the chin, [`CREASED`]'s none before it.
-///
-/// **Raised during that re-mesh (#515, 2026-12-06), until the milestone fits
-/// its guards to the agreed shape (#523).** A braid hangs from the chin, and
-/// with the chin's turn and pad the default head's braid at twist 0 read 0.52
-/// percent folded, none at 0.5 and 1, where before the pass it read none at
-/// all three. It was the rows the pass adds: without the rows it halves, or
-/// without its row through the anchor, it read none again, and with the turn
-/// drawn on twice the rows (#531) it reads none at all three. The braid this
-/// was written for read 4 to 6 percent turned over as a ribbon and 9 to 11 as
-/// its first rope (#344), and one percent still fails both.
-const BRAID_CREASED: f32 = 0.01;
-
 #[test]
 fn a_braided_rope_neither_folds_nor_turns_over() {
     // **A braid was a ribbon knotted on itself, and its first rope was crumpled
@@ -1138,6 +1155,13 @@ fn a_braided_rope_neither_folds_nor_turns_over() {
     // the integral of how much of a rope it is, the loft follows the width's
     // turn where a card asks, and none of it creases. The reading is the
     // ringlet's own, checked on its hoops there.
+    //
+    // **One percent while milestone #25 re-meshed the chin, and none again on
+    // the agreed shape** (#515, #523). A braid hangs from the chin, and with
+    // the chin's turn and pad the default head's braid at twist 0 read 0.52
+    // percent folded, where before the pass it read none: it was the rows the
+    // pass adds. With the turn drawn on twice the rows (#531), and on the
+    // agreed shape, it folds on none of its cards at any of the three twists.
     for twist in [0.0f32, 0.5, 1.0] {
         let beard = Beard::wearing(ChinStyle::Braided { twist }, FlankStyle::None);
         let hair = beard.hair.as_ref().expect("a braid grows hair");
@@ -1151,7 +1175,7 @@ fn a_braided_rope_neither_folds_nor_turns_over() {
             fold / area * 100.0
         );
         assert!(
-            area > 0.0 && (bowtie + fold) <= BRAID_CREASED * area,
+            area > 0.0 && (bowtie + fold) <= CREASED * area,
             "a braid at twist {twist}: {:.1}% of its cards are turned over or folded",
             (bowtie + fold) / area.max(f32::EPSILON) * 100.0
         );
@@ -3371,27 +3395,24 @@ fn a_sculpted_facial_solid_never_folds_over_itself() {
 }
 
 /// How sharply two faces of a sculpted facial solid may turn at an edge, as the
-/// cosine of the angle between their normals: 154 degrees while milestone #25
-/// re-meshes the chin, 148 before it.
+/// cosine of the angle between their normals: 148 degrees.
 ///
-/// Measured on every corner shut and open, the sharpest honest turn anywhere is
-/// 144 degrees, at a chin's boxed corner where the hang's front meets its side
-/// wall - against a scalp shell's bevelled 105, since a low-poly beard has a
-/// corner where a smooth cap has a lip. The folds the first builds had were 173
-/// to 180 (#349).
+/// Measured on every corner shut and open when this guard was written, the
+/// sharpest honest turn anywhere was 144 degrees, at a chin's boxed corner where
+/// the hang's front meets its side wall - against a scalp shell's bevelled 105,
+/// since a low-poly beard has a corner where a smooth cap has a lip. The folds
+/// the first builds had were 173 to 180 (#349).
 ///
-/// **Raised during milestone #25's re-mesh (#515, 2026-12-06), until that
-/// milestone fits its guards to the agreed shape (#523).** On the chin's pad
-/// the sculpted chin at length 1 turned 150 degrees on the default body shut
-/// and 149 open, at its rim 25 mm either side of the midline and 15 mm above
-/// the chin's anchor, a little over the pad's fullest; before the pass its
-/// sharpest anywhere was 115. The rows the pass halves are what sharpen it:
-/// without them it read 126, and without its row through the anchor still
-/// 150. With the turn drawn on twice the rows (#531) its sharpest reads 147
-/// shut and 146 open. A rim rather than a fold: the render shows the beard's
-/// top edge meeting the pad, and 154 still fails the folds this was written
-/// for.
-const FACIAL_CREASE: f32 = -0.90;
+/// **154 degrees during milestone #25's re-mesh of the chin, and 148 again on
+/// the agreed shape** (#515, #523). On the chin's pad the sculpted chin at
+/// length 1 turned 150 degrees on the default body shut and 149 open, at its rim
+/// 25 mm either side of the midline and 15 mm above the chin's anchor, where
+/// before the pass its sharpest was 115; with the turn drawn on twice the rows
+/// (#531) it read 147 and 146. On the agreed shape that chin turns 110 degrees
+/// shut and open on the default body and 132 shut and 131 open on seed 42, and
+/// the sharpest turn of any corner is 141, on the default body's sculpted
+/// moustache at both flares.
+const FACIAL_CREASE: f32 = -0.85;
 
 #[test]
 fn a_sculpted_chin_lies_over_the_flanks_with_neither_inside_the_other() {

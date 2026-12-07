@@ -364,7 +364,9 @@ fn mirrored_curves_paint_mirrored_lines() {
             // 6.6e-3, 15 mm off the middle, where it read 1.5e-3 before the
             // pad. The pass moves both halves alike, to a micrometre. At the
             // bound that is under 0.6 of a byte of any skin's channel, 0.48 at
-            // the reading. Until #523 re-fits the guards to the agreed renders.
+            // the reading. Fitted to the agreed shape (#523), which reads the
+            // same 6.63e-3: the halves differ by the mesh's diagonals, not by
+            // the geometry, so this holds the pad's reading and no more.
             Kind::Sulcus => 8e-3,
             _ if paired(kind) => 1e-3,
             _ => 3e-3,

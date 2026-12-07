@@ -925,6 +925,31 @@ fn the_underside_of_the_jaw_does_not_bulge() {
     // #487: over the first 80 seeds it reads HEAD's seed 48 at 0.087 and
     // generation 12's seeds 15 at 0.108 and 46 at 0.080. Seed 16 reads 0.000,
     // in line with the rest of the sixteen; seed 46 is not among them.
+    //
+    // **0.080 -> 0.010, and a floor on the corner under the chin, fitted to the
+    // agreed shelf** (#523, review 512). Since #514's shelf and #515's pad,
+    // judged by render (the owner, 2026-12-06), the run turns under the chin
+    // into a corner, and on this ruler it stands BEHIND its chord at every step
+    // of every one of the sixteen: the bulge reads 0.000 on all of them, the
+    // nearest step 0.9 mm behind (seed 10's first), and the deepest point stands
+    // 0.330 (seed 9) to 0.443 (seed 7) of the chord behind it. The ramp before
+    // the milestone read 0.094 to 0.253 there on the same sixteen (c98467f), and
+    // stood proud of the chord on eleven of them, 0.006 to 0.059, ten of those
+    // past 0.010. Over the first 80 rolled seeds the ramp's deepest was 0.298
+    // (seed 69) and the shelf's shallowest is 0.309 (seed 76). So the lump this
+    // test was written for is bounded at 0.010, and the corner is held by a
+    // floor of 0.30, which every one of the sixteen fails on the tree before
+    // the shelf. A double chin fills that corner before it stands proud of the
+    // chord, so the floor sees it first.
+    //
+    // **Seed 15 stays out, and the reason is its landmark, not its neck**
+    // (#487). On the agreed shape it reads 0.107 proud and 0.117 behind. Its
+    // chin's pad stands no further forward than the lip above it (84.5 mm off
+    // the joint at 56 mm under it, 86.6 at 48), so the first crest walking up
+    // from the throat is the lower lip, 88.6 mm at 44, and `Skull::chin` lands
+    // there, 46.7 mm under the joint, where the chin turns at about 64. The
+    // chord starts at the lip and the chin's own pad stands proud of it. The
+    // other 79 of the first 80 seeds read 0.000 proud and 0.309 or more behind.
     let mut population = Vec::new();
     for seed in (0..SEEDS - 1).chain([16]) {
         let mut record = AvatarRecord::new("Jaw", Archetype::default());
@@ -963,17 +988,21 @@ fn the_underside_of_the_jaw_does_not_bulge() {
             continue;
         };
 
-        let mut worst = 0.0f32;
+        // The furthest the midline stands in front of the chord (a bulge) and
+        // the furthest it stands behind it (the corner under the chin).
+        let (mut proud, mut behind) = (0.0f32, 0.0f32);
         for step in 1..20 {
             let t = step as f32 / 20.0;
             let y = chin_y + (throat_y - chin_y) * t;
             if let Some(z) = reach(y) {
-                worst = worst.max((z - (chin_z + (throat_z - chin_z) * t)) * 1000.0);
+                let off = (z - (chin_z + (throat_z - chin_z) * t)) * 1000.0;
+                proud = proud.max(off);
+                behind = behind.max(-off);
             }
         }
         let chord = (chin_y - throat_y).hypot(chin_z - throat_z) * 1000.0;
         if chord > f32::EPSILON {
-            population.push((seed, worst / chord));
+            population.push((seed, proud / chord, behind / chord));
         }
     }
 
@@ -984,16 +1013,23 @@ fn the_underside_of_the_jaw_does_not_bulge() {
     assert!(!population.is_empty(), "no seed built a jaw to measure");
     let report = population
         .iter()
-        .map(|(seed, share)| format!("{seed}: {share:.3}"))
+        .map(|(seed, proud, behind)| format!("{seed}: {proud:.3}/{behind:.3}"))
         .collect::<Vec<_>>()
         .join("  ");
-    println!("the jaw's bulge, per seed: {report}");
-    for (seed, share) in &population {
+    println!("the jaw's bulge/hollow, per seed: {report}");
+    for (seed, proud, behind) in &population {
         assert!(
-            *share < 0.080,
-            "seed {seed}: the underside of the jaw stands {share:.3} of its own \
-             chin-to-throat chord forward of that chord. A faired jawline is a shallow \
-             convex arc and no more; past this it is a lump. All sixteen: {report}"
+            *proud < 0.010,
+            "seed {seed}: the underside of the jaw stands {proud:.3} of its own \
+             chin-to-throat chord forward of that chord, where the shelf under the chin \
+             stands behind it at every step: a lump. All sixteen, bulge/hollow: {report}"
+        );
+        assert!(
+            *behind > 0.30,
+            "seed {seed}: the run under the jaw reaches only {behind:.3} of its own \
+             chin-to-throat chord behind that chord, where the shelf and the corner under \
+             the chin reach 0.33 or more and the ramp before them 0.25 at most. All \
+             sixteen, bulge/hollow: {report}"
         );
     }
 }

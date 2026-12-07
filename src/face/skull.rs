@@ -472,6 +472,19 @@ const TEMPLE: [(f32, f32); 4] = [(0.50, 0.0), (0.30, 0.042), (0.12, 0.036), (-0.
 /// CHIN at one subdivision and 0.61 mm at the other, and the render agreed).
 /// A flat amplitude cut lands hardest on the bodies with the least to give;
 /// the rounder plan view is `point`'s widened window's job, not this one's.
+///
+/// **Re-read on the agreed shape (#523): the tables above are the tuning's
+/// record.** Since #514's shelf and #515's pad, judged by render with the
+/// reference no longer binding, `the_underside_of_the_jaw_does_not_bulge`
+/// reads no bulge on any of its sixteen bodies: the run stands behind its chord
+/// at every step, 0.33 to 0.44 of the chord at its deepest. So the paragraph on
+/// the bulge's 8.6 mm and the population column of the peak table describe the
+/// tree they were tuned on. On `examples/column` the chin stands 96.4, 101.7,
+/// 82.9 and 84.0 mm forward on seeds 0, 3, 6 and 12, against the reference's
+/// 98.6, and the ten millimetres under it give up 24.9, 27.0, 22.2 and 23.1:
+/// [`Skull::chin`] is the turn under the pad now, and the shelf runs back from
+/// it. With this table zeroed the rest spends 0.0211 to 0.0218 of the face
+/// over the first centimetre's share, against the reference's 0.0369.
 const CHIN: [(f32, f32); 7] = [
     (0.05, 0.0),
     (-0.24, 0.060),
@@ -1697,14 +1710,9 @@ const BUTTON_RUN: f32 = 0.22;
 /// `JUNCTION` and the reference's is its chin to its throat, and a share over
 /// one span is not a share over the other.
 ///
-/// Measured, ours proud of the reference at 0, −10, −20, −30 and −40 mm:
-///
-/// ```text
-///   seed  0   +3.7  +2.5   +9.5  +1.0  +0.8
-///   seed  3   +1.4  +1.5   +6.9  -7.0  -7.4
-///   seed  6   +5.0  +4.2   +3.0  +4.8  +5.2
-///   seed 12   -4.9  -5.5   -5.8  -6.0  -4.2
-/// ```
+/// Measured when the knots were fitted, ours stood +9.5, +6.9, +3.0 and −5.8 mm
+/// proud of the reference at −20 on seeds 0, 3, 6 and 12. That no longer
+/// reproduces (see the last section).
 ///
 /// # The top third is deliberately left straight
 ///
@@ -1730,6 +1738,23 @@ const BUTTON_RUN: f32 = 0.22;
 /// inflating the crest (`FAIR_OVER`), takes the run to 14.3 / 19.8 — slow, then
 /// steep, then slow. Judged in both renderers at the frame ends, the heavy
 /// corner and the guarded seeds.
+///
+/// # Idle under the shelf since #514
+///
+/// The owner chose a shelf and a corner by render instead (#514, 2026-12-06),
+/// with the reference no longer binding (2026-12-05), and [`shape_submental`]
+/// shapes it after the neck's fairing from [`SHELF_SPEND`]. That pass decides
+/// the run: with `SKIP_SUBMENTAL` set, the midline from the chin to 40 mm under
+/// it moves 0.2 mm at most on seeds 0, 3, 6 and 12 (`examples/column`, at each
+/// face's own share of each height). The agreed shape reads, ours proud of the
+/// reference at 0, −10, −20, −30 and −40 mm (#523):
+///
+/// ```text
+///   seed  0    -2.2  -12.5   +2.1   +0.6   +2.8
+///   seed  3    +3.1   -9.3   +2.5   -0.3   +2.3
+///   seed  6   -15.7  -21.9   -5.4   -4.5   -2.7
+///   seed 12   -14.6  -21.2   -3.8   -3.1   -0.6
+/// ```
 ///
 /// Provenance: **shape derived from the reference, knots tuned by sweep against
 /// it and by render**.
@@ -4277,15 +4302,16 @@ mod tests {
         // the whole of that gap to sit in, and a vault whose profile stops
         // reaching — the failure this test exists for — takes it to zero.
         //
-        // **The bound is interim since #517, until #524 fits the neck's guards
-        // to the agreed shape; it was 0.12.** `OCCIPUT`'s negative tail cut
-        // the midline in at -0.42 radii, which on this fixture is the nape
-        // under the skull. The tail is gone and that hollow is `face::neck`'s,
-        // which this fixture does not run, so shaping now pushes the back out
-        // there by +0.044 to +0.080 radii, where with the tail it moved it
-        // -0.063 to +0.017; the occiput is pushed out +0.164 to +0.169 either
-        // way. The least gap is 0.084, and a vault that stops reaching still
-        // takes it to zero.
+        // **0.12 -> 0.06 since #517, fitted to the agreed shape (#524).**
+        // `OCCIPUT`'s negative tail cut the midline in at -0.42 radii, which on
+        // this fixture is the nape under the skull. The tail is gone and that
+        // hollow is `face::neck`'s, which this fixture does not run, so shaping
+        // now pushes the back out there by +0.044 to +0.081 radii, where with
+        // the tail it moved it -0.063 to +0.017; the occiput is pushed out
+        // +0.164 to +0.169 either way. The least gap is 0.083 (seed 11), and
+        // the bound sits at seven tenths of it, where 0.12 sat at seven tenths
+        // of the gap #125 read above, 0.170 at the least. A vault that stops
+        // reaching still takes it to zero.
         let readings: Vec<(i64, f32, f32)> = [11i64, 0, 3, 5, 7, 15]
             .into_iter()
             .map(|seed| {
@@ -4307,6 +4333,7 @@ mod tests {
             .map(|(seed, occiput, jaw)| format!("seed {seed} {occiput:+.3} / {jaw:+.3}"))
             .collect::<Vec<_>>()
             .join(", ");
+        println!("shaping pushes the occiput / the back of the jaw out: {listed}");
         for &(seed, occiput, jaw) in &readings {
             assert!(
                 occiput > jaw + 0.06,

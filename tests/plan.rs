@@ -1560,28 +1560,35 @@ fn the_neck_is_the_width_of_a_neck_on_every_head_it_carries() {
     // cell reads 0.851, the rest 0.648 to 0.831. State plus slack.
     //
     // **The floor 0.60 -> 0.58 during milestone #25's re-mesh (#517,
-    // 2026-12-07), until #524 fits the neck's guards to the agreed shape.**
-    // Meshed all the way round, the column lets the carve reach the width it
-    // aims at: the other eleven cells read 0.67 to 0.72, where they read 0.68
-    // to 0.84, the default body's column 51.8 mm where it was 54.4, and the
-    // leanest corner 0.595, 53.5 mm against a skull of 89.9, where it read
-    // 0.647 at 58.2. With `SECTION_TAPER`'s sections left out the grid reads
-    // the same within 1.1 mm, so it is the carve and not the sections. That
-    // corner also swells below its waist, to 68 mm at 1.4 head radii down,
-    // and dips to 64.7 at 1.65, where it widened evenly: the girth and the
-    // junction are #518 to #520's.
+    // 2026-12-07).** Meshed all the way round, the column lets the carve
+    // reach the width it aims at: the other eleven cells read 0.67 to 0.72,
+    // where they read 0.68 to 0.84, the default body's column 51.8 mm where it
+    // was 54.4, and the leanest corner 0.595, 53.5 mm against a skull of 89.9,
+    // where it read 0.647 at 58.2. With `SECTION_TAPER`'s sections left out
+    // the grid reads the same within 1.1 mm, so it is the carve and not the
+    // sections. That corner also swells below its waist, to 68 mm at 1.4 head
+    // radii down, and dips to 64.7 at 1.65, where it widened evenly: the girth
+    // and the junction are #518 to #520's.
     //
-    // **The ceiling 0.86 -> 0.89 during milestone #25 (#520, 2026-12-07),
-    // until #524 fits the neck's guards to the agreed shape.** The neck follows
-    // the shoulders now: on a body whose girdle has grown, the carve lets the
-    // column keep the skull's share grown by the girdle's growth
-    // (`HeadTraits::bulk`, never past one skull wide), and the plan's neck
-    // radius grows with the girdle. So the three mass-1 cells read 0.876,
+    // **The ceiling 0.86 -> 0.89 during milestone #25 (#520, 2026-12-07).**
+    // The neck follows the shoulders now: on a body whose girdle has grown,
+    // the carve lets the column keep the skull's share grown by the girdle's
+    // growth (`HeadTraits::bulk`, never past one skull wide), and the plan's
+    // neck radius grows with the girdle. So the three mass-1 cells read 0.876,
     // 0.825 and 0.749 from the small head to the large, where HEAD 2d7781e read
     // 0.691 and 0.726 on the small and the default head; the other nine cells
     // are unchanged, 0.595 to 0.715. The small head's column is 47.4 mm
     // against a skull of 54.1, judged by render as a heavy body's thick neck
     // under a small head.
+    //
+    // **Both fitted to the agreed shape (#524), as they stand.** The grid reads
+    // 0.595 (head_size +1, femininity +1) to 0.876 (head_size -1, mass +1), so
+    // the floor sits 0.015 under the one and the ceiling 0.014 over the other,
+    // and the ceiling is still under the 0.90 to 1.21 the uncarved stump read.
+    // The tree before the re-mesh read 0.647 to 0.84 (#517's note above),
+    // inside both: this ruler guards #175's stump, and the throat's guards
+    // (`tests/throat.rs`) hold the milestone's shape.
+    let mut grid = Vec::new();
     for &head_size in &[-1.0f32, 0.0, 1.0] {
         for &(mass, femininity) in &[(0.0f32, 0.0f32), (1.0, 0.0), (-1.0, 0.0), (0.0, 1.0)] {
             let mut record = AvatarRecord::new("Column", Archetype::default());
@@ -1672,14 +1679,30 @@ fn the_neck_is_the_width_of_a_neck_on_every_head_it_carries() {
                 y -= 0.005;
             }
             let ratio = column / skull_wide.max(f32::EPSILON);
-            assert!(
-                (0.58..0.89).contains(&ratio),
-                "head_size {head_size:+.1}, mass {mass:+.1}, femininity {femininity:+.1}: \
-                 the column is {:.1} mm against a skull of {:.1}, a ratio of {ratio:.3}",
-                column * 1000.0,
-                skull_wide * 1000.0
-            );
+            grid.push((head_size, mass, femininity, column, skull_wide, ratio));
         }
+    }
+
+    // The whole grid in every failure (`docs/instruments.md` rule 5).
+    assert_eq!(grid.len(), 12, "a cell of the grid measured no skull");
+    let report = grid
+        .iter()
+        .map(|(head_size, mass, femininity, column, skull, ratio)| {
+            format!(
+                "{head_size:+.0}/{mass:+.0}/{femininity:+.0}: {ratio:.3} ({:.1} of {:.1} mm)",
+                column * 1000.0,
+                skull * 1000.0
+            )
+        })
+        .collect::<Vec<_>>()
+        .join("; ");
+    println!("the column against its skull, head_size/mass/femininity: {report}");
+    for (head_size, mass, femininity, _, _, ratio) in &grid {
+        assert!(
+            (0.58..0.89).contains(ratio),
+            "head_size {head_size:+.1}, mass {mass:+.1}, femininity {femininity:+.1}: the \
+             column is {ratio:.3} of the skull it carries. The grid: {report}"
+        );
     }
 }
 

@@ -1012,7 +1012,9 @@ mod tests {
         // barely turns it: a quarter of a degree a step, which the 1.4 and 2 mm
         // the chin's pad (#515) brought the root and the line forward turned
         // into six tenths of a degree the other way. Here a step of the axis
-        // moves the total 11 degrees.
+        // moves the total 11 degrees. On the agreed shape (#523) it moves it
+        // 14, and rooted 0.7 out the totals read 24.1, 24.7 and 25.3 degrees,
+        // still under one a step and still the wrong way, so the root stays.
         let root = root(&pad, 0.6, 0.4);
         let swept = |twist: f32| {
             let shape = ChinStyle::Braided { twist }
@@ -1037,9 +1039,10 @@ mod tests {
         };
         // Monotone rather than growing in size: the rope's own convergence
         // sweeps it one way about the line and the twist sweeps it the other, so
-        // the total SHRINKS as the twist grows, 63, 52 and 41 degrees for none,
-        // half and all of it. What the axis has to do is move the total one way,
-        // every step of the way, which is what an axis means.
+        // the total SHRINKS as the twist grows: 63, 52 and 41 degrees for none,
+        // half and all of it on #515's pad, 172, 158 and 144 on the agreed
+        // shape. What the axis has to do is move the total one way, every step
+        // of the way, which is what an axis means.
         assert!(
             swept(1.0) < swept(0.5) && swept(0.5) < swept(0.0),
             "the twist axis does not order a braid: {:.0}, {:.0}, {:.0} degrees",
