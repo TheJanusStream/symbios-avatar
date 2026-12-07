@@ -102,9 +102,11 @@ struct Style {
 /// core, and a core wider than the fold it stands for reads as drawn on. Line
 /// weight follows the anatomy, the cel pipelines' rule (research section 1):
 /// the mouth's parting and the lid's crease are the face's darkest and
-/// crispest lines, the nostrils' wings next, the crease under the lip and the
-/// jaw's border softer and broader, and the fold from the wing to the mouth,
-/// an age line the face carves no geometry for, the faintest.
+/// crispest lines, the nostrils' wings next, the crease under the lip softer
+/// and broader, and the fold from the wing to the mouth, an age line the face
+/// carves no geometry for, fainter. The jaw's border, which the geometry
+/// carves as a crease of its own, is the faintest core and the broadest
+/// skirt: a shade under the crease more than a line along it.
 ///
 /// Provenance: **tuned by render** (#502). The builder's close views of the
 /// mouth, the eyes and the head (the default person and seeds 7 and 23, at
@@ -115,6 +117,21 @@ struct Style {
 /// read faint, at one and a half times these the parting reads as a band and
 /// the folds as ink. The fold takes three quarters of the others' doubling:
 /// an age line, it read strongly on a young face.
+///
+/// **The jaw was judged again on the re-meshed neck** (#522, review 512's
+/// finding 7). Since #517 the mesh carries the border's crease, and the
+/// jaw's line at #502's stroke (a 0.6 mm core, a 3.5 mm skirt at 0.45,
+/// strength 0.35) drew a brown seam along it, visible in albedo alone and
+/// as a pencilled contour over the crease's own shading in profile and in
+/// three quarters. Its core is halved and its strength taken to 0.20, and its
+/// skirt broadened to 5 mm at 0.6, so the shade under the border keeps about
+/// the ink it had while the line along it all but goes: by the stroke's
+/// profile, the skirt's ink at full mask is 0.57 of a millimetre against 0.46,
+/// the core's 0.12 against 0.42. Chosen by render on the default and the
+/// femininity −1 bodies, lit and in albedo, over the stroke at 0.20 as it was
+/// and at 0.25 with its core halved, both of which still drew a line in
+/// albedo.
+/// Under seed 42's stubble the line never showed.
 const fn style(kind: Kind) -> Style {
     match kind {
         Kind::Parting => Style {
@@ -147,11 +164,12 @@ const fn style(kind: Kind) -> Style {
             skirt: 0.6,
             strength: 1.0,
         },
+        // A shade under the jaw's crease rather than a line along it (#522).
         Kind::Jaw => Style {
-            width: 0.0006,
-            falloff: 0.0035,
-            skirt: 0.45,
-            strength: 0.35,
+            width: 0.0003,
+            falloff: 0.0050,
+            skirt: 0.6,
+            strength: 0.20,
         },
         Kind::Ear => Style {
             width: 0.0008,

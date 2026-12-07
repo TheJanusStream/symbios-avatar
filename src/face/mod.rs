@@ -46,7 +46,8 @@ pub use eye::{Aperture, Eye, EyeParams, Eyes};
 pub use features::{FaceParams, Features};
 pub use mouth::Mouth;
 pub use neck::{
-    fair as fair_neck, refine as refine_neck, shape as shape_neck, trapezius as fill_trapezius,
+    fair as fair_neck, larynx as raise_larynx, refine as refine_neck, shape as shape_neck,
+    trapezius as fill_trapezius,
 };
 pub use relief::carve as carve_face;
 pub use saccade::{SaccadeConfig, Saccaded, Saccades};

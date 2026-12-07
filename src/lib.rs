@@ -375,6 +375,11 @@ pub(crate) fn build_body_pushed(
         // And the chin's turn and its front pad above it (#515), after the
         // shelf, so nothing smooths them away. See `face::skull::shape_chin_pad`.
         face::shape_chin_pad(&mut mesh, &rig);
+        // And the larynx (#521), on the finished throat: the shelf's floor is
+        // the throat's reach at the larynx line, and a prominence raised
+        // before the shelf carried the throat forward with it up to the chin.
+        // See `face::neck::larynx`.
+        face::raise_larynx(&mut mesh, &rig, traits);
         // And the trapezius, last: the neck's root tilted up to C7 behind and
         // the shoulder's slope and the upper back hung from it (#518), smooth
         // by construction and so run after the fairing rather than relaxed by

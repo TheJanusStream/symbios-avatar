@@ -44,7 +44,7 @@ use crate::mesh::PolyMesh;
 use crate::rig::Rig;
 use crate::{Vec3, Zone};
 
-use super::skull::{HeadTraits, border, border_raise};
+use super::skull::{HeadTraits, LARYNX, border, border_raise};
 use super::smooth;
 
 /// What a neck is worth against the skull it carries, as a fraction of the
@@ -844,18 +844,32 @@ const MELT_REACH: f32 = 0.30;
 const MELT_OVER: f32 = 0.03;
 const FAIR_OUT: f32 = 0.20;
 
-/// Where the laryngeal prominence sits, as a fraction of the border-to-girdle
-/// run, and how far it spreads in the same fractions.
+/// How far the laryngeal prominence spreads up and down the throat from the
+/// larynx line, as a fraction of the border-to-girdle run.
 ///
-/// Provenance: **tuned by render** — the thyroid notch has no landmark
-/// on this rig to derive from.
-const LARYNX_AT: f32 = 0.36;
+/// **The prominence sits on the engine's own larynx line** (#521),
+/// [`LARYNX`] of the head's reach below its joint, where the jaw region lets
+/// go of the throat and the head's binding hands the front of the column to
+/// the neck. It sat at a tuned 0.36 of the run, which on nine bodies probed
+/// is 99 to 105 mm under the head joint, on the chin's underside (the chin's
+/// crest stands 84 to 92 mm under the joint, and the throat runs plumb from
+/// about 120 mm down to 160), and inside the shelf `skull::shape_submental`
+/// cuts there (#514), which took it off again: raised or not, the midline
+/// there moved by at most 1.3 mm on femininity −2 and 0.1 mm on the seven
+/// others that carry one. The larynx line is 136 to 139 mm under the joint on
+/// the same bodies, and 0.66 to 0.76 of the run on them and on seed 2, whose
+/// neck joint hangs 309 mm under its head's, so no one share of the run could
+/// hold it.
+///
+/// Provenance of the spread: **tuned by render** at the old centre, and
+/// judged again by render at this one on eight bodies, where it stands
+/// mid-throat with the hollow under the chin's corner kept above it.
 const LARYNX_SPREAD: f32 = 0.12;
 
 /// How far across the throat the prominence reaches, in head radii.
 const LARYNX_WIDTH: f32 = 0.09;
 
-/// Fairs the column into one smooth surface, then raises the larynx on it.
+/// Fairs the column into one smooth surface.
 ///
 /// **This is where the mandible-to-throat skin gets its shape, and it is a
 /// fairing rather than another term.** Three
@@ -869,10 +883,8 @@ const LARYNX_WIDTH: f32 = 0.09;
 /// than closing it — so the seams are faired out of the finished surface, which
 /// is the operation "smooth, nicely curved" actually names.
 ///
-/// The larynx is raised AFTER the fairing, on the faired surface, so the
-/// smoothing cannot eat it — the same ordering reason the hem smooths before
-/// the rim is built. Its amplitude is [`HeadTraits::larynx`], the frame axis's:
-/// prominent at the masculine end, absent at the feminine.
+/// The larynx is not raised here but on the finished throat, by [`larynx`]
+/// (#521), so neither this smoothing nor the shelf under the chin can take it.
 ///
 /// Each Taubin pair is followed by taking back what it slid every vertex that
 /// hangs alone on a side of a quad, at the column's sides, across that side:
@@ -1048,21 +1060,93 @@ pub fn fair(mesh: &mut PolyMesh, rig: &Rig, traits: &HeadTraits) {
             hold(mesh, &hangs, &pocket);
         }
     }
+}
 
-    // The larynx, on the faired surface. A bump in height and in breadth,
-    // pushed dead forward: the throat's own normal leans with the column and
-    // pushing along it would smear the prominence up the underside of the jaw.
-    let stand = traits.larynx * radius;
-    if stand <= 0.0 {
+/// How far from the larynx line the prominence is still raised, as the sum of
+/// the squared distances in [`LARYNX_SPREAD`]s and [`LARYNX_WIDTH`]s that the
+/// bump's exponent reads: past it the bump has fallen to a nine-millionth of
+/// its height (e^−16), and the vertex's bone is not even looked up.
+const LARYNX_REACH: f32 = 16.0;
+
+/// Raises the laryngeal prominence on the finished throat (#521).
+///
+/// A bump in height and in breadth, pushed dead forward: the throat's own
+/// normal leans with the column, and pushing along it would smear the
+/// prominence up the underside of the jaw. Its amplitude is
+/// [`HeadTraits::larynx`], the frame axis's: prominent at the masculine end,
+/// absent at the feminine. It stands on the engine's own larynx line (see
+/// `LARYNX_SPREAD`).
+///
+/// **Last on the throat, after the shelf under the chin, and that order is the
+/// fix.** `skull::shape_submental` lets the skin fall from the chin's crest to
+/// the throat's reach at the shelf's floor, and on a person that floor IS the
+/// larynx line: the floor stands `SETTLED · SETTLE` = 0.837 of the head's
+/// reach below its joint, the line 0.84, under a millimetre apart. Raised in
+/// [`fair`], before the shelf, the prominence lifted the shelf's floor by its
+/// own height, and the throat of a femininity −2 body stood 5 to 6 mm forward
+/// all the way from the corner under the chin, 116 mm below the head joint,
+/// down to the prominence at 139, where the bump itself had fallen to a
+/// twentieth 19 mm above its centre: a thick throat, not a prominence. Below
+/// the centre, where the shelf does not reach, it fell as written.
+///
+/// After [`fair`] too, so the smoothing cannot eat it: the same ordering
+/// reason the hem smooths before the rim is built. And after
+/// `skull::shape_chin_pad`, so neither search for the chin walks up over it.
+///
+/// Does nothing to a head that is not a person's, nor to a body with no neck,
+/// and moves vertices without adding any: the budget cannot see it.
+pub fn larynx(mesh: &mut PolyMesh, rig: &Rig, traits: &HeadTraits) {
+    if !rig.anatomy.human_head() {
         return;
     }
-    for (vertex, point) in mesh.positions.iter_mut().enumerate() {
-        if weight[vertex] <= 0.0 || point.z <= axis.z {
+    let Some(&head) = rig.in_zone(Zone::Head).first() else {
+        return;
+    };
+    let Some(&neck) = rig.in_zone(Zone::Neck).first() else {
+        return;
+    };
+    let Some(parent) = rig.joints[neck].parent else {
+        return;
+    };
+    let radius = rig.joints[head].radius;
+    let stand = traits.larynx * radius;
+    if radius <= f32::EPSILON || stand <= 0.0 {
+        return;
+    }
+    // The column's run as [`fair`] measures it, from the mandible's border
+    // dead ahead down to the girdle's crown, in head radii below the joint.
+    let joint = rig.joints[head].position;
+    let axis = rig.joints[neck].position;
+    let depth = |point: Vec3| (joint.y - point.y) / radius;
+    let bottom = depth(Vec3::new(
+        0.0,
+        rig.joints[parent].position.y + rig.joints[parent].radius,
+        0.0,
+    ));
+    let top = depth(Vec3::new(
+        0.0,
+        joint.y + border(rig, head, traits, 1.0),
+        0.0,
+    ));
+    let run = bottom - top;
+    if run <= f32::EPSILON {
+        return;
+    }
+    // Centred on the larynx line, in the run's own fractions: see
+    // `LARYNX_SPREAD`.
+    let larynx = (LARYNX * (joint.y - axis.y) / radius - top) / run;
+    for point in &mut mesh.positions {
+        let at = depth(*point);
+        // The window `fair` faired, ahead of the column's axis.
+        if point.z <= axis.z || at < top - run * FAIR_OVER || at > bottom + run * FAIR_BELOW {
             continue;
         }
-        let at = (depth(*point) - top) / run;
-        let tall = ((at - LARYNX_AT) / LARYNX_SPREAD).powi(2);
+        let tall = (((at - top) / run - larynx) / LARYNX_SPREAD).powi(2);
         let wide = ((point.x - axis.x) / (LARYNX_WIDTH * radius)).powi(2);
+        // And on the column's own surface, as `fair` gates it (`owned`).
+        if tall + wide > LARYNX_REACH || !on_column(rig, *point) {
+            continue;
+        }
         point.z += stand * (-(tall + wide)).exp();
     }
 }
@@ -1970,13 +2054,16 @@ pub(super) fn taubin(mesh: &mut PolyMesh, around: &[Vec<u32>], weight: &[f32], p
 fn owned(mesh: &PolyMesh, rig: &Rig) -> Vec<bool> {
     mesh.positions
         .iter()
-        .map(|&point| {
-            matches!(
-                rig.joints[rig.nearest_bone(point).joint].zone,
-                Zone::Head | Zone::Neck | Zone::Chest
-            )
-        })
+        .map(|&point| on_column(rig, point))
         .collect()
+}
+
+/// Whether the column may move one point: see [`owned`].
+fn on_column(rig: &Rig, point: Vec3) -> bool {
+    matches!(
+        rig.joints[rig.nearest_bone(point).joint].zone,
+        Zone::Head | Zone::Neck | Zone::Chest
+    )
 }
 
 #[cfg(test)]

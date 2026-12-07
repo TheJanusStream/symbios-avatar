@@ -870,8 +870,9 @@ pub struct HeadTraits {
     /// The one feature of the neck that is a FEATURE rather than a fault in the
     /// surface, and the frame axis is where it lives on a person: the male
     /// larynx sits at about a 90° thyroid angle and shows, the female at about
-    /// 120° and barely does. Applied by [`super::neck::fair`] AFTER the column
-    /// is faired, so the smoothing cannot eat it.
+    /// 120° and barely does. Applied by [`super::neck::larynx`] to the
+    /// finished throat, after its fairing and the shelf under the chin, so
+    /// neither can take it (#521).
     ///
     /// Provenance: **sized by render**, like the ageing jowl beside it —
     /// there is nothing to measure it against; neither mannequin models one.
@@ -2845,12 +2846,14 @@ pub(crate) fn jaw_window(facing: f32, side: f32) -> f32 {
 /// Where the lower-jaw region lets go of the throat, as a fraction of the
 /// head's reach below its own joint — the owner's "about the adam's apple".
 ///
-/// **Derived, not modelled**: there is no larynx in the geometry, so the
+/// **Derived, not modelled**: the geometry had no larynx to measure, so the
 /// line is where the throat's forward reach goes vertical below the submental
 /// corner — measured on the default body at −140 mm below the head joint on a
 /// 166 mm below-joint span, and expressed in that span's own fractions because
 /// they are the one ruler that holds across bodies: the chin measures 0.60 of
 /// it on every body (`JAW_TIP`, `owner_of`, twice each), the head's floor 0.90.
+/// The laryngeal prominence [`super::neck::larynx`] raises stands on it
+/// (#521).
 pub(crate) const LARYNX: f32 = 0.84;
 
 /// Where the skull stops owning the nape, in the same fractions.
