@@ -534,6 +534,11 @@ pub struct Sowing<'a> {
 /// 3,312 with the shelf against 3,206 without it, the only face past 3,300,
 /// and the next is seed 85 at 3,134. 3,340 clears it by 28, about the 24 the
 /// old ceiling kept.
+///
+/// **Kept at 3,340 by the de-densify pass** (#525, 2026-12-08): the shelf it
+/// rose for stays, and halving the back of the neck's tall cells moves seed
+/// 114's bun by 8 triangles (3,274 to 3,266, read by
+/// `examples/render --budget`).
 pub const MAX_TRIANGLES: usize = 3_340;
 
 /// How many times a head of hair is regrown to get under [`MAX_TRIANGLES`].

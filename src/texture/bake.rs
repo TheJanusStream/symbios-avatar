@@ -307,8 +307,8 @@ impl Footprints {
     }
 }
 
-/// The most a build's [`Footprints`] may hold, in bytes (#477): 600 of
-/// 0.24.7's tiles of 6 KB and 32 bytes, 3.71 MB.
+/// The most a build's [`Footprints`] may hold, in bytes (#477): 625 of
+/// 0.24.7's tiles of 6 KB and 32 bytes, 3.86 MB.
 ///
 /// **The owner's figure, in what it priced** (2026-11-14, raised from 512
 /// tiles to 576): about 0.4 MB more a person's build may keep in the web
@@ -344,6 +344,14 @@ impl Footprints {
 /// `uv::Projection::round_once` its head asked round 1.5 turns and it kept
 /// 4,717,504.) 625 tiles clear every reading by 2 percent or more, for 0.15
 /// MB more a build.
+///
+/// **Kept at 625 by the de-densify pass** (#525, 2026-12-08). The pass halves
+/// the back of the neck's tall cells instead of quartering them, and the
+/// vertices it leaves out stood nearer the head's axis than the head's mean,
+/// so the head asks for more of the atlas, not less: the same body keeps
+/// 3,784,000 bytes where the tree before it kept 3,714,368, and 3,734,912 to
+/// 3,775,904 under the gate's four libm nudges. 625 tiles clear every reading
+/// by 2 percent or more.
 #[cfg(test)]
 const CEILING: usize = 625 * (TILE * TILE * 24 + TILE * TILE / 8);
 

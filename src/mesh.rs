@@ -868,6 +868,43 @@ impl PolyMesh {
     /// quartered about its centroid, as before.
     #[must_use]
     pub fn refine_curved_graded(&self, selected: &[bool]) -> PolyMesh {
+        self.graded(selected, &[], None)
+    }
+
+    /// [`PolyMesh::refine_curved_graded`]'s split, halving instead of
+    /// quartering each selected quad that runs long along `axis` and that
+    /// `halve` holds (#525).
+    ///
+    /// **A quartering keeps a cell's aspect, so a band whose cells arrive tall
+    /// pays for a width it does not need**: [`PolyMesh::refine_curved_along`]'s
+    /// argument, for the graded split. A selected face is halved when it is a
+    /// quad with no extra corner, `halve` holds it, and its two sides that run
+    /// closer to `axis` are more than √2 times as long as its other two. A cell
+    /// `a` times as long as it is wide comes out `a / 2` times as long, which
+    /// is squarer than it went in only for `a` past √2. It is cut across its
+    /// middle, at the midpoints of those two sides, lifted as the quartering
+    /// lifts them.
+    ///
+    /// **A face with extra corners is quartered whatever `halve` says.** A
+    /// finer neighbour fed it those corners, and halved it keeps them on its
+    /// uncut sides, in two faces that fan into slivers: halving such faces
+    /// faceted the jaw's angle under the ear on the default body. Quartered,
+    /// it spreads them over four faces, as the graded split does. Every face
+    /// that is not halved is split exactly as that split splits it.
+    #[must_use]
+    pub(crate) fn refine_curved_graded_along(
+        &self,
+        selected: &[bool],
+        halve: &[bool],
+        axis: Vec3,
+    ) -> PolyMesh {
+        self.graded(selected, halve, axis.try_normalize())
+    }
+
+    /// Both graded splits: `halve` and `axis` are
+    /// [`PolyMesh::refine_curved_graded_along`]'s, and with no `axis` every
+    /// selected face is quartered.
+    fn graded(&self, selected: &[bool], halve: &[bool], axis: Option<Vec3>) -> PolyMesh {
         let chosen = |face: usize| selected.get(face).copied().unwrap_or(false);
         if !(0..self.faces.len()).any(chosen) {
             return self.clone();
@@ -893,6 +930,29 @@ impl PolyMesh {
                 } else {
                     None
                 }
+            })
+            .collect();
+        // Which pair of sides each halved quad cuts: `Some(0)` the sides that
+        // start at its corners 0 and 2, `Some(1)` at 1 and 3, and `None`
+        // quarters the face. Asked once, so the walk that makes the midpoints
+        // and the walk that builds the faces agree.
+        let halves: Vec<Option<usize>> = self
+            .faces
+            .iter()
+            .enumerate()
+            .map(|(index, face)| {
+                let axis = axis?;
+                if !chosen(index) || face.len() != 4 || !halve.get(index).copied().unwrap_or(false)
+                {
+                    return None;
+                }
+                let side = |at: usize| {
+                    self.positions[face[(at + 1) % 4] as usize] - self.positions[face[at] as usize]
+                };
+                let pair = self.cut_start(face, axis);
+                let along = side(pair).length() + side(pair + 2).length();
+                let across = side(pair + 1).length() + side((pair + 3) % 4).length();
+                (along > std::f32::consts::SQRT_2 * across).then_some(pair)
             })
             .collect();
 
@@ -926,8 +986,9 @@ impl PolyMesh {
             if !chosen(index) || face.len() < 3 {
                 continue;
             }
-            let edges: Vec<usize> = match &plans[index] {
-                Some(plan) => plan
+            let edges: Vec<usize> = match (&plans[index], halves[index]) {
+                (_, Some(pair)) => vec![pair, pair + 2],
+                (Some(plan), None) => plan
                     .splits
                     .iter()
                     .filter_map(|split| match split {
@@ -935,7 +996,7 @@ impl PolyMesh {
                         QuadSplit::At(_) => None,
                     })
                     .collect(),
-                None => (0..face.len()).collect(),
+                (None, None) => (0..face.len()).collect(),
             };
             for at in edges {
                 let (a, b) = (face[at], face[(at + 1) % face.len()]);
@@ -963,6 +1024,20 @@ impl PolyMesh {
             }
             corners
         };
+        // The run of `ring` from place `from` round to place `to`, both ends
+        // included.
+        let arc = |ring: &[u32], from: usize, to: usize| -> Vec<u32> {
+            let mut outline = Vec::new();
+            let mut at = from;
+            loop {
+                outline.push(ring[at]);
+                if at == to {
+                    break;
+                }
+                at = (at + 1) % ring.len();
+            }
+            outline
+        };
 
         for (index, face) in self.faces.iter().enumerate() {
             if face.len() < 3 {
@@ -970,6 +1045,18 @@ impl PolyMesh {
             }
             if !chosen(index) {
                 refined.push_face(absorbed(face));
+                continue;
+            }
+            if let Some(pair) = halves[index] {
+                let ring = absorbed(face);
+                let middle = |at: usize| midpoints[&edge_key(face[at], face[(at + 1) % 4])];
+                let place = |vertex: u32| ring.iter().position(|&at| at == vertex);
+                let (Some(first), Some(second)) = (place(middle(pair)), place(middle(pair + 2)))
+                else {
+                    continue;
+                };
+                refined.push_face(arc(&ring, first, second));
+                refined.push_face(arc(&ring, second, first));
                 continue;
             }
             match &plans[index] {
@@ -995,15 +1082,7 @@ impl PolyMesh {
                     };
                     for quarter in 0..4 {
                         let (from, to) = (places[(quarter + 3) % 4], places[quarter]);
-                        let mut outline = Vec::new();
-                        let mut at = from;
-                        loop {
-                            outline.push(ring[at]);
-                            if at == to {
-                                break;
-                            }
-                            at = (at + 1) % ring.len();
-                        }
+                        let mut outline = arc(&ring, from, to);
                         outline.push(centre);
                         refined.push_face(outline);
                     }
@@ -2331,6 +2410,80 @@ mod tests {
             border > 0 && lifted > 0,
             "{border} border midpoints, {lifted} lifted ones"
         );
+    }
+
+    #[test]
+    fn a_graded_split_halves_a_long_quad_and_quarters_the_rest() {
+        // #525. Down a sheet of cells three times as tall as they are wide,
+        // the halving keeps each cell's width and halves its height: one new
+        // quad a face where a quartering makes three.
+        let tall = sheet(3, 2, 1.0, 3.0);
+        let all = vec![true; tall.face_count()];
+        let halved = tall.refine_curved_graded_along(&all, &all, Vec3::Y);
+        assert_eq!(halved.face_count(), tall.face_count() * 2);
+        assert_eq!(
+            &halved.positions[..tall.positions.len()],
+            &tall.positions[..],
+            "the halving moved a vertex that already existed"
+        );
+        for face in &halved.faces {
+            let span = |of: fn(Vec3) -> f32| {
+                let values = face.iter().map(|&v| of(halved.positions[v as usize]));
+                values.clone().fold(f32::MIN, f32::max) - values.fold(f32::MAX, f32::min)
+            };
+            assert!(
+                face.len() == 4
+                    && (span(|p| p.x) - 1.0).abs() < 1e-6
+                    && (span(|p| p.y) - 1.5).abs() < 1e-6,
+                "a halved cell of {} corners, {} by {}",
+                face.len(),
+                span(|p| p.x),
+                span(|p| p.y)
+            );
+        }
+
+        // Quartered instead: a cell under √2 to one, which a halving would
+        // leave further from square than it found it; a cell `halve` leaves
+        // out; and a quad that a finer neighbour fed a corner, whose halves
+        // would keep that corner on a side and fan from it.
+        let squat = sheet(3, 2, 1.0, 1.3);
+        let squat_all = vec![true; squat.face_count()];
+        let quartered = squat.refine_curved_graded_along(&squat_all, &squat_all, Vec3::Y);
+        assert_eq!(quartered.face_count(), squat.face_count() * 4);
+        let none = vec![false; tall.face_count()];
+        let quartered = tall.refine_curved_graded_along(&all, &none, Vec3::Y);
+        assert_eq!(quartered.face_count(), tall.face_count() * 4);
+        let mut middle = vec![false; tall.face_count()];
+        middle[1] = true;
+        let fed = tall.refine(&middle);
+        let pentagons: Vec<bool> = fed.faces.iter().map(|face| face.len() == 5).collect();
+        let count = pentagons.iter().filter(|&&five| five).count();
+        assert_eq!(
+            count, 3,
+            "the bottom middle cell feeds its three neighbours"
+        );
+        let every = vec![true; fed.face_count()];
+        let graded = fed.refine_curved_graded_along(&pentagons, &every, Vec3::Y);
+        assert_eq!(graded.face_count(), fed.face_count() + count * 3);
+
+        // And watertight under every selection of a closed surface whose
+        // sides are long and whose ends are square.
+        let mut tower = cube();
+        for point in &mut tower.positions {
+            point.y *= 3.0;
+        }
+        let any = vec![true; tower.face_count()];
+        for mask in 1u32..(1 << tower.face_count()) {
+            let selected: Vec<bool> = (0..tower.face_count())
+                .map(|face| mask & (1 << face) != 0)
+                .collect();
+            let graded = tower.refine_curved_graded_along(&selected, &any, Vec3::Y);
+            assert!(
+                graded.is_closed_manifold(),
+                "selection {mask:06b} is not watertight: {:?}",
+                graded.manifold_report()
+            );
+        }
     }
 
     #[test]

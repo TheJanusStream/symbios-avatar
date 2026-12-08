@@ -151,7 +151,21 @@ use symbios_avatar::{Archetype, Avatar, AvatarRecord, Vec3};
 /// 26,643. Set at 26,850, which spares 207, about what it spared before; hair
 /// is left 3,580 and spends 93 percent of it. The default body reads 22,410
 /// and the greedy-hair body 24,308.
-const TRIANGLE_TARGET: usize = 26_850;
+///
+/// **26,850 -> 26,700 at the re-mesh's de-densify pass** (#525, 2026-12-08),
+/// which re-tightens what the re-mesh raised. The passes after the neck's own
+/// halve the back of the neck's tall cells down their length instead of
+/// quartering them (`face::neck`'s `HALVE_BEHIND`), and the dearest bald body,
+/// still seed 2 as rolled, lean thin tall at frame 0, is **23,108**, 176 under
+/// the 23,284 it read before the pass; with the hair ceiling and the slack on
+/// it that is 26,481. The rest of what the re-mesh added, 1,984 on this body
+/// since Round B, stays: under the chin and round the nape's hollow its rows
+/// turn 6 to 33 degrees each, as far as the trunk's edges or further, and the
+/// sides of the neck keep their columns because halving there moved the apex
+/// of a fan the column already had (#499). Set at 26,700, which spares 219,
+/// about what the re-mesh spared; hair is left 3,592 and spends 93 percent of
+/// it. The default body reads 22,272 and the greedy-hair body 24,250.
+const TRIANGLE_TARGET: usize = 26_700;
 
 /// Triangles a WebGL2-tier beast may draw.
 ///
@@ -440,7 +454,16 @@ const MESH_TARGET: usize = 4;
 /// head's coarse faces below its joint. Seed 2 as rolled at frame 0, the
 /// dearest until now, is still the dearest bald body. Set at 25,700, the mark
 /// plus about the same libm cushion.
-const TRIANGLE_CEILING: usize = 25_700;
+///
+/// **25,700 -> 25,450 at the re-mesh's de-densify pass** (#525, 2026-12-08),
+/// re-pinned to the mark the re-mesh left. The dearest corner is seed 2 as
+/// rolled again, lean thin tall at frame 0, at **25,260**: the back of the
+/// neck's tall cells are halved instead of quartered (`face::neck`'s
+/// `HALVE_BEHIND`), 176 off its body, and its hair, which re-draws on a
+/// changed head, adds 38. The long broad head, the dearest before the pass at
+/// 25,490, reads 25,200. Set at 25,450, the mark plus about the same libm
+/// cushion.
+const TRIANGLE_CEILING: usize = 25_450;
 
 /// Draw calls the crate currently costs.
 ///

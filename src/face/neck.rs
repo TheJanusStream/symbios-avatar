@@ -314,6 +314,9 @@ const MARGIN: f32 = 0.05;
 /// flank's passes end, and one straight edge 67 mm long down the nape. Two
 /// passes bring the coarse side of every step down to [`CELL`].
 ///
+/// **The passes after [`REFINEMENT`]'s halve the back's tall cells instead of
+/// quartering them** (#525): see [`HALVE_BEHIND`].
+///
 /// Provenance: **tuned by render**.
 const PASSES: usize = 2;
 
@@ -367,6 +370,35 @@ const BEHIND: f32 = 0.30;
 ///
 /// Provenance: **measured** against `a_person_s_face_is_one_island_laid_once`.
 const AHEAD: f32 = 0.7;
+
+/// How far behind the neck's axis a cell must stand for the passes after
+/// [`REFINEMENT`]'s to halve it down its length instead of quartering it, as
+/// the cosine of its azimuth aft (#525).
+///
+/// **Two quarterings gave the back of the neck more columns than it turns
+/// through.** The back arrives in cells about three times as tall as they are
+/// wide, and a quartering keeps that: after both passes the default body's back
+/// ran 6.5 mm across by 19 mm down, and the dearest bald body's (seed 2 lean
+/// thin tall at frame 0) 12 mm by 44, each column turning about 6 degrees round
+/// the neck, where the trunk and the limbs turn 8 to 21 an edge. Halved down
+/// its length in the second pass instead
+/// ([`PolyMesh::refine_curved_graded_along`]), a cell keeps its rows and gives
+/// back half its columns. The nape renders as it did, lit and bald, on the
+/// default body, both ends of the frame axis, seeds 3 and 21 and both of the
+/// sweep's dearest corners, and the zigzag row where the back of the column met
+/// the shoulders' coarser cells is gone.
+///
+/// **Behind this cosine and no further round.** Toward the sides the halving
+/// moved the corner a many-cornered face on the side of the dearest body's neck
+/// is fanned from (a face the column already had, #499's slivers), and the fan
+/// read as a wedge in the wireframe and in the shading. It still showed at
+/// 0.3, and not at this cosine.
+///
+/// It takes 144 triangles off the default body's skin, and 176 off the dearest
+/// bald body's and the dearest corner's (the same seed, long broad).
+///
+/// Provenance: **tuned by render**, against 0.3 and every azimuth.
+const HALVE_BEHIND: f32 = 0.6;
 
 /// Gives the column enough surface to carry the shape [`shape`] draws on it.
 ///
@@ -447,7 +479,17 @@ pub fn refine(mesh: &PolyMesh, rig: &Rig, traits: &HeadTraits) -> PolyMesh {
                 }
             })
             .collect();
-        refined = refined.refine_curved_graded(&selected);
+        // The passes after the neck's own halve the back's tall cells: see
+        // `HALVE_BEHIND`. Down the column is the world's up at rest, the axis
+        // the window's depths are read along.
+        refined = if pass < REFINEMENT {
+            refined.refine_curved_graded(&selected)
+        } else {
+            let halve: Vec<bool> = (0..refined.face_count())
+                .map(|face| aft(refined.face_centroid(face)) > HALVE_BEHIND)
+                .collect();
+            refined.refine_curved_graded_along(&selected, &halve, Vec3::Y)
+        };
     }
 
     // **The shoulder band, split LINEARLY, and the distinction is a streak

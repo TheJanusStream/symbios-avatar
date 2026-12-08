@@ -9,43 +9,44 @@ budget figures have a history of being true on the day and wrong within a week.
 
 | constant | value | where |
 | --- | --- | --- |
-| `TRIANGLE_TARGET` | 26,850 | `tests/budget.rs` - the number a person is judged by (WebGL2 tier); 25,000 until milestone #25's re-mesh (#515's chin pad, #531's rows at its turn and #517's neck, raised until #525 re-tightens it); 33,500 until milestone #16 banked Round B's savings (#308) |
+| `TRIANGLE_TARGET` | 26,700 | `tests/budget.rs` - the number a person is judged by (WebGL2 tier); 26,850 during milestone #25's re-mesh (#515's chin pad, #531's rows at its turn and #517's neck), re-tightened to the finished bodies by its de-densify pass (#525); 25,000 before it; 33,500 until milestone #16 banked Round B's savings (#308) |
 | `BEAST_TRIANGLE_TARGET` | 29,800 | `tests/budget.rs` - a beast's own since milestone #16: the dearest bald beast with fur's 9,000 ceiling on it (29,452 swept, 29,608 over 300 rolls) and a cushion |
-| `TRIANGLE_CEILING` | 25,700 | `tests/budget.rs` - the ratchet: today's high-water mark (25,460 in milestone #25's re-mesh, #517, 24,242 at #531, 23,970 at #515 and 23,702 at #514, raised until #525 re-pins it; 23,428 at milestone #16; 32,452 at generation 12, #486), not a goal |
+| `TRIANGLE_CEILING` | 25,450 | `tests/budget.rs` - the ratchet: today's high-water mark (25,260 at milestone #25's de-densify pass, #525; 25,460 at #517, 24,242 at #531, 23,970 at #515 and 23,702 at #514 during its re-mesh; 23,428 at milestone #16; 32,452 at generation 12, #486), not a goal |
 | `MESH_TARGET` / `MESH_CEILING` | 4 draws | `tests/budget.rs` - skin, hair, cloth, eye; each justified by a material the others cannot provide |
-| `hair::clump::MAX_TRIANGLES` | 3,340 | `src/hair/clump/mod.rs` - 3,300 until #514's chin shelf raised its floor (milestone #25, until #525 re-tightens it); what is left for hair once everything else is paid for, measured at the *dearest* body, not the default, and re-measured by a test rather than quoted; it also has a *floor*, the dearest head a re-roll can grow, which the tier must never trim; and since the tier holds every legal head of hair to it, the product corner is the dearest bald body plus it (#489) |
+| `hair::clump::MAX_TRIANGLES` | 3,340 | `src/hair/clump/mod.rs` - 3,300 until #514's chin shelf raised its floor (milestone #25; #525 kept it); what is left for hair once everything else is paid for, measured at the *dearest* body, not the default, and re-measured by a test rather than quoted; it also has a *floor*, the dearest head a re-roll can grow, which the tier must never trim; and since the tier holds every legal head of hair to it, the product corner is the dearest bald body plus it (#489) |
 
-The figures as re-measured at milestone #16's Round B (2026-11-22: #189 with
-the lip band halved too, #493, #494 and #498 in), with the constants above
-re-based on them and #489's readings in brackets - stale the moment anything
-lands, re-run:
+The figures as re-measured at milestone #25's de-densify pass (2026-12-08,
+#525), with the constants above re-tightened on them and Round B's readings
+of 2026-11-22 in brackets - stale the moment anything lands, re-run:
 
-- default body: **20,878** [28,348]
-- dearest sweep corner (built, rolled hair): **23,428** (seed 2 as rolled,
-  lean thin tall at frame 0) [32,452 on the same seed's long broad head, which
-  the face's refinement cost most and which gave most back]
-- dearest bald body: **21,124** (the same body) [30,126] - leaving **3,876**
+- default body: **22,272** [20,878]
+- dearest sweep corner (built, rolled hair): **25,260** (seed 2 as rolled,
+  lean thin tall at frame 0) [23,428, the same body]; the same seed's long
+  broad head, the dearest corner from #517 until this pass, reads 25,200
+- dearest bald body: **23,108** (the same body) [21,124] - leaving **3,592**
   under the target, which is what the hair ceiling is the leftover of
-- greedy-hair body: **22,706** [30,216], the default body in the dearest hair
+- greedy-hair body: **24,250** [22,706], the default body in the dearest hair
   derived on its own head (a bob with no fringe at droop 0, Natural brows, a
   Handlebar, a Full chin and FullConnect flanks)
-- dearest *product* corner: **24,424**, 576 under the target - the dearest
-  bald body plus the hair ceiling (21,124 + 3,300), which the tier holds every
-  legal head of hair to within `TIER_SLACK` (#489) [33,426]. Built on that
-  body, the dearest hair derived there asks **4,486** untiered [4,738], is
-  tiered to 3,264 and reads 24,388 (a crop at droop 0.5, Natural brows, a
-  Handlebar, a Full chin and FullConnect flanks); the most of a head the tier
-  cannot thin, every region in its solid style, is **2,934** (seed 9 long
-  broad, lean thin tall at frame 0), so the tier never has to
+- dearest *product* corner: **26,448**, 252 under the target - the dearest
+  bald body plus the hair ceiling (23,108 + 3,340), which the tier holds every
+  legal head of hair to within `TIER_SLACK` (#489) [24,424]. Built on that
+  body, the dearest hair derived there asks **4,150** untiered [4,486], is
+  tiered to 3,324 [3,264] and reads 26,432 [24,388] (a bob with no fringe at
+  droop 0, Natural brows, a Handlebar, a Full chin and FullConnect flanks);
+  the most of a head the tier cannot thin, every region in its solid style,
+  is **2,936** (seed 15 long broad, lean thin tall at frame 0) [2,934], so
+  the tier never has to
 - the hair ceiling's floor: a helmet on a rolled face, **3,276** (seed 114 as
   rolled, a bun, at generation 12, #486; seed 102 at #351). Not re-measured in
   Round B: it is measured at each seed's own cut on 300 rolled faces.
   Re-measured at #514 (milestone #25): 3,312 on the same seed with the chin's
-  shelf, 3,206 without it
-- the far hair tier (`AvatarConfig::far_hair`, #350): at most **812** over the
-  rail's three heads (a tied-back tail on seed 7 as rolled, at its own cut);
-  never more than the near tier it stands for, and not counted against
-  `MAX_TRIANGLES`
+  shelf, 3,206 without it. #525 moves that seed's bun by 8 (3,274 to 3,266 by
+  `examples/render --budget`)
+- the far hair tier (`AvatarConfig::far_hair`, #350): at most **820** [812]
+  over the rail's three heads (a tied-back tail on seed 7 as rolled, at its
+  own cut); never more than the near tier it stands for, and not counted
+  against `MAX_TRIANGLES`
 - the dearest beast: **28,960** built (a horse, every axis low at 0.05 m),
   **20,452** bald (seed 18), unchanged
 
@@ -57,6 +58,19 @@ on how to spend it (#308, 2026-11-22): bank it, keep the hair ceiling at
 3,300, and lower the target into the window the leftover test allows - the
 dearest bald body plus 3,333 (the product bound, with `TIER_SLACK`) to plus
 4,125 (the 80 percent line), 24,457 to 25,249 - and give beasts their own.
+
+How milestone #25 got there, on the dearest bald body: 21,124 after Round B;
+the chin's underside halved down (#514) 21,390; the chin's turn and pad
+(#515) 21,682; the turn on twice the rows (#531) 21,946; the neck's sides and
+nape split by size (#517) 23,270; 23,284 after the slices that followed; and
+the back of the neck's tall cells halved instead of quartered (#525) 23,108.
+The pass looked for density past curvature with the turn across each edge:
+the back of the neck's columns turned about 6 degrees each, against 8 to 21
+across the trunk's and the limbs' edges, while the rows under the chin turn 6
+to 10 and those round the nape's hollow 19 to 33. The sides of the neck keep
+their columns: halving there moved the apex of a fan the column already had
+(#499). With the hair ceiling at 3,340 the leftover test's window runs from
+26,481 to 27,283, and the target sits at 26,700.
 
 **What the sweeps visit** (#353). Every person sweep in `tests/budget.rs` -
 the ratchet, the leftover and the product - builds one list, `swept`: six
