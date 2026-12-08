@@ -840,8 +840,18 @@ mod tests {
         use crate::anim::Pose;
         use glam::Quat;
 
-        for style in every_style() {
+        // The default body, and the masculine end (#539), whose larynx stands
+        // 6.2 mm on the larynx line where the default's stands 3.1.
+        let wearers = [("the default body", None), ("femininity -1", Some(-1.0))];
+        for ((wearer, femininity), style) in wearers
+            .into_iter()
+            .flat_map(|wearer| every_style().map(|style| (wearer, style)))
+        {
             let mut record = AvatarRecord::new("Throat", Archetype::default());
+            if let Some(femininity) = femininity {
+                record.composites.femininity = femininity;
+                record.composites.sanitize();
+            }
             record.hair = crate::hair::HairRecord {
                 chin: crate::hair::Tress {
                     style,
@@ -931,19 +941,20 @@ mod tests {
                         worst = *at - origin;
                     }
                 }
-                // TEMPORARY until #539: since #521 the default body's larynx
-                // stands 3.1 mm on the larynx line, and with the jaw open by
-                // Talk's angle the long braid's lowest vertex, which sat 0.3 mm
-                // inside the throat at 691835f, sits 2.5 mm deep in it; at rest
-                // the braid clears by 1.5 mm. One such vertex is allowed until
-                // #539 aims or binds the braid's hang clear of the larynx.
-                let allowed =
-                    usize::from(name == "talking" && matches!(style, ChinStyle::Braided { .. }));
+                // **None inside, talking or not** (#539). Since #521 the
+                // default body's larynx stands on the larynx line, and with the
+                // jaw open by Talk's angle the long braid's lowest vertex sat
+                // 2.5 mm deep in it at c176ebb, so one such vertex was allowed
+                // until #539. It read 1.4 mm deep at 5e06e87 and 0.9 mm at
+                // 5a03105, and since #528 none is inside: talking, the braid's
+                // nearest vertex in front of the throat stands 0.3 mm off it. On
+                // the masculine end the deepest read 1.0 mm at c176ebb and reads
+                // 0.1 mm now, at the chin.
                 assert!(
-                    inside <= allowed,
-                    "a {style:?} {name} has {inside} vertices inside the body, one at head-local \
-                     {:+.1}, {:+.1}, {:+.1} mm — the pad runs {:+.1} to {:+.1} with its menton at \
-                     {:+.1} and its front at {:+.1}",
+                    inside == 0,
+                    "a {style:?} {name} on {wearer} has {inside} vertices inside the body, one at \
+                     head-local {:+.1}, {:+.1}, {:+.1} mm - the pad runs {:+.1} to {:+.1} with \
+                     its menton at {:+.1} and its front at {:+.1}",
                     worst.x * 1000.0,
                     worst.y * 1000.0,
                     worst.z * 1000.0,
