@@ -109,7 +109,7 @@ print_of() {
         [ -f Cargo.lock ] && sha256sum Cargo.lock
         rustc -vV
         cargo -V
-        env | grep -E '^(RUSTFLAGS|RUSTDOCFLAGS|RUSTC_[A-Z0-9_]*|CARGO_[A-Z0-9_]*|[A-Z0-9_]*BLESS[A-Z0-9_]*|SKIP_SUBMENTAL)=' | sort
+        env | grep -E '^(RUSTFLAGS|RUSTDOCFLAGS|RUSTC_[A-Z0-9_]*|CARGO_[A-Z0-9_]*|[A-Z0-9_]*BLESS[A-Z0-9_]*)=' | sort
         [ -f ~/.cargo/config.toml ] && sha256sum ~/.cargo/config.toml
     } | sha256sum | cut -c1-32
 }

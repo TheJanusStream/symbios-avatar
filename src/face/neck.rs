@@ -32,13 +32,14 @@
 //! and the girdle's crown below — and reaches identity at both, so it composes
 //! with the skull's profiles rather than fighting them.
 //!
-//! **And then the whole band is faired** ([`fair`]). Three systems share
-//! the mandible-to-throat skin — `CHIN`'s tail, `construct_submental`'s chords
-//! and [`shape`]'s narrowing — and their raw seams render as a hanging tab, a
-//! crevasse and shelf-breaks. The region is shaped by render, with the
-//! instruments re-fit after, and the shape that survives that
-//! judgement is: every seam smoothed out of the finished surface, one
-//! femininity-scaled laryngeal prominence raised on the result.
+//! **And then the whole band is faired** ([`fair`]). Three systems shared
+//! the mandible-to-throat skin when it was: `CHIN`'s tail, the submental
+//! construction's chords (retired by #540) and [`shape`]'s narrowing. Their
+//! raw seams rendered as a hanging tab, a crevasse and shelf-breaks. The
+//! region is shaped by render, with the instruments re-fit after, and the
+//! shape that survives that judgement is: every seam smoothed out of the
+//! finished surface, one femininity-scaled laryngeal prominence raised on the
+//! result.
 
 use crate::mesh::PolyMesh;
 use crate::rig::Rig;
@@ -942,12 +943,13 @@ const LARYNX_WIDTH: f32 = 0.09;
 ///
 /// **This is where the mandible-to-throat skin gets its shape, and it is a
 /// fairing rather than another term.** Three
-/// systems share this band — `CHIN`'s tail, `construct_submental`'s six
-/// column-chords and [`shape`]'s lateral narrowing — and each is individually
-/// defensible while their seams are not: rendered unfaired, the
-/// region carries a hanging tab under the chin, a crevasse up one side of the
-/// throat and shelf-breaks in profile, every one of them a boundary between two
-/// of those systems. Tuning three systems into agreement knot by
+/// systems shared this band when it was faired: `CHIN`'s tail, the submental
+/// construction's six column-chords (retired by #540) and [`shape`]'s lateral
+/// narrowing. Each was individually defensible while their seams were not:
+/// rendered unfaired, the region carried a hanging tab under the chin, a
+/// crevasse up one side of the throat and shelf-breaks in profile, every one
+/// of them a boundary between two of those systems. Tuning three systems into
+/// agreement knot by
 /// knot fails by moving each seam rather
 /// than closing it — so the seams are faired out of the finished surface, which
 /// is the operation "smooth, nicely curved" actually names.

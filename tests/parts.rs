@@ -828,9 +828,10 @@ fn the_underside_of_the_jaw_does_not_bulge() {
     // always been; it is still the state and the target is still zero.
     //
     // **0.085 to 0.040, AND THE TARGET IS FINALLY THE STATE** (#134). The
-    // underside is CONSTRUCTED now — `face::skull::construct_submental` planes
-    // everything between each column's own crest and the throat onto the chord
-    // joining them, with `BUTTON` of convexity for the chin's own dome — so the
+    // underside is CONSTRUCTED now: the submental construction (retired by
+    // #540, when the shelf had taken its place) planes everything between each
+    // column's own crest and the throat onto the chord joining them, with
+    // `BUTTON` of convexity for the chin's own dome, so the
     // residue this test spent three issues measuring is simply not emitted any
     // more. The population reads 0.000 on seven of the sixteen seeds, eleven
     // sit at or under 0.010, and the worst is seed 9 at 0.030. The docstring
@@ -873,11 +874,12 @@ fn the_underside_of_the_jaw_does_not_bulge() {
     // rate finding rather than this one.
     //
     // **0.045 → 0.050, and this bound is no longer the one to drive** (#94).
-    // `face::skull`'s submental ceiling is shaped now rather than straight — see
-    // `SUBMENTAL_SPEND` — and A SHELF NECESSARILY STANDS PROUD OF A CHORD THAT CUTS THE
-    // CORNER UNDER IT. That is what a jaw is: the reference holds its forward
-    // reach for a centimetre and then gives up 35 mm in the next one, and no
-    // straight line through the two ends of that describes it.
+    // `face::skull`'s submental ceiling is shaped now rather than straight (see
+    // `SUBMENTAL_SPEND`, retired by #540), and A SHELF NECESSARILY STANDS PROUD
+    // OF A CHORD THAT CUTS THE CORNER UNDER IT. That is what a jaw is: the
+    // reference holds its forward reach for a centimetre and then gives up 35 mm
+    // in the next one, and no straight line through the two ends of that
+    // describes it.
     //
     // Measured over the sixteen, before and after, worst deviation as a share of
     // the chord:
@@ -948,12 +950,15 @@ fn the_underside_of_the_jaw_does_not_bulge() {
     // `Skull::chin` landed there, 46.7 mm under the joint where the chin turns
     // at 66.0. The chord started at the lip and the chin stood proud of it,
     // 0.107 proud and 0.117 behind. `Skull::chin` reads the turn now, and seed
-    // 15 reads 0.000 proud and 0.235 behind: no lump. The floor stays the
-    // other sixteen's. The shelf and the pad set it, and neither reaches seed
-    // 15: both start from the chin's crest (`face::skull::shape_submental`,
-    // `shape_chin_pad`), and this chin has none, so its run is the ramp the
-    // floor was set against, 0.25 at most. Seed 15 is exempt from the floor
-    // until those passes read a chin off its turn as well (#541).
+    // 15 reads 0.000 proud and 0.235 behind: no lump, but the ramp the floor
+    // was set against, since the shelf and the pad both started from the
+    // chin's crest and this chin has none.
+    //
+    // **And under the floor with the rest since #541**, which hangs the shelf
+    // and the pad from a chin's turn when it has no crest
+    // (`face::skull::shape_submental`, `shape_chin_pad`), with #540's
+    // construction retired. Seed 15 reads 0.000 proud and 0.328 behind, and
+    // the other sixteen 0.332 (seed 9) to 0.444 (seed 7).
     let mut population = Vec::new();
     for seed in 0..=SEEDS {
         let mut record = AvatarRecord::new("Jaw", Archetype::default());
@@ -1028,11 +1033,6 @@ fn the_underside_of_the_jaw_does_not_bulge() {
              chin-to-throat chord forward of that chord, where the shelf under the chin \
              stands behind it at every step: a lump. All seventeen, bulge/hollow: {report}"
         );
-        // Neither the shelf nor the pad that set the floor reaches seed 15's
-        // chin, which has no crest (#487, #541).
-        if *seed == 15 {
-            continue;
-        }
         assert!(
             *behind > 0.30,
             "seed {seed}: the run under the jaw reaches only {behind:.3} of its own \

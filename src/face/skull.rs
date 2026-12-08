@@ -436,13 +436,14 @@ const TEMPLE: [(f32, f32); 4] = [(0.50, 0.0), (0.30, 0.042), (0.12, 0.036), (-0.
 /// first-centimetre drop at 16.1, 16.1, 14.2 and 19.8 mm on seeds 0, 3, 6 and
 /// 12 against the reference's 9.6.
 /// **The tail knot stays at −0.63, and easing it is a measured hazard**:
-/// eased to −0.66 with `SUBMENTAL_SPEND` softened, the masculine chin hangs
-/// in a soft midline drip — the render catches it — because the
-/// bend below the mandible owes its gentleness to the spend curve
-/// alone.
+/// eased to −0.66 with the submental construction's spend softened (that
+/// construction is retired, #540), the masculine chin hangs in a soft midline
+/// drip, which the render catches, because the bend below the mandible owed
+/// its gentleness to the spend curve alone.
 ///
-/// **What remains of the submental deviation belongs to [`SUBMENTAL_SPEND`],
-/// not to this table and not to the cage.** Blaming the cage rests on
+/// **What remained of the submental deviation belonged to the submental
+/// construction's chord, not to this table and not to the cage**, and that
+/// construction gave way to the shelf (#514, #540). Blaming the cage rests on
 /// `examples/jawprobe`'s cage row against the reference's 0.165 — a share over
 /// a bone-relative span quoted against a share over chin-to-throat, which is
 /// the comparison that file's docstring exists to forbid. Measured
@@ -453,8 +454,8 @@ const TEMPLE: [(f32, f32); 4] = [(0.50, 0.0), (0.30, 0.042), (0.12, 0.036), (-0.
 /// read as REACH rather than as a drop, at each face's own share of
 /// each height, ours lands on the reference at −10 on every seed, and
 /// millimetre figures there compare ten millimetres of a 181 mm face with ten
-/// of a 260 mm one. What remains is the second centimetre, and it belongs to
-/// the chord in [`SUBMENTAL_SPEND`].
+/// of a 260 mm one. What remained was the second centimetre, and it belonged
+/// to that chord.
 ///
 /// **The peak does not move, deliberately.** The crest of this sum changes
 /// identity between bodies when the peak is touched, and a knot below
@@ -1626,284 +1627,51 @@ pub fn shape(mesh: &mut PolyMesh, rig: &Rig, traits: &HeadTraits) {
         }
         *point = centre + reshape_to(*point - centre, radius, floor, traits);
     }
-
-    if std::env::var_os("SKIP_SUBMENTAL").is_none() {
-        construct_submental(mesh, &owned, centre, radius, floor);
-    }
 }
 
-/// How far off the midline the submental construction reaches, in head radii,
-/// and the columns its chords stand in.
+/// How much convexity the chin's own dome may keep above the ceiling of the
+/// shelf under it ([`shape_submental`]), in head radii, and the share of the
+/// run it may keep it over.
 ///
-/// Half a radius covers the chin and the jaw's body out to the gonial corner
-/// on every seed measured; the ramus and the ear are beyond it and keep their
-/// own shape.
-const SUBMENTAL_SPAN: f32 = 0.50;
-const SUBMENTAL_COLUMNS: usize = 6;
-
-/// How much convexity the chin's own button may keep above the submental
-/// chord, in head radii, and the share of the run it may keep it over.
+/// **Fitted as the discriminator between a chin and a bulge under the jaw**,
+/// for the submental construction the shelf has replaced (#134, retired by
+/// #540). That construction planed the run from each column's crest down to
+/// the throat onto a chord, and a chord anchored at the crest with no
+/// allowance at all amputates the chin button on every soft-chinned body: a
+/// dome's lower shoulder is always forward of the straight line from its apex.
+/// What separates a button from a bulge is not where they sit but how far they
+/// stand out: measured across the sweep then, a button deviated from the
+/// crest-to-throat chord by about a millimetre and the bulge by eight. So this
+/// allowance, about 2.3 mm on the default head, fading to nothing over the top
+/// [`BUTTON_RUN`] of the run, is the convexity a chin is entitled to.
 ///
-/// **This pair is the discriminator between a chin and a bulge under the jaw.**
-/// A chord anchored at the crest with no allowance at all amputates the chin
-/// button on every soft-chinned body — a dome's lower shoulder is always
-/// forward of the straight line from its apex — and one anchored a fixed
-/// chin-thickness below the crest spares the BULGE too, because on the default
-/// family the bulge peaks 8 mm under the crest, inside any anatomical
-/// thickness.
+/// **A large button over a SHORT run, rather than the reverse.** Swept at 0.050
+/// over 0.85 of the run, it put seed 10 back 5.7 mm proud of its chord at 43%
+/// of the way down, which is a bulge and not a button. Three times the
+/// convexity at the crest, dead by a fifth of the way down, kept the button
+/// and planed the bulge.
 ///
-/// What separates them is not where they sit but how far they stand out:
-/// measured across the sweep, a button deviates from the crest-to-throat chord
-/// by about a millimetre and the bulge by eight. So the chord runs from the
-/// TRUE crest, and this allowance — about 2.3 mm on the default head, fading
-/// to nothing over the top [`BUTTON_RUN`] of the run — is the convexity a chin
-/// is entitled to. Everything past it is bulge and is planed off.
+/// It is a permission, not a push: the shelf only ever cuts, so the allowance
+/// spares what stands under it and moves nothing.
 ///
-/// **A large button over a SHORT run, rather than the reverse.** `CHIN`'s tail
-/// holds a shelf under the chin, and a raised surface is no use if this ceiling
-/// cuts it straight back off — the construction only ever clamps downward, so
-/// the allowance is what lets the shelf survive. But the allowance cannot
-/// simply grow: swept at 0.050 over 0.85 of the run it puts seed 10 back 5.7 mm
-/// proud of its chord at 43% of the way down, which is a bulge and not a
-/// button, and `the_underside_of_the_jaw_does_not_bulge` fails at 0.065 against
-/// its 0.045. Three times the convexity at the crest, dead by a fifth of the
-/// way down — above everywhere the bulge has ever been measured — does both.
-///
-/// **And on its own it buys nothing**, which is worth recording because it looks
-/// like the obvious lever. With `CHIN`'s tail left alone this pair moves the
-/// first-centimetre drop from 19.7 mm to 20.2: the surface is not against the
-/// ceiling there, so raising the ceiling is a no-op. It is a permission, not a
-/// push.
-///
+/// Provenance: **swept**, against the construction's chord (#134). The shelf
+/// (#514) reads the same pair.
 const BUTTON: f32 = 0.070;
 /// See [`BUTTON`].
 const BUTTON_RUN: f32 = 0.22;
 
-/// How much of the crest-to-throat drop the submental ceiling has spent, at
-/// each share of the run from the crest down to [`JUNCTION`].
-///
-/// **A STRAIGHT chord is not what a jaw does**, which is why the ceiling this
-/// curve describes is not one. Planing the underside onto the line joining each
-/// column's crest to its throat stands 19.9, 18.7, 23.7 and 10.3 mm PROUD of
-/// the CC0 reference two centimetres under the chin on seeds 0, 3, 6 and 12 —
-/// measured with `examples/column` at each face's own share of each height —
-/// and within a few millimetres of it at every other height on the run. One
-/// row, and it is the row a straight line puts in the wrong place.
-///
-/// # Why this and not [`CHIN`]'s tail
-///
-/// Because on half the population the tail cannot reach it. With
-/// `SKIP_SUBMENTAL` set, seed 0 reads 82.7 mm at −20 and the shipped body reads
-/// 73.5: the ceiling is removing 9.2 mm there, so the surface is AGAINST it and
-/// lowering `CHIN` underneath only reduces what gets planed off. Swept, moving
-/// the tail knot from −0.63 to −0.60 moved seed 0's −20 row by 2.7 mm and seed
-/// 12's by 22.9 — the same knot, an order of magnitude apart, because seed 12's
-/// surface is clear of the ceiling and seed 0's is not. A ceiling binds on
-/// whichever bodies are against it and lowering it moves all of them.
-///
-/// # What it is shaped from
-///
-/// The reference's own run, on the ruler `examples/column` reads it with: 0.16
-/// of its chin-to-throat drop spent a sixth of the way down, 0.76 a third of
-/// the way, 0.92 by half. The knots below are that shape re-fitted against
-/// measurement rather than transcribed, because this run is the crest to
-/// `JUNCTION` and the reference's is its chin to its throat, and a share over
-/// one span is not a share over the other.
-///
-/// Measured when the knots were fitted, ours stood +9.5, +6.9, +3.0 and −5.8 mm
-/// proud of the reference at −20 on seeds 0, 3, 6 and 12. That no longer
-/// reproduces (see the last section).
-///
-/// # The top third is deliberately left straight
-///
-/// A curve that starts falling at 0.15 of the run AMPUTATES a chin: seed 9's
-/// goes from 73.3 mm of forward reach to 52.7, `Skull::chin`
-/// migrates 15 mm up the head, and the whole submental run inverts — its reach
-/// increasing downward. The body it fails on is the one whose head the column
-/// has all but swallowed, where this run is only a few millimetres long and a
-/// fifth of it is under a chin.
-/// So `spend` is the identity down to 0.30, and the fall lives entirely below
-/// it, where a chin's dome does not reach. [`BUTTON`]'s allowance fades out
-/// by 0.22, which is inside the straight part.
-///
-/// # One curve, not a shelf and a cliff
-///
-/// The bend directly below the mandible is gentler than the reference's step:
-/// the knots below deliberately do not transcribe it. Softening the middle
-/// alone does not move the thing that matters — measured on `examples/column`,
-/// the midline drop over the first centimetre below the chin reads 19.5 mm
-/// either way against the reference's 9.6, because with the ceiling switched
-/// off entirely that centimetre still falls 15.6, so the ceiling never owned
-/// it. Holding the spend out of the top third, and stopping the fairing
-/// inflating the crest (`FAIR_OVER`), takes the run to 14.3 / 19.8 — slow, then
-/// steep, then slow. Judged in both renderers at the frame ends, the heavy
-/// corner and the guarded seeds.
-///
-/// # Idle under the shelf since #514
-///
-/// The owner chose a shelf and a corner by render instead (#514, 2026-12-06),
-/// with the reference no longer binding (2026-12-05), and [`shape_submental`]
-/// shapes it after the neck's fairing from [`SHELF_SPEND`]. That pass decides
-/// the run: with `SKIP_SUBMENTAL` set, the midline from the chin to 40 mm under
-/// it moves 0.2 mm at most on seeds 0, 3, 6 and 12 (`examples/column`, at each
-/// face's own share of each height). The agreed shape reads, ours proud of the
-/// reference at 0, −10, −20, −30 and −40 mm (#523):
-///
-/// ```text
-///   seed  0    -2.2  -12.5   +2.1   +0.6   +2.8
-///   seed  3    +3.1   -9.3   +2.5   -0.3   +2.3
-///   seed  6   -15.7  -21.9   -5.4   -4.5   -2.7
-///   seed 12   -14.6  -21.2   -3.8   -3.1   -0.6
-/// ```
-///
-/// Provenance: **shape derived from the reference, knots tuned by sweep against
-/// it and by render**.
-#[rustfmt::skip]
-const SUBMENTAL_SPEND: [(f32, f32); 6] = [
-    (1.00, 1.00),
-    (0.78, 0.90),
-    (0.58, 0.66),
-    (0.42, 0.36),
-    (0.34, 0.12),
-    (0.00, 0.00),
-];
-
-fn construct_submental(mesh: &mut PolyMesh, owned: &[bool], centre: Vec3, radius: f32, floor: f32) {
-    let stretch = (floor * SETTLE) / JUNCTION;
-    if !stretch.is_finite() || stretch <= 0.0 {
-        return;
-    }
-    let world_y = |height: f32| centre.y + height * stretch * radius;
-
-    // **Chords stand in COLUMNS of constant |x| and clamp FORWARD reach, not
-    // radial reach — and the first construction here was radial and measurably
-    // wrong.** Radial chords cut each azimuth at its own crest, so the flank
-    // BESIDE the chin was planed at the chin's own height while the midline
-    // kept its full reach: the blade #128 closed reopened at +19.7 mm proud
-    // against 9.7. A column only ever compares the surface with itself at
-    // other HEIGHTS, so a row through the chin keeps its lateral shape whole.
-    //
-    // Bisected against the shaped surface, never binned, as everywhere.
-    let reach = |y: f32, across: f32| -> Option<f32> {
-        let from = Vec3::new(centre.x + across, y, centre.z);
-        if !mesh.contains(from) {
-            return None;
-        }
-        let (mut near, mut far) = (0.0f32, radius * 2.5);
-        if mesh.contains(from + Vec3::Z * far) {
-            return None;
-        }
-        for _ in 0..32 {
-            let middle = 0.5 * (near + far);
-            if mesh.contains(from + Vec3::Z * middle) {
-                near = middle;
-            } else {
-                far = middle;
-            }
-        }
-        Some(near)
-    };
-    let column_x =
-        |column: usize| SUBMENTAL_SPAN * radius * column as f32 / (SUBMENTAL_COLUMNS - 1) as f32;
-    // The top anchor is each column's own crest, scanned finely: the chord
-    // falls at nearly a millimetre per millimetre, so a quantized crest height
-    // turns directly into millimetres carved off the chin — a 0.03-step ladder
-    // cut 7.6 mm off seed 2's chin by quantization alone.
-    let crest = |across: f32| -> Option<(f32, f32)> {
-        // The scan stops at MENTON − 0.07: the deepest crest measured anywhere
-        // in the sweep sits at −0.59, and every rung below the crest zone is
-        // pure build cost — this scan runs inside every body build, and at its
-        // first width it alone took the lib suite from 4.9 s to 12.2 s.
-        let mut best: Option<(f32, f32)> = None;
-        for step in 0..=21 {
-            let height = MENTON + 0.14 - 0.01 * step as f32;
-            if height <= JUNCTION {
-                break;
-            }
-            let Some(forward) = reach(world_y(height), across) else {
-                continue;
-            };
-            if best.is_none_or(|(_, reach)| forward > reach) {
-                best = Some((height, forward));
-            }
-        }
-        best
-    };
-    let top: Vec<Option<(f32, f32)>> = (0..SUBMENTAL_COLUMNS)
-        .map(|column| crest(column_x(column)))
-        .collect();
-    let bottom: Vec<Option<f32>> = (0..SUBMENTAL_COLUMNS)
-        .map(|column| reach(world_y(JUNCTION), column_x(column)))
-        .collect();
-    let heights: Vec<Option<f32>> = top.iter().map(|a| a.map(|(h, _)| h)).collect();
-    let reaches: Vec<Option<f32>> = top.iter().map(|a| a.map(|(_, r)| r)).collect();
-    // A column that measured nothing keeps its surface: the clamp needs both
-    // ends of its chord, and inventing one from a neighbour is how the scalp's
-    // sector fill put the back of a head under the face (#125).
-    let chord_at = |anchors: &[Option<f32>], across: f32| -> Option<f32> {
-        let at = across / (SUBMENTAL_SPAN * radius) * (SUBMENTAL_COLUMNS - 1) as f32;
-        let low = (at.floor() as usize).min(SUBMENTAL_COLUMNS - 1);
-        let high = (low + 1).min(SUBMENTAL_COLUMNS - 1);
-        let between = at - low as f32;
-        Some(anchors[low]? * (1.0 - between) + anchors[high]? * between)
-    };
-
-    for (point, &mine) in mesh.positions.iter_mut().zip(owned) {
-        if !mine {
-            continue;
-        }
-        let local = *point - centre;
-        let height = (local.y / radius) * (JUNCTION / (floor * SETTLE).min(-f32::EPSILON));
-        if height >= MENTON + 0.14 || height <= JUNCTION || local.z <= 0.0 {
-            continue;
-        }
-        let across = local.x.abs();
-        if across >= SUBMENTAL_SPAN * radius {
-            continue;
-        }
-        let (Some(crest_at), Some(crest), Some(throat)) = (
-            chord_at(&heights, across),
-            chord_at(&reaches, across),
-            chord_at(&bottom, across),
-        ) else {
-            continue;
-        };
-        if height >= crest_at {
-            continue;
-        }
-
-        let t = (crest_at - height) / (crest_at - JUNCTION).max(f32::EPSILON);
-        // The chord plus the chin's own entitlement: [`BUTTON`] of convexity,
-        // fading to nothing over the top [`BUTTON_RUN`] of the run. The
-        // allowance is what lets one construction keep seed 21's soft dome and
-        // plane off seed 0's bulge — the two differ by magnitude, not height.
-        let allowed = BUTTON * radius * smooth((BUTTON_RUN - t) / BUTTON_RUN);
-        let spent = knot(&SUBMENTAL_SPEND, t);
-        let ceiling = crest * (1.0 - spent) + throat * spent + allowed;
-        let excess = local.z - ceiling;
-        if excess <= 0.0 {
-            continue;
-        }
-        // Faded at the bottom and lateral edges so the construction meets the
-        // throat and the jaw's corner with no crease; at the top the allowance
-        // is the continuity, since the chord starts at the crest's own reach.
-        let fade =
-            smooth((1.0 - t) / 0.12) * smooth((SUBMENTAL_SPAN * radius - across) / (0.12 * radius));
-        point.z = centre.z + local.z - excess * fade;
-    }
-}
-
 /// How much of the crest-to-throat drop the shelf under the chin has spent, at
 /// each share of the run from the chin's crest down to [`JUNCTION`] (#514).
 ///
-/// **A shelf and a corner, where [`SUBMENTAL_SPEND`] is deliberately one soft
-/// curve.** Seen in profile, the skin under a chin runs back nearly level and
-/// turns down into the throat at a corner. The ceiling in
-/// [`construct_submental`] was softened to one curve, and the column's fairing
-/// (`face::neck::fair`) runs after it and refills whatever corner it does cut:
-/// on the default body, given these shares, the fairing put 12 mm back two
-/// centimetres under the chin, five of them its melt. So these shares are cut by
-/// [`shape_submental`] AFTER the fairing, and only there.
+/// **A shelf and a corner, cut after the fairing.** Seen in profile, the skin
+/// under a chin runs back nearly level and turns down into the throat at a
+/// corner. The submental construction that shaped this run before the shelf
+/// (retired by #540) had its ceiling softened to one curve, and the column's
+/// fairing (`face::neck::fair`) runs after the head's shaping and refills
+/// whatever corner is cut before it: on the default body, given these shares,
+/// the fairing put 12 mm back two centimetres under the chin, five of them its
+/// melt. So these shares are cut by [`shape_submental`] AFTER the fairing, and
+/// only there.
 ///
 /// The shape is the CC0 reference's own run: 0.16 of the drop spent a sixth of
 /// the way down, 0.76 by a third, 0.92 by half. The reference no longer binds
@@ -1924,11 +1692,12 @@ const SHELF_SPEND: [(f32, f32); 5] = [
 /// How far off the midline the shelf holds whole, and where it has faded out,
 /// in head radii (#514).
 ///
-/// **A midline feature, faded rather than stopped.** [`construct_submental`]'s
-/// columns run out to half a radius, each from its own crest, and off the chin
-/// those crests are not a chin: on the default body the scan tops out on the
-/// face at 31 mm, lands on the neck's side at 41 mm and finds nothing at
-/// 52 mm. Cut with [`SHELF_SPEND`] between such anchors, the chord drew a hard
+/// **A midline feature, faded rather than stopped.** The submental
+/// construction's columns (retired by #540) ran out to half a radius, each from
+/// its own crest, and off the chin those crests are not a chin: on the default
+/// body the scan tops out on the face at 31 mm, lands on the neck's side at
+/// 41 mm and finds nothing at 52 mm. Cut with [`SHELF_SPEND`] between such
+/// anchors, the chord drew a hard
 /// diagonal crease from the chin down the side of the neck in three-quarter
 /// view, on the feminine end and on seeds 0, 12 and 21. So every column of the
 /// shelf starts at the MIDLINE crest's height, where off the chin the surface is
@@ -2013,27 +1782,41 @@ const SHELF_FAIR_WIDER: f32 = 0.05;
 /// and that order is the fix.** Seen in profile on every body, the skin fell
 /// from the chin's tip to the throat as one straight ramp: no shelf under the
 /// jaw and no corner where the throat begins. Two causes, separated by
-/// experiment in the review of 2026-12-05: `SUBMENTAL_SPEND` was softened on
-/// purpose, and `face::neck::fair` runs after `construct_submental` and
-/// refills the corner. Only both together moved the picture. Steeper shares in
-/// the ceiling are faired back, and the ceiling repeated after the fairing with
-/// its own shares is the ramp again.
+/// experiment in the review of 2026-12-05: the ceiling of the submental
+/// construction that shaped the run then had been softened on purpose, and
+/// `face::neck::fair` ran after that construction and refilled the corner.
+/// Only both together moved the picture. Steeper shares in that ceiling were
+/// faired back, and the ceiling repeated after the fairing with its own shares
+/// was the ramp again.
 ///
 /// So the corner is cut here, where nothing smooths it away but this
 /// function's own fairing (`SHELF_FAIR_PASSES`), which rounds the clamp's
-/// creases and keeps the shelf. `construct_submental` is unchanged: it still
-/// takes the bulge off before the fairing, and it alone shapes the sides, where
-/// this has faded out (`SHELF_FADE_OUT`).
+/// creases and keeps the shelf.
+///
+/// **The only shaping of the run since #540**, which retired the construction.
+/// Measured on the default body and the first 24 rolled seeds as the distance
+/// from each vertex to the other build's surface, over the front of the head
+/// and neck, it moved under 1 mm on 22 of the 25, 1.35 mm on seed 10 and
+/// 2.45 mm on seed 2, 30 mm off the midline and 177 mm under the head joint,
+/// and at most 0.17 mm beyond 0.40 head radii off the midline, where this pass
+/// has faded out. On seed 15 it moved 3.5 mm, on the chin's front: that chin
+/// has no crest, so the construction's scan took its top rung for one and
+/// planed the front back onto a chord from there.
 ///
 /// Each column of constant offset falls from the surface's own reach at the
 /// chin crest's height to its reach at `JUNCTION`, spending the drop by
 /// `SHELF_SPEND` plus `BUTTON`'s allowance for the chin's own dome. It only
-/// ever cuts, like the ceiling: a surface already behind the shelf keeps its
-/// shape.
+/// ever cuts: a surface already behind the shelf keeps its shape.
 ///
-/// Does nothing to a body whose midline has no chin crest (the render sweep's
-/// seed 15, whose profile climbs to the lip), nor to a head that is not a
-/// person's. Moves vertices without adding any: its rows are the eleventh
+/// **A chin with no crest of its own hangs the shelf from its turn** (#541).
+/// Its front climbs from the turn all the way to the lower lip, so the
+/// midline has no crest to start from, and its corner is the turn, read as
+/// [`Skull::chin`] reads it. Rolled seed 15 is that chin, the only one in the
+/// first 200 rolled seeds and in the first 40 at femininity 1 and 1.8, and none
+/// at -2.
+///
+/// Does nothing to a head that is not a person's, nor to one with no chin to
+/// read. Moves vertices without adding any: its rows are the eleventh
 /// `FACE_PASSES` region's.
 pub fn shape_submental(mesh: &mut PolyMesh, rig: &Rig) {
     if !rig.anatomy.human_head() {
@@ -2056,14 +1839,19 @@ pub fn shape_submental(mesh: &mut PolyMesh, rig: &Rig) {
     // The chin's crest on the midline, read as `Skull::pogonion` reads it:
     // the first prominence walking up from the throat. This runs before
     // [`shape_chin_pad`] stands a pad above it, so the crest is still the
-    // chin's corner, which is where `Skull::chin` ends up (#515).
+    // chin's corner, which is where `Skull::chin` ends up (#515). A chin with
+    // no crest of its own has its corner at its turn (#541).
     let extents = mesh.face_extents();
-    let Some((crest_lo, crest_hi)) = crest_span(
+    let (crest_lo, crest_hi) = match crest_span(
         |y| midline(mesh, &extents, centre, y),
         metres(JUNCTION),
         metres(MENTON + 0.14),
-    ) else {
-        return;
+    ) {
+        Some(span) => span,
+        None => match turn_of(mesh, rig, head) {
+            Some(turn) => (turn, turn),
+            None => return,
+        },
     };
     let crest_y = 0.5 * (crest_lo + crest_hi);
     let crest_at = crest_y / (stretch * radius);
@@ -2307,6 +2095,16 @@ type Segment = ((f32, f32), (f32, f32));
 /// 5. The hold: a tilt odd about the anchor puts the midline's slope there
 ///    back on the lead's, which the rounding moved.
 ///
+/// **A chin with no crest of its own is anchored on its turn** (#541), where
+/// [`Skull::chin`] reads it (#487), and the pad gives it the forward-most point it
+/// lacked. Rolled seed 15 is that chin: its gnathion reads 65.6 mm under the
+/// joint, 0.9 mm over the anchor, where it read 66.0 before the shelf and the
+/// pad, and the pad's crest stands 13 mm over the anchor. That needs the front
+/// over the turn clear of the lead. With the submental construction still
+/// planing seed 15's front back toward the lead, the pad's rising flank leaned
+/// it past the lead, and the gnathion read 6.3 mm up the flank. Retired (#540),
+/// the front stands vertical over the turn.
+///
 /// The work reaches from two windows under the chin's turn as it stood (on a
 /// flat chin that is the facet's foot, well under the anchor) to where the pad
 /// has let go. It fades out off the midline between `PAD_FULL` and
@@ -2337,15 +2135,12 @@ pub fn shape_chin_pad(mesh: &mut PolyMesh, rig: &Rig) {
     // can leave a crest of the throat under the chin for a search from that
     // low to find. The turn under it, read the same way, is where the chin's
     // corner is: at the anchor on most chins, at a flat facet's foot on a few.
-    // A head with no crest gets no pad: its chin is read off the turn alone
-    // (#487), and there is no forward-most point over the turn to stand a pad
-    // on.
+    // A chin with no crest of its own is read off its turn alone (#487), and
+    // the turn is its anchor (#541).
     let Some(skull) = Skull::measure(mesh, rig) else {
         return;
     };
-    let Some((turn, anchor, ChinFrom::Crest)) =
-        chin_of(mesh, rig, head, skull.throat_and_crown().0)
-    else {
+    let Some((turn, anchor, _)) = chin_of(mesh, rig, head, skull.throat_and_crown().0) else {
         return;
     };
     let round = PAD_ROUND * radius;
@@ -3156,8 +2951,8 @@ mod tests {
         // another. [`refine_face`] selects on the unshaped mesh and every
         // feature is authored against a landmark measured on the shaped one, so
         // the two agree only if the shaping leaves the height axis alone. It
-        // does: [`reshape_to`] scales `x` and `z` and returns `local.y`, and
-        // `construct_submental` only ever pushes `z` back. Asserted rather than
+        // does: [`reshape_to`] scales `x` and `z` and returns `local.y`.
+        // Asserted rather than
         // read off the source, because a term added to that `y` would break
         // every band on the face silently and no other test looks at it.
         for seed in [7, 23, 42] {
@@ -3567,8 +3362,7 @@ mod tests {
         // shape on a person, and the exploration tail's caricatures are #79's
         // range work, not this guard's.
         for seed in [29i64, 43, 50, 57] {
-            let (mesh, measured, centre, radius) =
-                skull_of(seed, crate::FACE_REFINEMENT, Some(0.0));
+            let (mesh, measured, centre, radius) = built(seed, Some(0.0));
             let width = |y: f32| {
                 let axis = centre + Vec3::Y * y;
                 let reach = bisect(&mesh, axis, Vec3::Z)?;
@@ -3600,6 +3394,20 @@ mod tests {
             // Both bounds are the state, 0.78 a hair over the widest and 0.70 a
             // hair under the narrowest, and the target between them is life's
             // 0.73 to 0.76.
+            //
+            // **Read on the whole build since #540**, for the reason [`faced`]
+            // is (#515). The widths held still and the heights they are read
+            // at moved: [`Skull::gonion`] is a fixed share of [`Skull::chin`],
+            // and with the submental construction retired a head shaped and no
+            // more keeps an underside the crate never ships, on which
+            // `measure` found seed 43's chin 6.3 mm lower, 105.3 mm under the
+            // joint where it was 99.0. Read at its old gonion, each of the four
+            // kept its ratio to the fourth place; read at the new one, three
+            // crossed the floor: 0.711, 0.695, 0.696 and 0.682, from 0.712,
+            // 0.717, 0.716 and 0.701. Built, the four read 0.743, 0.745, 0.744
+            // and 0.728, the same before #540 as after: three inside life and
+            // seed 57 a hair under it. The bounds stay, now with room on both
+            // sides.
             assert!(
                 angle < cheek * 0.78,
                 "seed {seed}: the jaw did not narrow: {angle} of {cheek}"
@@ -4539,6 +4347,38 @@ mod tests {
         (mesh, measured, joint.position, joint.radius)
     }
 
+    /// The same on the whole build, not [`shape`] alone, for a test that reads
+    /// the head under its jaw (#540).
+    ///
+    /// Since the submental construction was retired, [`shape`] shapes the run
+    /// from the chin to the throat by its reshape alone, and the whole build
+    /// finishes it with the shelf ([`shape_submental`]) and the pad
+    /// ([`shape_chin_pad`]). A head shaped and no more carries an underside
+    /// the crate never ships, which is [`faced`]'s reason as well (#515). The
+    /// composites, and the breadth when one is given, are held neutral for the
+    /// reasons [`skull_of`] gives.
+    fn built(seed: i64, breadth: Option<f32>) -> (PolyMesh, Skull, Vec3, f32) {
+        let mut record = AvatarRecord::new("Skulled", Archetype::default());
+        record.reroll(seed);
+        record.composites = crate::Composites::default();
+        if let (Some(breadth), Archetype::Humanoid(params)) = (breadth, &mut record.archetype) {
+            params.head_breadth = breadth;
+            params.face_length = 0.0;
+        }
+        let skeleton = record.skeleton();
+        let rig = Rig::from_skeleton(&skeleton).expect("rigs");
+        let mesh = crate::build_body(
+            &skeleton,
+            &CageConfig::default(),
+            crate::BODY_SUBDIVISIONS,
+            &HeadTraits::of(&record.composites),
+        )
+        .expect("a body builds");
+        let measured = Skull::measure(&mesh, &rig).expect("a humanoid has a skull");
+        let joint = &rig.joints[measured.head];
+        (mesh, measured, joint.position, joint.radius)
+    }
+
     #[test]
     fn the_profile_agrees_with_the_surface_it_was_measured_from() {
         // The whole contract. Every figure below is millimetres, and every one
@@ -4589,8 +4429,9 @@ mod tests {
                 // `the_profile_agrees_over_its_whole_span` already records and
                 // tolerates 13.3 mm — and since #94 it is also running over a
                 // constructed cliff, which a band MAXIMUM describes badly by
-                // construction: `SUBMENTAL_SPEND` drops the surface 35 mm in one
-                // centimetre and a band spanning that reports its top.
+                // construction: the shelf's corner (`SHELF_SPEND`) drops the
+                // surface steeply under the chin, and a band spanning that
+                // reports its top.
                 //
                 // **So the floor above the chin goes back to −6.0, where it was
                 // before #94's last session moved it** (#94). That re-base was
@@ -4817,8 +4658,17 @@ mod tests {
         // 75.5; bisected onto the same tables, with the seam behind the head
         // gone and the one at the front blended, it rises 5.8 to 7.3 — the jaw's
         // own step down to the neck, around 125° — and turns 1.8 to 3.1.
+        //
+        // **On the whole build since #540**, which is what every caller of
+        // `surface_at` measures: an avatar measures its skull on the body it
+        // built. With the submental construction retired, a head shaped and no
+        // more keeps the underside its reshape leaves, and five of the six
+        // turned hardest just off the front of the chin, 8° to 10° round:
+        // 3.16 to 3.87, and seed 2 7.18 at 231 mm under its joint, on a chin
+        // no body ships. Built, the six rise 2.63 to 2.82 and turn 2.25 to
+        // 2.86, where before #540 they read 2.53 to 2.82 and 2.30 to 2.89.
         for seed in 0..6 {
-            let (_, skull, _, _) = skull(seed, 1);
+            let (_, skull, _, _) = built(seed, None);
             let (throat, crown) = skull.throat_and_crown();
             // **Below the crown's own cap band**, which is not noise: the top
             // band is closed with a quarter-circle to a point (#204) and a
@@ -6363,6 +6213,17 @@ fn chin_of(mesh: &PolyMesh, rig: &Rig, head: usize, throat: f32) -> Option<(f32,
     };
     let turn = turn_below(lead, top, floor)?;
     turns(reach, turn).then_some((turn, turn, ChinFrom::Turn))
+}
+
+/// The turn a chin with no crest of its own is read off (#541): [`chin_of`]
+/// over the window [`Skull::measure`] gives it. `None` for a chin read off a
+/// crest, and for a head with no chin.
+fn turn_of(mesh: &PolyMesh, rig: &Rig, head: usize) -> Option<f32> {
+    let skull = Skull::measure(mesh, rig)?;
+    match chin_of(mesh, rig, head, skull.throat_and_crown().0)? {
+        (turn, _, ChinFrom::Turn) => Some(turn),
+        _ => None,
+    }
 }
 
 /// What [`chin_of`] read a chin from (#487).

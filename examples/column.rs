@@ -503,13 +503,14 @@ fn built(record: &AvatarRecord, chin: Option<f32>) -> Option<(PolyMesh, Rig)> {
 ///
 /// # And the ramp was the submental CEILING, not `CHIN`'s tail
 ///
-/// Which this instrument also settled, by running with `SKIP_SUBMENTAL` set:
-/// seed 0 reads 82.7 mm at −20 unclamped and 73.5 shipped, so the construction
-/// is removing 9.2 mm there and the surface is AGAINST its chord. Lowering
-/// `CHIN` underneath a ceiling it is already touching moves nothing, which is
-/// why the same tail knot moved seed 0's −20 row by 2.7 mm and seed 12's by
-/// 22.9. `face::skull::SUBMENTAL_SPEND` gives that chord the reference's own shape, and
-/// the row then read +9.5, +6.9, +3.0 and −5.8.
+/// Which this instrument also settled, by running with the construction
+/// switched off (`SKIP_SUBMENTAL`, retired with it by #540): seed 0 read
+/// 82.7 mm at −20 unclamped and 73.5 shipped, so the construction was removing
+/// 9.2 mm there and the surface was AGAINST its chord. Lowering `CHIN`
+/// underneath a ceiling it is already touching moves nothing, which is why the
+/// same tail knot moved seed 0's −20 row by 2.7 mm and seed 12's by 22.9. The
+/// construction's spend (`SUBMENTAL_SPEND`) gave that chord the reference's own
+/// shape, and the row then read +9.5, +6.9, +3.0 and −5.8.
 ///
 /// # The reference no longer binds
 ///
@@ -529,6 +530,10 @@ fn built(record: &AvatarRecord, chin: Option<f32>) -> Option<(PolyMesh, Rig)> {
 ///
 /// The first centimetre under the chin gives up 24.9, 27.0, 22.2 and 23.1 mm
 /// there, the reference's 9.6: the shelf runs back from the turn.
+///
+/// Re-read with the submental construction retired (#540): every row stands
+/// within 0.2 mm of the table, and the first centimetre gives up 25.0, 27.1,
+/// 22.2 and 23.1 mm.
 ///
 /// # The calibration, said out loud
 ///
