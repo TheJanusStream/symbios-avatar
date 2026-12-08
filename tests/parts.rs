@@ -12,7 +12,7 @@
 //! a single body, and each time it came back somewhere else. A sweep is the only
 //! thing that settles it.
 
-use symbios_avatar::face::Skull;
+use symbios_avatar::face::{HeadTraits, Skull};
 use symbios_avatar::{
     Archetype, Avatar, AvatarConfig, AvatarRecord, PolyMesh, QuadrupedParams, Vec3, Zone,
 };
@@ -959,10 +959,25 @@ fn the_underside_of_the_jaw_does_not_bulge() {
     // (`face::skull::shape_submental`, `shape_chin_pad`), with #540's
     // construction retired. Seed 15 reads 0.000 proud and 0.328 behind, and
     // the other sixteen 0.332 (seed 9) to 0.444 (seed 7).
+    //
+    // **The floor gives way to fat, provisionally** (#526). Fat now reaches
+    // the underside of the chin (`face::skull`'s `SUBMENTAL_PAD`): a double
+    // chin, by design, and it fills the corner as the paragraph above says a
+    // double chin does, in proportion to the body's padding
+    // (`HeadTraits::padding`). Of the seventeen, the six that carry a padding
+    // past 0.1 lose 0.30 to 0.40 of the chord per unit of it (seeds 4 and 6
+    // carry next to none): seed 9, at 0.38, from 0.332 to 0.190, where the
+    // corner has opened into the straight run under a fat chin; seed 10 from
+    // 0.377 to 0.246, seed 16 from 0.398 to 0.263, seed 12 from 0.372 to
+    // 0.282 and seed 5 from 0.345 to 0.302. So the floor stands 0.45 lower per
+    // unit of padding, and on every body no fatter than the default it is
+    // 0.30 as it was. Fitted to the tree, not yet to an agreed shape: once the
+    // owner has judged the fat under the chin by render, it is fitted again.
     let mut population = Vec::new();
     for seed in 0..=SEEDS {
         let mut record = AvatarRecord::new("Jaw", Archetype::default());
         record.reroll(seed);
+        let padding = HeadTraits::of(&record.composites).padding;
         let avatar = Avatar::build_with(&record, &geometry_only()).expect("the body builds");
         let body = &avatar.parts.body;
         let Some(head) = avatar.rig.in_zone(Zone::Head).first().copied() else {
@@ -1011,7 +1026,7 @@ fn the_underside_of_the_jaw_does_not_bulge() {
         }
         let chord = (chin_y - throat_y).hypot(chin_z - throat_z) * 1000.0;
         if chord > f32::EPSILON {
-            population.push((seed, proud / chord, behind / chord));
+            population.push((seed, proud / chord, behind / chord, padding));
         }
     }
 
@@ -1022,23 +1037,24 @@ fn the_underside_of_the_jaw_does_not_bulge() {
     assert!(!population.is_empty(), "no seed built a jaw to measure");
     let report = population
         .iter()
-        .map(|(seed, proud, behind)| format!("{seed}: {proud:.3}/{behind:.3}"))
+        .map(|(seed, proud, behind, _)| format!("{seed}: {proud:.3}/{behind:.3}"))
         .collect::<Vec<_>>()
         .join("  ");
     println!("the jaw's bulge/hollow, per seed: {report}");
-    for (seed, proud, behind) in &population {
+    for (seed, proud, behind, padding) in &population {
         assert!(
             *proud < 0.010,
             "seed {seed}: the underside of the jaw stands {proud:.3} of its own \
              chin-to-throat chord forward of that chord, where the shelf under the chin \
              stands behind it at every step: a lump. All seventeen, bulge/hollow: {report}"
         );
+        let floor = 0.30 - 0.45 * padding;
         assert!(
-            *behind > 0.30,
+            *behind > floor,
             "seed {seed}: the run under the jaw reaches only {behind:.3} of its own \
-             chin-to-throat chord behind that chord, where the shelf and the corner under \
-             the chin reach 0.33 or more and the ramp before them 0.25 at most. All \
-             seventeen, bulge/hollow: {report}"
+             chin-to-throat chord behind that chord, under its floor of {floor:.3} ({padding:.2} \
+             of padding), where the shelf and the corner under the chin reach 0.33 or more \
+             and the ramp before them 0.25 at most. All seventeen, bulge/hollow: {report}"
         );
     }
 }

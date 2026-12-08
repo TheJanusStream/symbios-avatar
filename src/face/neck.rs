@@ -42,6 +42,7 @@
 //! result.
 
 use crate::mesh::PolyMesh;
+use crate::plan::derive::humanoid::NECK_FAT;
 use crate::rig::Rig;
 use crate::{Vec3, Zone};
 
@@ -116,6 +117,11 @@ const SKULL_OF_NODE: f32 = 0.781;
 /// from a girdle grown by 1.39, which is every mass-2 body measured. Of those
 /// only the masculine corner at femininity −1.5 stands wider at its waist than
 /// its skull, 75.8 mm against 72.3, and is narrowed, by 4.5%.
+///
+/// **Wider on a fat body** (#526). The cap grows by `1 + NECK_FAT * padding`
+/// ([`NECK_FAT`], [`HeadTraits::padding`]), as the plan's neck radius does, so
+/// a fat neck may stand wider than its bare skull, under a jaw that fattens
+/// with it. On a body no fatter than the default it is one skull.
 ///
 /// Provenance: **derived**: the cap is a column no wider than its skull, and
 /// the growth is the plan's own girdle factor.
@@ -719,10 +725,11 @@ pub fn shape(mesh: &mut PolyMesh, rig: &Rig, traits: &HeadTraits) {
     let mine = owned(mesh, rig);
     // What the skull alone allows, and what the shoulders let the column keep
     // on top of it (#520): the skull's share grown by the girdle's own growth,
-    // never less than the skull's share and never wider than the skull. See
-    // `NECK_CAP`.
+    // never less than the skull's share and never wider than the skull, or on
+    // a fat body than the skull grown by its fat (#526). See `NECK_CAP`.
     let held = NECK_SKULL * SKULL_OF_NODE * radius;
-    let want = (NECK_SKULL * traits.bulk.max(1.0)).min(NECK_CAP) * SKULL_OF_NODE * radius;
+    let cap = NECK_CAP * (1.0 + NECK_FAT * traits.padding);
+    let want = (NECK_SKULL * traits.bulk.max(1.0)).min(cap) * SKULL_OF_NODE * radius;
     let run = bottom - top;
 
     // **How much this column has to come in, as ONE number** (#176). The first

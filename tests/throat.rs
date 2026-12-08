@@ -20,7 +20,8 @@
 //! tilted root, the trapezius and the neck's girth by render, and checked
 //! against the tree before that milestone (c98467f) the same way.
 
-use symbios_avatar::{Archetype, Avatar, AvatarRecord, Vec3, Zone};
+use symbios_avatar::face::{HeadTraits, Skull};
+use symbios_avatar::{Archetype, Avatar, AvatarRecord, Limb, Vec3, Zone};
 
 /// The frame axis's four stations, and the body that caught the nape.
 ///
@@ -359,5 +360,230 @@ impl Junction {
             lean,
             slope,
         })
+    }
+}
+
+// ------------------------------------------------------------------------
+// Body fat on the jaw, under the chin and on the neck (#526).
+// ------------------------------------------------------------------------
+
+/// A body at `mass` and `body_fat`, every other composite the default's.
+fn of_build(mass: f32, body_fat: f32) -> Avatar {
+    let mut record = AvatarRecord::new("Fat", Archetype::default());
+    record.composites.mass = mass;
+    record.composites.body_fat = body_fat;
+    record.composites.sanitize();
+    record.sanitize();
+    Avatar::build_for_shape(&record).expect("a biped builds")
+}
+
+/// How far a ray from `from` along `along` runs inside the body, up to 0.4 m.
+fn run_inside(avatar: &Avatar, from: Vec3, along: Vec3) -> f32 {
+    let (mut inside, mut outside) = (0.0f32, 0.40f32);
+    for _ in 0..18 {
+        let middle = 0.5 * (inside + outside);
+        if avatar.parts.body.contains(from + along * middle) {
+            inside = middle;
+        } else {
+            outside = middle;
+        }
+    }
+    inside
+}
+
+/// The perimeter of the convex hull of `points` (Andrew's monotone chain).
+fn hull_perimeter(mut points: Vec<(f32, f32)>) -> f32 {
+    points.sort_by(|a, b| a.0.total_cmp(&b.0).then(a.1.total_cmp(&b.1)));
+    let cross = |o: (f32, f32), a: (f32, f32), b: (f32, f32)| {
+        (a.0 - o.0) * (b.1 - o.1) - (a.1 - o.1) * (b.0 - o.0)
+    };
+    let mut hull: Vec<(f32, f32)> = Vec::new();
+    for pass in [false, true] {
+        let start = hull.len();
+        let ordered: Vec<(f32, f32)> = if pass {
+            points.iter().rev().copied().collect()
+        } else {
+            points.clone()
+        };
+        for p in ordered {
+            while hull.len() >= start + 2
+                && cross(hull[hull.len() - 2], hull[hull.len() - 1], p) <= 0.0
+            {
+                hull.pop();
+            }
+            hull.push(p);
+        }
+        hull.pop();
+    }
+    let n = hull.len();
+    (0..n)
+        .map(|i| {
+            let (a, b) = (hull[i], hull[(i + 1) % n]);
+            ((a.0 - b.0).powi(2) + (a.1 - b.1).powi(2)).sqrt()
+        })
+        .sum()
+}
+
+/// Review 512's ruler, as the plan's `NECK_FOLLOW` names it: the neck's
+/// narrowest girth, the convex hull of a level cut from the chin down to the
+/// girdle's crown, over twice the arm joint's reach plus its radius. Returns
+/// the girth and the ratio.
+fn neck_over_shoulders(avatar: &Avatar) -> (f32, f32) {
+    let (body, rig) = (&avatar.parts.body, &avatar.rig);
+    let skull = Skull::measure(body, rig).expect("a skull");
+    let head = *rig.in_zone(Zone::Head).first().expect("a head");
+    let at = rig.joints[head].position;
+    let neck = *rig.in_zone(Zone::Neck).first().expect("a neck");
+    let girdle = rig.joints[neck].parent.expect("a girdle");
+    let bottom = rig.joints[girdle].position.y + rig.joints[girdle].radius;
+    let mut narrowest = f32::MAX;
+    let mut y = at.y + skull.chin();
+    while y > bottom {
+        let axis = Vec3::new(at.x, y, at.z);
+        let (ahead, behind) = (
+            run_inside(avatar, axis, Vec3::Z),
+            run_inside(avatar, axis, -Vec3::Z),
+        );
+        let centre = Vec3::new(at.x, y, at.z + 0.5 * (ahead - behind));
+        let rim = (0..96)
+            .map(|k| {
+                let angle = k as f32 * std::f32::consts::TAU / 96.0;
+                let dir = Vec3::new(angle.sin(), 0.0, angle.cos());
+                let r = run_inside(avatar, centre, dir);
+                (centre.x + dir.x * r, centre.z + dir.z * r)
+            })
+            .collect();
+        narrowest = narrowest.min(hull_perimeter(rim));
+        y -= 0.0025;
+    }
+    let arm = &rig.joints[rig.limb_chain(Limb::ForeLeft).expect("an arm")[0]];
+    let shoulders = 2.0 * ((arm.position.x - at.x).abs() + arm.radius);
+    (narrowest, narrowest / shoulders)
+}
+
+/// How far ahead of the head joint the midline's skin stands, at each of
+/// `below` under the chin.
+fn under_chin(avatar: &Avatar, below: &[f32]) -> Vec<f32> {
+    let (body, rig) = (&avatar.parts.body, &avatar.rig);
+    let skull = Skull::measure(body, rig).expect("a skull");
+    let head = *rig.in_zone(Zone::Head).first().expect("a head");
+    let at = rig.joints[head].position;
+    below
+        .iter()
+        .map(|below| {
+            let from = Vec3::new(at.x, at.y + skull.chin() - below, at.z);
+            run_inside(avatar, from, Vec3::Z)
+        })
+        .collect()
+}
+
+#[test]
+fn a_body_no_fatter_than_the_default_carries_no_padding() {
+    // #526's contract: the fat the head and the neck read is nothing on a body
+    // no fatter than the default, at any mass, so every such body builds as it
+    // did before, and something on every fatter body.
+    for mass in [-1.0f32, 0.0, 1.0, 2.0, 3.0] {
+        for femininity in [-1.5f32, 0.0, 1.5] {
+            for (body_fat, fatter) in [
+                (None, false),
+                (Some(0.02f32), false),
+                (Some(0.08), false),
+                (Some(0.30), true),
+                (Some(0.60), true),
+            ] {
+                let mut record = AvatarRecord::new("Padding", Archetype::default());
+                record.composites.mass = mass;
+                record.composites.femininity = femininity;
+                if let Some(body_fat) = body_fat {
+                    record.composites.body_fat = body_fat;
+                }
+                record.composites.sanitize();
+                let padding = HeadTraits::of(&record.composites).padding;
+                let named = format!(
+                    "mass {mass:+.1}, femininity {femininity:+.1}, body fat {:.2}",
+                    record.composites.body_fat
+                );
+                if fatter {
+                    assert!(
+                        padding > 0.0,
+                        "{named}: no padding on a body fatter than the default"
+                    );
+                } else {
+                    assert!(
+                        padding == 0.0,
+                        "{named}: {padding} of padding on a body no fatter than the default"
+                    );
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn fat_keeps_the_neck_its_share_of_the_shoulders() {
+    // #526. Review 512 reads ANSUR II's men at 0.77 to 0.78 of neck girth over
+    // shoulder breadth in every build group, and #520 grew the neck with the
+    // girdle, whose factor is a quarter fat. Past the default body fat the
+    // shoulders went on growing and the neck did not, so from 22% fat to 40%
+    // the ratio fell at every mass, 0.741 to 0.732 at mass 0, 0.697 to 0.654
+    // at mass 1 and 0.682 to 0.598 at mass 2, where the fatter neck was the
+    // thinner one, 500 mm round against 530. With the neck's own fat
+    // (`NECK_FAT` in the plan) the 40%-fat bodies read 0.786, 0.764 and 0.726,
+    // 427, 514 and 607 mm round.
+    //
+    // A floor only: the neck's share may not fall as fat rises. A ceiling
+    // waits for the shape the owner agrees, as #524 fitted the milestone's.
+    for mass in [0.0f32, 1.0, 2.0] {
+        let (girth, ratio) = neck_over_shoulders(&of_build(mass, 0.22));
+        let (fat_girth, fat_ratio) = neck_over_shoulders(&of_build(mass, 0.40));
+        let read = format!(
+            "22% fat {:.0} mm round, {ratio:.3} of the shoulders; 40% fat {:.0} mm, {fat_ratio:.3}",
+            girth * 1000.0,
+            fat_girth * 1000.0
+        );
+        println!("mass {mass:+.0}: {read}");
+        assert!(
+            fat_ratio >= ratio,
+            "mass {mass:+.0}: the neck's share of the shoulders falls with fat ({read}): the \
+             shoulders carry fat the neck does not"
+        );
+    }
+}
+
+#[test]
+fn the_heavy_and_the_lean_muscular_builds_part_under_the_chin() {
+    // #526 (review 512, the critic): the heavy and the lean muscular builds
+    // shared one line under the chin. The shelf is cut in the head's own
+    // terms and the head does not grow with fat, so at 8% and 40% fat the
+    // midline's skin stood within 1.3 to 2.6 mm of the same place 20 to 50 mm
+    // under the chin at mass 1, and 1.7 to 3.9 at mass 2. With the fat under
+    // the chin (`SUBMENTAL_PAD` in `face::skull`) the heavy body stands 11.3,
+    // 10.6, 7.3 and 4.1 mm forward of the lean one at mass 1, and 15.2, 14.2,
+    // 10.5 and 6.7 at mass 2.
+    //
+    // Bound at 20 and 30 mm, where the shelf turns into the throat: 6 mm,
+    // over twice the most the shared line read and under the least the pad
+    // gives there.
+    let below = [0.02f32, 0.03, 0.04, 0.05];
+    for mass in [1.0f32, 2.0] {
+        let lean = under_chin(&of_build(mass, 0.08), &below);
+        let heavy = under_chin(&of_build(mass, 0.40), &below);
+        let gaps: Vec<f32> = heavy.iter().zip(&lean).map(|(h, l)| h - l).collect();
+        let read = gaps
+            .iter()
+            .map(|gap| format!("{:.1}", gap * 1000.0))
+            .collect::<Vec<_>>()
+            .join(" / ");
+        println!("mass {mass:+.0}: the 40%-fat body stands {read} mm ahead of the 8%-fat one");
+        for (gap, below) in gaps.iter().zip(below).take(2) {
+            assert!(
+                *gap > 0.006,
+                "mass {mass:+.0}: {:.0} mm under the chin the 40%-fat body stands only {:.1} mm \
+                 ahead of the 8%-fat one ({read} mm at 20, 30, 40 and 50 mm): the heavy and the \
+                 lean muscular builds share one line under the chin",
+                below * 1000.0,
+                gap * 1000.0
+            );
+        }
     }
 }

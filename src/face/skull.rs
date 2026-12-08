@@ -34,7 +34,7 @@ use glam::Vec3;
 
 use super::{smooth, step};
 use crate::mesh::PolyMesh;
-use crate::plan::derive::humanoid::{frame, girdle_growth};
+use crate::plan::derive::humanoid::{fat_padding, frame, girdle_growth};
 use crate::plan::{Composites, DEFAULT_BODY_FAT, Zone};
 use crate::rig::Rig;
 
@@ -578,6 +578,17 @@ const JAW_DEPTH: f32 = 0.25;
 /// Provenance: **tuned by render**.
 const JAW_RELEASE: f32 = 0.85;
 
+/// The padding ([`HeadTraits::padding`]) at which the hollow under the jaw's
+/// border is gone (#526).
+///
+/// [`jaw`] draws in its full depth on a body no fatter than the default and
+/// none from this padding on, so a fat jaw runs into the neck without the
+/// corner a lean one turns. The 40%-fat bodies keep 0.41 of the hollow at
+/// mass 0, 0.27 at mass 1 and 0.09 at mass 2.
+///
+/// Provenance: **tuned by render** (#526), with [`SUBMENTAL_PAD`].
+const JAW_FAT: f32 = 0.5;
+
 /// Where the head's surface runs into the neck's, in skull radii.
 ///
 /// Every profile below the joint has to reach identity here, because [`shape`]
@@ -957,6 +968,27 @@ pub struct HeadTraits {
     ///
     /// Provenance: **derived** from the plan's girth exponents.
     pub bulk: f32,
+    /// How much fat the body carries over the default's (#526): a pure fat
+    /// site's growth less a lean site's, both to the 0.55 the girdle grows by.
+    ///
+    /// Nothing at the default body fat or leaner, at any mass. At 40% fat it
+    /// is 0.30 at mass 0, 0.37 at mass 1 and 0.46 at mass 2; at the slider's
+    /// corner, 60% fat at mass 3, 1.10.
+    ///
+    /// **Over a lean site of the same body, so mass alone never reads as
+    /// fat.** Read over the neutral body, the mass-2 body at the default fat
+    /// would carry 0.55 and lose the jaw and chin of its heroic build
+    /// ([`Self::heroic`]), and the lean muscular mass-2 body 0.10.
+    ///
+    /// Fat reaches the jaw, which broadens ([`Self::jaw_breadth`]) and loses
+    /// the hollow under its border; the underside of the chin, whose skin
+    /// [`shape_submental`] carries forward; and the neck, whose carve
+    /// ([`super::neck::shape`]) may let the column stand wider than the skull,
+    /// as the plan's neck radius grows with the same padding.
+    ///
+    /// Provenance: **derived** from the plan's girth budgets, read off the
+    /// same function as the plan's neck radius.
+    pub padding: f32,
 }
 
 impl Default for HeadTraits {
@@ -975,6 +1007,7 @@ impl Default for HeadTraits {
             brawn: 1.0,
             heroic: 0.0,
             bulk: 1.0,
+            padding: 0.0,
         }
     }
 }
@@ -1002,6 +1035,16 @@ const GIRDLE_LEAN: f32 = 0.55;
 /// Provenance: **tuned by render** (#519), on the mass-2 body at 0.40.
 const HEROIC_FAT: f32 = 0.45;
 
+/// How much broader the jaw stands per unit of [`HeadTraits::padding`]
+/// (#526): added to [`HeadTraits::jaw_breadth`], a factor near one, so fat
+/// fills out the lower face as the jowls do. 6% broader at mass 2 and 40%
+/// fat, where the frame axis spans 9% either side of one and age adds 4% at
+/// eighty, and 14% at the slider's corner.
+///
+/// Provenance: **tuned by render** (#526), in the front and three-quarter
+/// views of the 40%-fat bodies at masses 0 to 2.
+const JOWL_FAT: f32 = 0.13;
+
 impl HeadTraits {
     /// Resolves the profiles' parameters for one body.
     #[must_use]
@@ -1019,14 +1062,16 @@ impl HeadTraits {
         // shape axis. So the head's age terms are bounded by construction and
         // the neutral head is still the head that was already built.
         let ageing = composites.ageing();
+        let padding = fat_padding(composites);
         Self {
             // Jowling, at rather less than the sex difference beside it. The
             // frame term spans ±9% about one and this adds 4% at eighty:
             // enough to lose the straight line of a young jaw, not enough to
             // read as the wide masculine mandible it shares a multiplier with.
             // Sized by render, because there is nothing to measure it against —
-            // neither mannequin is old.
-            jaw_breadth: frame(femininity, 0.708, 0.594) + 0.04 * ageing,
+            // neither mannequin is old. And the jowls of fat (#526); see
+            // `JOWL_FAT`.
+            jaw_breadth: frame(femininity, 0.708, 0.594) + 0.04 * ageing + JOWL_FAT * padding,
             // ±12% about the neutral chin, against the ±34% the references
             // themselves asked for. See the field.
             chin: 1.0 + 0.12 * -femininity,
@@ -1071,6 +1116,8 @@ impl HeadTraits {
                 * step(HEROIC_FAT, DEFAULT_BODY_FAT, composites.body_fat),
             // See the field.
             bulk: girdle_growth(composites),
+            // See the field.
+            padding,
         }
     }
 
@@ -1775,6 +1822,62 @@ const SHELF_FAIR_ARRIVE: f32 = 0.015;
 /// the cut's own fade is faired too.
 const SHELF_FAIR_WIDER: f32 = 0.05;
 
+/// How far the fat under the chin carries the skin forward, in head radii per
+/// unit of [`HeadTraits::padding`] (#526).
+///
+/// **The heavy and the lean muscular builds shared one line under the chin**
+/// (review 512). The shelf is cut in the head's own terms ([`SHELF_SPEND`]),
+/// and the head does not grow with fat, so at mass 2 the 40%-fat body's
+/// midline stood within 1.7 to 3.9 mm of the 8%-fat body's from 20 to 50 mm
+/// under the chin. A submental fat pad fills the hollow behind the chin and
+/// runs on down the front of the neck, so once the shelf is cut the skin over
+/// its run, and on below [`JUNCTION`], is carried forward by this share of
+/// the head's radius: laid out along the run by [`SUBMENTAL_PAD_RUN`], faded
+/// off the midline as the cut is, and faired with the shelf. Read on the
+/// midline 20 and 30 mm under the chin, where the shelf turns into the
+/// throat, the 40%-fat mass-2 body now stands 15.2 and 14.2 mm forward of
+/// the 8%-fat one, where it stood 2.4 and 1.7, and at mass 1 11.3 and 10.6
+/// mm, where it stood 1.3 and 1.7 (`tests/throat.rs`).
+///
+/// **Carried forward, the shelf left as it is.** Flattening the shelf's
+/// spend toward a straight run instead, the classic obtuse line under a fat
+/// chin, cut less and so left the uncut surface standing behind the chin's
+/// crest, a nick in the normal pass on the 40%-fat mass-1 body.
+///
+/// Provenance: **tuned by render** (#526), on the 40%-fat bodies at masses 0
+/// to 2 and the 60%-fat ones at masses 0 and 3, in profile, in the normal
+/// pass and in three-quarter view.
+const SUBMENTAL_PAD: f32 = 0.30;
+
+/// The padding past which the pad under the chin grows no further (#526).
+///
+/// The slider's fattest corner, mass 3 at 60% fat, reads 1.10, and laid from
+/// the chin's crest the whole pad, a third of a head radius, carried the skin
+/// past the chin: a wedge stood under the lower lip, in profile and in
+/// three-quarter view. Capped here and begun behind the chin
+/// ([`SUBMENTAL_PAD_RUN`]), it is 0.18 head radii there and the chin keeps its
+/// front. The 40%-fat bodies at masses 0 to 2 read 0.30 to 0.46 and are under
+/// it.
+///
+/// Provenance: **tuned by render** (#526), on that corner.
+const SUBMENTAL_PAD_CAP: f32 = 0.6;
+
+/// Where the pad under the chin begins, is whole, begins to let go and is
+/// gone, as shares of the shelf's run from the chin's crest down to
+/// [`JUNCTION`] (#526).
+///
+/// **It begins behind the chin** (0.12), while [`SHELF_SPEND`] still has the
+/// chin's front standing, because the pad carries the skin forward: laid
+/// from the crest, it carried the chin forward with it. It is whole (0.37)
+/// just past the shelf's corner, at a third of the run, so the corner is what
+/// moves. It holds to 0.70, then eases out to nothing 0.60 of a run below the
+/// junction (1.60), on the neck's skin as well as the head's: laid on the
+/// head's skin alone it stopped at the junction, in a fold across the throat,
+/// clearest on the 40%-fat mass-1 body.
+///
+/// Provenance: **tuned by render** (#526).
+const SUBMENTAL_PAD_RUN: [f32; 4] = [0.12, 0.37, 0.70, 1.60];
+
 /// Cuts the shelf under the chin, and its corner into the throat, on the
 /// finished column (#514).
 ///
@@ -1815,10 +1918,16 @@ const SHELF_FAIR_WIDER: f32 = 0.05;
 /// first 200 rolled seeds and in the first 40 at femininity 1 and 1.8, and none
 /// at -2.
 ///
+/// **And the fat under the chin** (#526). Once the shelf is cut, a body fatter
+/// than the default has the skin over the shelf's run, and on below it down
+/// the throat, carried forward by `SUBMENTAL_PAD` of its
+/// [`HeadTraits::padding`], before the shelf is faired. On a body no fatter
+/// than the default it moves nothing.
+///
 /// Does nothing to a head that is not a person's, nor to one with no chin to
 /// read. Moves vertices without adding any: its rows are the eleventh
 /// `FACE_PASSES` region's.
-pub fn shape_submental(mesh: &mut PolyMesh, rig: &Rig) {
+pub fn shape_submental(mesh: &mut PolyMesh, rig: &Rig, traits: &HeadTraits) {
     if !rig.anatomy.human_head() {
         return;
     }
@@ -1926,6 +2035,27 @@ pub fn shape_submental(mesh: &mut PolyMesh, rig: &Rig) {
             // Faded at the bottom as the ceiling is, so the cut meets the
             // throat with no step.
             point.z -= excess * smooth((1.0 - t) / 0.12) * fade(across);
+        }
+    }
+    // The fat under the chin (#526): the skin over the run, and on below the
+    // junction into the throat whoever owns it, carried forward. See
+    // `SUBMENTAL_PAD`.
+    let amount = SUBMENTAL_PAD * traits.padding.min(SUBMENTAL_PAD_CAP) * radius;
+    if amount > 0.0 {
+        let [begins, whole, holds, gone] = SUBMENTAL_PAD_RUN;
+        for point in &mut mesh.positions {
+            let local = *point - centre;
+            let height = local.y / (stretch * radius);
+            let across = local.x.abs();
+            if height >= crest_at || local.z <= 0.0 || across >= out * radius {
+                continue;
+            }
+            let t = (crest_at - height) / run;
+            if t >= gone {
+                continue;
+            }
+            let pad = smooth((t - begins) / (whole - begins)) * smooth((gone - t) / (gone - holds));
+            point.z += amount * pad * fade(across);
         }
     }
 
@@ -2654,7 +2784,9 @@ fn jaw(height: f32, facing: f32, side: f32, traits: &HeadTraits) -> f32 {
     }
     let room = (border - JUNCTION).max(f32::EPSILON);
     let along = under / room;
-    JAW_DEPTH * window * smooth(under / JAW_RISE) * smooth((1.0 - along) / JAW_RELEASE)
+    // Filled in by fat (#526); see `JAW_FAT`.
+    let lean = (1.0 - traits.padding / JAW_FAT).max(0.0);
+    JAW_DEPTH * window * smooth(under / JAW_RISE) * smooth((1.0 - along) / JAW_RELEASE) * lean
 }
 
 /// How much of [`jaw`]'s hollow an azimuth admits, `0..1`: nothing on the

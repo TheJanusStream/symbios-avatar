@@ -1319,6 +1319,14 @@ fn fingerprinted_bodies() -> Vec<(String, Skeleton)> {
 /// after: a little more neck, the trapezius's junction as it was or smoother.
 /// Every other row held; the corners set their sliders on neutral
 /// composites, so their girdles have not grown.
+///
+/// **Humanoid seeds 4, 5 and 6 re-pinned for #526** (2026-12-08): rolls
+/// fatter than the default, so fat now reaches their jaw, the underside of
+/// their chin and their neck. Judged on `--close throat` renders before and
+/// after, in the normal pass and bare: seed 5, at 28% fat, has a fuller
+/// underside to its chin and a softer corner into the throat; seeds 4 and 6,
+/// at 22.1% and 22.9%, move by too little to see. Every other row held: the
+/// defaults, the frame, age and corner rows sit at the default body fat.
 const FINGERPRINTS: [(&str, u64); 28] = [
     ("humanoid default", 0x9173c75bf766fde2),
     ("quadruped default", 0xa5a2688192fb3fde),
@@ -1340,11 +1348,11 @@ const FINGERPRINTS: [(&str, u64); 28] = [
     ("quadruped seed 2", 0xe5b1607b0b6ddc6f),
     ("humanoid seed 3", 0xc6c196fa9d504a8c),
     ("quadruped seed 3", 0x0933948dfc07bd04),
-    ("humanoid seed 4", 0x59ea3ee634876f1f),
+    ("humanoid seed 4", 0x07b0d7d7fd4d95c3),
     ("quadruped seed 4", 0xeafd9d43ea2f28ff),
-    ("humanoid seed 5", 0x5e742f82259d8038),
+    ("humanoid seed 5", 0xbd0487ae5963686a),
     ("quadruped seed 5", 0x30fed88f09248dc2),
-    ("humanoid seed 6", 0xdc8205fe405b9c7e),
+    ("humanoid seed 6", 0x524b81f3582d501f),
     ("quadruped seed 6", 0x430ab38008d0d025),
     ("humanoid seed 7", 0x3c7db13306e58db3),
     ("quadruped seed 7", 0xf0878d211abdca21),

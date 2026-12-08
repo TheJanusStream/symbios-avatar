@@ -371,7 +371,7 @@ pub(crate) fn build_body_pushed(
         // After the fairing because the fairing refills any corner cut before
         // it, and after the narrowing because the shelf's throat end is the
         // narrowed throat's reach. See `face::skull::shape_submental`.
-        face::shape_submental(&mut mesh, &rig);
+        face::shape_submental(&mut mesh, &rig, traits);
         // And the chin's turn and its front pad above it (#515), after the
         // shelf, so nothing smooths them away. See `face::skull::shape_chin_pad`.
         face::shape_chin_pad(&mut mesh, &rig);

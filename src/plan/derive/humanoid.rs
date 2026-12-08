@@ -486,8 +486,9 @@ const NECK_BACK: f32 = 0.35;
 /// the other way). At the half the throats read as before, judged in the
 /// three-quarter, side and throat views on ten bodies with mass.
 ///
-/// The fat corners stay short (mass 1 at 40% fat 0.69, mass 2 at 40% fat
-/// 0.63): their shoulders carry fat their necks do not, which is #526's.
+/// The fat corners stayed short (mass 1 at 40% fat 0.69, mass 2 at 40% fat
+/// 0.63): their shoulders carried fat their necks did not. [`NECK_FAT`] gives
+/// the neck fat of its own (#526).
 ///
 /// Provenance: **derived** from the girdle's factor, the power **tuned by
 /// render** (#520).
@@ -512,6 +513,43 @@ const NECK_FOLLOW: f32 = 0.5;
 /// over a head of size 0 and about a third more, a margin chosen rather than
 /// measured.
 const NECK_FOLLOW_HEAD: f32 = 1.5;
+
+/// How much the neck grows with the body's fat: the plan's neck radius, and
+/// the width `face::neck`'s carve lets the column keep over its skull, both
+/// grow by `1 + NECK_FAT * padding`, the padding being [`fat_padding`]'s
+/// (#526).
+///
+/// **The neck had no fat of its own.** [`NECK_FOLLOW`] grows it with the
+/// girdle, whose factor is a quarter fat, and past the default body fat the
+/// shoulders went on growing and the neck did not. At mass 2 the 40%-fat
+/// body's neck was even the thinner one, 500 mm round at its narrowest
+/// against the 22%-fat body's 530, and 25 mm narrower across just under the
+/// jaw. Read on [`NECK_FOLLOW`]'s ruler, the 40%-fat bodies' necks over their
+/// shoulders go from 0.73, 0.65 and 0.60 at masses 0, 1 and 2 to 0.79, 0.76
+/// and 0.73, where the default body reads 0.74, and the 60%-fat mass-3
+/// body's from 0.51 to 0.66. Their narrowest girths go from 397 to 427 mm,
+/// 440 to 514 and 500 to 607, and at mass 3 from 559 to 726. That ruler, read
+/// again here (`tests/throat.rs`), reads the tree before this 0.03 to 0.05
+/// under the figures [`NECK_FOLLOW`] quotes, which could not be reproduced, so
+/// these readings are compared with each other only. The pad under the chin
+/// (`face::skull`'s `SUBMENTAL_PAD`) is part of them: on the two fattest
+/// bodies the narrowest cut rises into it, 15 mm higher than it was.
+///
+/// **The radius and the carve's cap, not the carve's aim.** The carve narrows
+/// the column to the skull's share grown by the girdle
+/// ([`crate::face::HeadTraits::bulk`]), which binds on the slight bodies:
+/// grown there too, at under half this factor and a third of the pad, the
+/// 40%-fat mass-0 body's neck read 0.81 of its shoulders. On the heavy bodies
+/// the carve binds only at its cap, one skull wide, and the fat column may
+/// outgrow that by the same factor. The radius stops at [`NECK_FOLLOW_HEAD`]
+/// head radii, as the shoulders' share does.
+///
+/// At the default body fat and leaner the padding is nothing, so every such
+/// body is unchanged.
+///
+/// Provenance: **tuned by render** (#526), on the 40%-fat bodies at masses 0
+/// to 2 and the 60%-fat ones at masses 0 and 3; the ruler read afterwards.
+pub(crate) const NECK_FAT: f32 = 0.75;
 
 /// Where the crown node sits above the head joint, in head radii.
 ///
@@ -1303,6 +1341,29 @@ pub(crate) fn girdle_growth(composites: &Composites) -> f32 {
     Girth::of(composites, body_femininity(composites)).at(0.55, 0.55, 0.25)
 }
 
+/// How much fat the body carries over the default's, as the neck and the head
+/// read it (#526): a pure fat site's growth less a lean site's, both to the
+/// 0.55 the girdle grows by.
+///
+/// Nothing at the default body fat or leaner, at any mass, because there the
+/// plan's fat budget is its lean budget or less. At 40% fat it is 0.30 at
+/// mass 0, 0.37 at mass 1 and 0.46 at mass 2; at the slider's corner, 60% fat
+/// at mass 3, 1.10.
+///
+/// **Over a lean site of the same body, not over the neutral body**, so mass
+/// alone never reads as fat. Read over the neutral body, the mass-2 body at
+/// the default fat would carry 0.55 and lose the jaw and chin of its heroic
+/// build (the owner's decision on review 512, see
+/// [`crate::face::HeadTraits::heroic`]), and the lean muscular mass-2 body
+/// 0.10.
+///
+/// The plan's neck radius reads it through [`NECK_FAT`], and the head as
+/// [`crate::face::HeadTraits::padding`].
+pub(crate) fn fat_padding(composites: &Composites) -> f32 {
+    let girth = Girth::of(composites, body_femininity(composites));
+    (girth.at(0.55, 0.55, 1.0) - girth.at(0.55, 0.55, 0.0)).max(0.0)
+}
+
 /// The frame axis as the body reads it: the record's femininity, saturated at
 /// −1.25 and +2.85. Why those two walls, and why on this reading rather than
 /// on the axis, is written where [`Dimensions::of`] takes it.
@@ -1690,6 +1751,11 @@ impl Dimensions {
         let neck_r = neck_soft.max(
             (h * 0.040 * ribcage.powf(NECK_FOLLOW) * frame(femininity, 0.05387, 0.04411))
                 .min(NECK_FOLLOW_HEAD * head_r),
+        );
+        // And the neck's own fat (#526), on a body fatter than the default
+        // only, and never past the same bound. See `NECK_FAT`.
+        let neck_r = neck_r.max(
+            (neck_r * (1.0 + NECK_FAT * fat_padding(composites))).min(NECK_FOLLOW_HEAD * head_r),
         );
 
         // Provenance: **unsourced**, from the very first commit. Compare
