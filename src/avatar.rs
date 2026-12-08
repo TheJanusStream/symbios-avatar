@@ -2438,6 +2438,87 @@ mod tests {
     }
 
     #[test]
+    fn an_open_jaw_folds_no_skin_under_it() {
+        // #528's plank. The lower-jaw region let go at the larynx line all
+        // round, so the jaw held the neck's sides under the angle as fully as
+        // the chin, and everything the jaw holds below its hinge swings back
+        // as it opens: at 20 degrees the neck's sides under the angle moved
+        // back 10 to 19 mm against a column that stayed, and stood out as
+        // fins. Counted as faces between the neck joint and the head joint
+        // whose normal turns past 90 degrees from rest, outside the mouth's
+        // own window (the lips, the skin under the opening that the slit's
+        // fields own, and the pocket): 16 to 24 on these bodies before #528,
+        // none since. `face::skull::mandible_hold` has the region and why it
+        // lets go where it does.
+        for (label, avatar) in open_mouths() {
+            let mouth = avatar
+                .parts
+                .mouth
+                .as_ref()
+                .unwrap_or_else(|| panic!("{label}: no mouth was cut"));
+            let rig = &avatar.rig;
+            let body = &avatar.parts.body;
+            let head = *rig.in_zone(Zone::Head).first().expect("a head");
+            let neck = rig.joints[head].parent.expect("a head sits on a neck");
+            let (crest, foot) = (rig.joints[head].position, rig.joints[neck].position);
+            let mut own = under_the_opening(&avatar, 1.25, 0.14);
+            own.extend(
+                mouth
+                    .upper
+                    .iter()
+                    .chain(&mouth.lower)
+                    .chain(&mouth.welds)
+                    .chain(&mouth.roof)
+                    .chain(&mouth.teeth)
+                    .chain(&mouth.floor)
+                    .copied(),
+            );
+            let moved = jaw_opened(&avatar, 20.0);
+            // Newell's normal, which a bent polygon of any size has.
+            let normal = |at: &[Vec3], face: &[u32]| {
+                let mut sum = Vec3::ZERO;
+                for corner in 0..face.len() {
+                    let (u, v) = (
+                        at[face[corner] as usize],
+                        at[face[(corner + 1) % face.len()] as usize],
+                    );
+                    sum += Vec3::new(
+                        (u.y - v.y) * (u.z + v.z),
+                        (u.z - v.z) * (u.x + v.x),
+                        (u.x - v.x) * (u.y + v.y),
+                    );
+                }
+                sum.normalize_or_zero()
+            };
+            let folded: Vec<Vec3> = body
+                .faces
+                .iter()
+                .filter(|face| !face.iter().any(|vertex| own.contains(vertex)))
+                .filter_map(|face| {
+                    let centre = face
+                        .iter()
+                        .map(|&vertex| body.positions[vertex as usize])
+                        .sum::<Vec3>()
+                        / face.len() as f32;
+                    let between = centre.y < crest.y && centre.y > foot.y;
+                    let turned = normal(&body.positions, face).dot(normal(&moved, face)) < 0.0;
+                    (between && turned).then_some(centre - crest)
+                })
+                .collect();
+            assert!(
+                folded.is_empty(),
+                "{label}: {} faces of the jaw and the neck turn over when the jaw opens 20 \
+                 degrees, the first {:+.1} mm across, {:+.1} mm up and {:+.1} mm forward of the \
+                 head joint",
+                folded.len(),
+                folded.first().map_or(0.0, |at| at.x * 1000.0),
+                folded.first().map_or(0.0, |at| at.y * 1000.0),
+                folded.first().map_or(0.0, |at| at.z * 1000.0)
+            );
+        }
+    }
+
+    #[test]
     fn every_drawn_mesh_is_skinned_mapped_and_consistent() {
         // The whole point of the type: what comes out is drawable without the
         // caller having to assemble anything.

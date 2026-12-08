@@ -2809,7 +2809,7 @@ pub(crate) fn corner_hold(below: f32, facing: f32, side: f32, scale: f32) -> f32
 /// **The region, stated once: the lower lip, to the chin, under the chin, to
 /// about the laryngeal prominence**, along the jawline to the gonion, with the
 /// ear as the hinge. Written down here, where the jaw's other landmarks
-/// already live, so the carve and the binding read the same lines — three
+/// already live, so the carve and the binding read the same lines: three
 /// fragments of this region each implemented alone is how they come to
 /// contradict each other.
 ///
@@ -2817,39 +2817,86 @@ pub(crate) fn corner_hold(below: f32, facing: f32, side: f32, scale: f32) -> f32
 /// at the neck joint); `facing`/`side` are the azimuth cosine/sine
 /// [`reshape_to`] already uses. Three windows multiplied:
 ///
-/// - **Top**: rises below the mouth line — 0.39 of the span on the midline,
+/// - **Top**: rises below the mouth line, 0.39 of the span on the midline
 ///   easing to the gonion's 0.35 at the side, so the lower lip is inside and
-///   the upper lip is out. The blend is 0.06 wide, 0.015 inside the slit
-///   (`scale` is the body's slit against the default's, as
-///   [`corner_hold`] reads it); the bind-time smoothing pass softens it
-///   further.
-/// - **Bottom**: fades to nothing at [`LARYNX`] over 0.10 of the span.
+///   the upper lip is out. The blend is 0.015 wide inside the slit and 0.06
+///   at the weld (`scale` is the body's slit against the default's, as
+///   [`corner_hold`] reads it); past the weld it climbs the cheek by 0.08 and
+///   widens to 0.20 (#528). The bind-time smoothing pass softens it further.
+/// - **Bottom**: lets go between the mandible's lower border, the line [`jaw`]
+///   carves, and [`LARYNX`], at every azimuth (#528). The border stands 0.60
+///   of the span down dead ahead, where the chin is, and rises to the gonion's
+///   0.35 at the side in [`border_raise`], so the release runs 0.24 of the
+///   span under the chin and 0.49 under the angle.
 /// - **Round**: dies behind the ear with the same curve [`jaw`]'s hollow uses,
 ///   so the region and the cosmetic border agree about where the face ends.
-///   No release toward the gonion: the hinge sits at the ear, so skin near it
-///   sweeps a small arc however fully it is held.
+///
+/// **Released at the larynx line all round, the region was a plank** (#528).
+/// The bottom faded over the last 0.10 of the span above [`LARYNX`] at every
+/// azimuth, so the jaw held the neck's sides under the angle as fully as the
+/// chin, down to 0.74. The hinge sits 0.28 of the span below the head joint
+/// and 10 mm ahead of it on the default body, and everything held below it
+/// swings BACK as the jaw opens. Opened 20 degrees, the neck's sides under the
+/// angle moved back 10 to 19 mm against a column that stayed and stood out as
+/// fins at both angles, and the throat's front under the chin was pushed
+/// 25 mm behind its rest line, a step in the silhouette, where it moves 12 mm
+/// now. Counted as faces of the jaw and the neck, outside the mouth, whose
+/// normal turns past 90 degrees: 6 to 30 on each of twelve bodies, none now;
+/// opened 12 degrees, 44 to 80 past 45, none now.
+///
+/// **From the border to the larynx line, not over a fixed run below the
+/// border.** The skin under the jaw's flank moves back with the jaw too, and
+/// a hold that falls faster than that skin can take squeezes it. Released
+/// over 0.24 below the border all round, no face turned over, but at the side
+/// the region ended 0.59 of the span down. Outside the mouth, 8 to 66 edges
+/// over 2 mm long squeezed to under 0.4 of their length on each body, up to
+/// 52 faces turned past 60 degrees (seed 2), and a sculpted flank beard on
+/// the default body, bound as that skin is, sank 1.56 mm into it. Released
+/// over 0.10 at the side, 32 faces turned past 90 degrees on the default
+/// body, more than the plank's 20. Ending at the larynx line everywhere, the
+/// release is longest where the border is highest, 0.49 of the span under
+/// the angle against the chin's 0.24: eight of the twelve bodies squeeze no
+/// edge under 0.4 and the worst, seed 10, squeezes 37 and is the only one
+/// with faces past 60 degrees (16), and the flank beard stands 0.35 mm off
+/// the skin at its closest.
+///
+/// **The cheek's edge climbs because at 0.06 it was the plank's top.** That
+/// blend was about one row of the mesh beside the corners: with the bottom as
+/// it is now and the top as it was, opened 20 degrees, the cheek beside each
+/// corner stretched 3.4 times over 2.3 mm edges, and the long edges stretched
+/// past twice their length outside the mouth's window numbered 84 on the
+/// default body. Lifted and widened past the weld, the worst is 2.4 times and
+/// they number 18. The lift and the width were tuned by render.
 pub(crate) fn mandible_hold(below: f32, facing: f32, side: f32, scale: f32) -> f32 {
     let top = 0.39 - 0.04 * side.abs();
     // The top blend narrows where the mouth's slit is (#154): the parting is a
     // real seam there, its lower edge wholly the jaw's, and skin blending over
     // 0.06 of the span two millimetres under a seam that moves outright is a
-    // shear band across one mesh cell. Ahead of the mouth's corners — the
-    // slit's own azimuth range — the blend tightens to 0.015; past them the
+    // shear band across one mesh cell. Ahead of the mouth's corners, the
+    // slit's own azimuth range, the blend tightens to 0.015; past them the
     // cheek keeps the soft edge, which is what a cheek wants.
     //
     // **"Ahead of the corners" is read off the slit itself** (#498): `side`
     // times `scale`, the body's slit against the default's, narrow to 0.12
     // (0.54 of the way to the weld, where the lower lip starts letting go of
-    // the jaw, `face::mouth::parting`) and soft again by 0.22, at the weld. Keyed to `facing` alone the narrow edge ran out to side 0.39, past
+    // the jaw, `face::mouth::parting`) and soft again by 0.22, at the weld.
+    // Keyed to `facing` alone the narrow edge ran out to side 0.39, past
     // every commissure, and the cheek beside each corner went from no jaw to
     // its whole share in 2.5 mm under the line: on the widest mouth 2.0 to
     // 8.7 mm of drop across 2.3 mm at 14 degrees, a crease running out from
     // each corner. Inside the slit the lip band's own rule holds the skin,
     // and the band reaches past this edge's full height.
     let ahead = smooth((facing - 0.80) / 0.12) * smooth((0.22 - side.abs() * scale) / 0.10);
-    let width = 0.06 - 0.045 * ahead;
-    let risen = smooth((below - top) / width);
-    let fade = smooth((LARYNX - below) / 0.10);
+    // Past the weld the edge climbs the cheek and widens (#528), all the way
+    // by side 0.62 of this mouth's slit: the cheek between the hinge's height
+    // and the jaw's body stretches as one piece instead of across one row.
+    let cheek = smooth((side.abs() * scale - 0.22) / 0.40);
+    let width = 0.06 - 0.045 * ahead + 0.14 * cheek;
+    let risen = smooth((below - top + 0.08 * cheek) / width);
+    // From the border to the larynx line at every azimuth (#528); the doc
+    // above says why.
+    let border = 0.60 - 0.25 * border_raise(facing);
+    let fade = smooth((LARYNX - below) / (LARYNX - border));
     let round = smooth((facing + 0.30) / 0.30);
     risen * fade * round
 }
