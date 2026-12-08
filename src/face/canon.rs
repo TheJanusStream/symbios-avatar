@@ -152,6 +152,8 @@ impl Canon {
         // on seventeen bodies, `half_width` at the eye line and `chin` are
         // bit-identical before and after `carve`, which is what lets the canon
         // be read once, up front, and handed to the carve and the eye alike.
+        // `face::skull`'s `the_carve_and_the_cut_leave_the_chin_where_the_canon_read_it`
+        // holds the chin to that (#487).
         let unit = Self::FIFTH * skull.half_width(level);
         Self {
             head: skull.head,

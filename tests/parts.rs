@@ -942,16 +942,20 @@ fn the_underside_of_the_jaw_does_not_bulge() {
     // the shelf. A double chin fills that corner before it stands proud of the
     // chord, so the floor sees it first.
     //
-    // **Seed 15 stays out, and the reason is its landmark, not its neck**
-    // (#487). On the agreed shape it reads 0.107 proud and 0.117 behind. Its
-    // chin's pad stands no further forward than the lip above it (84.5 mm off
-    // the joint at 56 mm under it, 86.6 at 48), so the first crest walking up
-    // from the throat is the lower lip, 88.6 mm at 44, and `Skull::chin` lands
-    // there, 46.7 mm under the joint, where the chin turns at about 64. The
-    // chord starts at the lip and the chin's own pad stands proud of it. The
-    // other 79 of the first 80 seeds read 0.000 proud and 0.309 or more behind.
+    // **Seed 15 is back, under the bulge bound alone** (#487). It stayed out
+    // because of its landmark: its chin's front climbs from the turn to the
+    // lower lip, so the first crest walking up from the throat was the lip, and
+    // `Skull::chin` landed there, 46.7 mm under the joint where the chin turns
+    // at 66.0. The chord started at the lip and the chin stood proud of it,
+    // 0.107 proud and 0.117 behind. `Skull::chin` reads the turn now, and seed
+    // 15 reads 0.000 proud and 0.235 behind: no lump. The floor stays the
+    // other sixteen's. The shelf and the pad set it, and neither reaches seed
+    // 15: both start from the chin's crest (`face::skull::shape_submental`,
+    // `shape_chin_pad`), and this chin has none, so its run is the ramp the
+    // floor was set against, 0.25 at most. Seed 15 is exempt from the floor
+    // until those passes read a chin off its turn as well (#541).
     let mut population = Vec::new();
-    for seed in (0..SEEDS - 1).chain([16]) {
+    for seed in 0..=SEEDS {
         let mut record = AvatarRecord::new("Jaw", Archetype::default());
         record.reroll(seed);
         let avatar = Avatar::build_with(&record, &geometry_only()).expect("the body builds");
@@ -1022,14 +1026,19 @@ fn the_underside_of_the_jaw_does_not_bulge() {
             *proud < 0.010,
             "seed {seed}: the underside of the jaw stands {proud:.3} of its own \
              chin-to-throat chord forward of that chord, where the shelf under the chin \
-             stands behind it at every step: a lump. All sixteen, bulge/hollow: {report}"
+             stands behind it at every step: a lump. All seventeen, bulge/hollow: {report}"
         );
+        // Neither the shelf nor the pad that set the floor reaches seed 15's
+        // chin, which has no crest (#487, #541).
+        if *seed == 15 {
+            continue;
+        }
         assert!(
             *behind > 0.30,
             "seed {seed}: the run under the jaw reaches only {behind:.3} of its own \
              chin-to-throat chord behind that chord, where the shelf and the corner under \
              the chin reach 0.33 or more and the ramp before them 0.25 at most. All \
-             sixteen, bulge/hollow: {report}"
+             seventeen, bulge/hollow: {report}"
         );
     }
 }

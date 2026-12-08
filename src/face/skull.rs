@@ -2337,11 +2337,15 @@ pub fn shape_chin_pad(mesh: &mut PolyMesh, rig: &Rig) {
     // can leave a crest of the throat under the chin for a search from that
     // low to find. The turn under it, read the same way, is where the chin's
     // corner is: at the anchor on most chins, at a flat facet's foot on a few.
-    // A head with no crest gets no pad.
+    // A head with no crest gets no pad: its chin is read off the turn alone
+    // (#487), and there is no forward-most point over the turn to stand a pad
+    // on.
     let Some(skull) = Skull::measure(mesh, rig) else {
         return;
     };
-    let Some((turn, anchor)) = chin_of(mesh, rig, head, skull.throat_and_crown().0) else {
+    let Some((turn, anchor, ChinFrom::Crest)) =
+        chin_of(mesh, rig, head, skull.throat_and_crown().0)
+    else {
         return;
     };
     let round = PAD_ROUND * radius;
@@ -3799,7 +3803,7 @@ mod tests {
         // pad's forward-most point against [`Skull::pogonion`], and the point
         // the chin leads with forward and down, the extreme of the midline
         // toward [`GNATHION`], against [`Skull::chin`]. Each is found here by a
-        // window scan of its own, not by `menton`.
+        // window scan of its own, not by `crest_span`.
         let (down, ahead) = GNATHION.sin_cos();
         for seed in [1i64, 23, 42, 99] {
             let mut record = AvatarRecord::new("Skulled", Archetype::default());
@@ -3919,8 +3923,9 @@ mod tests {
                 let canon = crate::face::Canon::measure(&rig, &skull, &Default::default());
                 crate::face::carve_face(&mut mesh, &rig, &canon, &Default::default());
 
-                let (chin, pogonion) = chin_of(&mesh, &rig, skull.head, skull.throat_and_crown().0)
-                    .expect("the carved face has a chin on it");
+                let (chin, pogonion, _) =
+                    chin_of(&mesh, &rig, skull.head, skull.throat_and_crown().0)
+                        .expect("the carved face has a chin on it");
                 for (name, carved, built) in [
                     ("chin", chin, skull.chin()),
                     ("pogonion", pogonion, skull.pogonion()),
@@ -3933,6 +3938,79 @@ mod tests {
                     );
                 }
             }
+        }
+    }
+
+    #[test]
+    fn the_carve_and_the_cut_leave_the_chin_where_the_canon_read_it() {
+        // **The canon is read off the shaped head and the features off the
+        // carved one, and both hang from `Skull::chin`** (#487). `Canon::measure`
+        // says why that is allowed: the carve does not move the chin. On a
+        // retrusive chin it did. Rolled seed 15's front climbs from its turn to
+        // the lower lip, so the shaped head had no crest and fell back to the
+        // plan's estimate, 71.1 mm under the joint, while the head with its face
+        // carved and its mouth cut read the turn under the lip, 46.7. One face
+        // hung from two chins 24.4 mm apart. Both read the turn now, 66.0.
+        //
+        // Measured as `Avatar::build_with` measures: on the shaped head, and
+        // again once the face is carved and the mouth cut. Seventeen rolled
+        // bodies, and seed 15 again at femininity 1.0, where the carved head's
+        // first crest is the lip itself, so both of [`chin_of`]'s readings off a
+        // turn run: from the ceiling before the cut and from the lip's foot
+        // after it. Over the first 200 rolled seeds, and the first 40 at
+        // femininity -2, 1 and 1.8, every chin read the same before and after
+        // to a hundredth of a millimetre.
+        let mut bodies = Vec::new();
+        for seed in 0..=16 {
+            let mut record = AvatarRecord::new("Chin", Archetype::default());
+            record.reroll(seed);
+            bodies.push((format!("seed {seed}"), record));
+        }
+        let mut feminine = AvatarRecord::new("Chin", Archetype::default());
+        feminine.reroll(15);
+        feminine.composites.femininity = 1.0;
+        feminine.composites.sanitize();
+        bodies.push(("seed 15 at femininity 1.0".to_string(), feminine));
+
+        let mut read = Vec::new();
+        for (label, record) in &bodies {
+            let skeleton = record.skeleton();
+            let traits = HeadTraits::of(&record.composites);
+            let face = record.face.on(&traits);
+            let mut mesh = crate::build_body(
+                &skeleton,
+                &CageConfig::default(),
+                crate::BODY_SUBDIVISIONS,
+                &traits,
+            )
+            .expect("a body builds");
+            let rig = Rig::from_skeleton(&skeleton).expect("rigs");
+            let shaped = Skull::measure(&mesh, &rig).expect("a skull");
+            let canon = Canon::measure(&rig, &shaped, &record.eyes);
+            crate::face::carve_face(&mut mesh, &rig, &canon, &face);
+            let cut = crate::face::mouth::open(&mut mesh, &rig, &canon, &face);
+            assert!(cut.is_some(), "{label}: the mouth was not cut");
+            let carved = Skull::measure(&mesh, &rig).expect("a skull");
+            read.push((label.as_str(), shaped.chin(), carved.chin()));
+        }
+
+        // The whole population in every failure (`docs/instruments.md` rule 5).
+        let report = read
+            .iter()
+            .map(|(label, shaped, carved)| {
+                format!("{label}: {:+.1}/{:+.1}", shaped * 1000.0, carved * 1000.0)
+            })
+            .collect::<Vec<_>>()
+            .join("  ");
+        for (label, shaped, carved) in &read {
+            assert!(
+                (carved - shaped).abs() < 0.001,
+                "{label}: the canon read the chin {:+.1} mm off the joint and the carved \
+                 head {:+.1}, so the face and its features hang from two chins. Shaped/carved, \
+                 in mm: {report}",
+                shaped * 1000.0,
+                carved * 1000.0
+            );
         }
     }
 
@@ -3962,7 +4040,7 @@ mod tests {
         // that tests each face's slab and height once and its depth per point;
         // [`PolyMesh::contains`] tests all three per point. They run the same
         // functions, so they cannot disagree - and this is what notices the day
-        // somebody edits one test and not the other. Every height [`menton`]
+        // somebody edits one test and not the other. Every height [`crest_span`]
         // could read is read off both, from below the throat to well over the
         // chin, on the two surfaces a build measures: the shaped head, and the
         // head with its face carved and its mouth cut.
@@ -5553,8 +5631,10 @@ impl Skull {
         // sphere — falls back to where the `CHIN` profile's peak knot would have
         // put one through the same floor scaling [`shape`] uses, for both. That
         // is not a chin, but it is inside the head's own surface, which is all a
-        // body without a face asks of it.
-        let (chin, pogonion) = chin_of(mesh, rig, head, lo).unwrap_or_else(|| {
+        // body without a face asks of it. A person's chin with no crest of its
+        // own is not that head: [`chin_of`] reads it off its turn (#487).
+        let found = chin_of(mesh, rig, head, lo).map(|(chin, pogonion, _)| (chin, pogonion));
+        let (chin, pogonion) = found.unwrap_or_else(|| {
             let radius = rig.joints[head].radius;
             let peak = CHIN
                 .iter()
@@ -5939,6 +6019,13 @@ impl Skull {
     /// from 20 measured bands needs the shallow dip above the chin to survive
     /// them, and it does not.
     ///
+    /// **A chin with no crest of its own is read off its turn** (#487). A
+    /// retrusive chin's front can climb from its turn all the way to the lower
+    /// lip, and then the first crest walking up is the lip once the mouth is
+    /// cut, and there is none at all before. There the lead is walked down from
+    /// the lip's foot, or from the top of the search, and the turn it meets is
+    /// the chin: on a person's head, and only where the profile does turn.
+    ///
     /// Verified across seeds by `the_chin_landmark_lands_on_the_chin`, against
     /// the carved surface at two subdivision levels by
     /// `the_chin_landmark_lands_on_the_chin_of_the_shipped_face`, and the margin
@@ -5957,8 +6044,9 @@ impl Skull {
     /// The soft-tissue pogonion: the first crest of the midline profile walking
     /// up from the throat. [`Self::chin`] is the point the chin leads with
     /// forward and down, on the turn below this one, and the two part where the
-    /// chin has a front pad (#515). On a head with no chin it is the same
-    /// fallback as [`Self::chin`].
+    /// chin has a front pad (#515). On a chin with no crest of its own under
+    /// the mouth it is the turn, the same height as [`Self::chin`] (#487). On a
+    /// head with no chin it is the same fallback as [`Self::chin`].
     #[must_use]
     pub fn pogonion(&self) -> f32 {
         self.pogonion
@@ -6188,7 +6276,7 @@ pub(crate) fn at_profile(rig: &Rig, head: usize, profile: f32) -> f32 {
 
 /// Where the chin is on a built head, and where its pad stands furthest
 /// forward, in metres above the head joint: [`Skull::chin`] and
-/// [`Skull::pogonion`], in that order.
+/// [`Skull::pogonion`], in that order, and what they were read from.
 ///
 /// **One definition, used twice, which is the whole point of it.**
 /// [`Skull::measure`] reads the landmarks with this on the shaped head, and
@@ -6197,7 +6285,7 @@ pub(crate) fn at_profile(rig: &Rig, head: usize, profile: f32) -> f32 {
 /// of two different instruments that happen to agree on one cage.
 ///
 /// The pogonion is the first crest of the midline profile walking up from the
-/// throat ([`menton`]), searched up to the highest height at which [`shape`]
+/// throat ([`crest_span`]'s middle), searched up to the highest height at which [`shape`]
 /// still pushes a chin forward at all: `CHIN`'s highest non-zero knot, through
 /// the same floor remap [`reshape_to`] uses. Above that there is no chin in the
 /// geometry to find, only the face, and the bound matters, because a head
@@ -6227,22 +6315,177 @@ pub(crate) fn at_profile(rig: &Rig, head: usize, profile: f32) -> f32 {
 /// before it reaches the chin: on the sweep's seed 9 that was 6 mm under the
 /// chin. Between the pogonion and the turn under it nothing else stands.
 ///
-/// `None` when the profile itself has no crest below the ceiling: an unshaped
-/// head, or one whose chin the cage has flattened out of existence. Asked of
-/// the profile and not of the lead, because a round head's lead in any
-/// direction has an extreme, chin or none, which is what a creature's head
-/// is (`a_head_with_no_chin_on_it_still_answers_inside_its_own_surface`). A
+/// **A chin with no crest of its own is read off its turn** (#487). A
+/// retrusive chin's front can climb from its turn all the way to the lower
+/// lip. Then the first crest walking up is the lip once the mouth is cut, and
+/// before that there is no crest under the ceiling at all. Rolled seed 15 is
+/// that chin: the carved head read its chin under the lip, 46.7 mm under the
+/// joint and 19.4 mm over the turn at 66.0, and the shaped head had no crest
+/// and fell back to the plan's estimate, 71.1 mm under, 5.0 mm below the
+/// turn. The canon hangs from the first reading and the features and the
+/// beard from the second, so one face hung from two chins 24.4 mm apart.
+/// Read this way, both heads give the turn. As rolled, the carved head still
+/// finds a crest of its own, a ripple 0.26 mm deep 13.5 mm over the turn,
+/// and reads its pogonion there, but the turn under that ripple is the same
+/// turn.
+///
+/// So on a person's head, when the first crest is a lip ([`is_lip`]), the
+/// lead is walked down from the lip's foot ([`lip_foot`]), and when there is
+/// no crest, from the ceiling. The first crest of the lead below that is the
+/// chin, with the pogonion on it, as on a chin with no pad. It has to be a
+/// turn the profile really makes ([`turns`]), because a round head's lead
+/// has an extreme wherever the head is, chin or none. And never on a
+/// creature's head: it turns at its muzzle and at its throat, by up to 88
+/// degrees on the first sixteen quadruped rolls, and neither is a chin.
+///
+/// `None` when nothing here finds a chin: a creature's head with no crest on
+/// its profile (`a_head_with_no_chin_on_it_still_answers_inside_its_own_surface`),
+/// or a person's whose profile neither crests nor turns under the ceiling. A
 /// lead that never falls clear of its crest above the floor leaves the chin
 /// on the pogonion, where it was before the pad.
-fn chin_of(mesh: &PolyMesh, rig: &Rig, head: usize, throat: f32) -> Option<(f32, f32)> {
+fn chin_of(mesh: &PolyMesh, rig: &Rig, head: usize, throat: f32) -> Option<(f32, f32, ChinFrom)> {
     let (floor, ceiling) = chin_window(rig, head, throat)?;
     let centre = rig.joints[head].position;
     let extents = mesh.face_extents();
     let reach = |y: f32| midline(mesh, &extents, centre, y);
-    let pogonion = menton(reach, floor, ceiling)?;
-    let chin = turn_below(leading(reach), pogonion, floor).unwrap_or(pogonion);
-    Some((chin, pogonion))
+    let lead = leading(reach);
+    let person = rig.anatomy.human_head();
+    let lip = |lo: f32, hi: f32| person && is_lip(reach, lo, hi);
+    let top = match crest_span(reach, floor, ceiling) {
+        Some((lo, hi)) if !lip(lo, hi) => {
+            let pogonion = 0.5 * (lo + hi);
+            let chin = turn_below(lead, pogonion, floor).unwrap_or(pogonion);
+            return Some((chin, pogonion, ChinFrom::Crest));
+        }
+        _ if !person => return None,
+        Some((lo, _)) => lip_foot(lead, lo, floor)?,
+        None => ceiling,
+    };
+    let turn = turn_below(lead, top, floor)?;
+    turns(reach, turn).then_some((turn, turn, ChinFrom::Turn))
 }
+
+/// What [`chin_of`] read a chin from (#487).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum ChinFrom {
+    /// A crest of the profile: the pogonion, with the chin on the turn under
+    /// it.
+    Crest,
+    /// The turn alone, on a chin with no crest of its own under the mouth: the
+    /// pogonion is on the turn.
+    Turn,
+}
+
+/// Whether the crest of the midline profile from `lo` to `hi` is a lower lip
+/// (#487): the mouth's slit opens within [`LIP_REACH`] over its top, the
+/// profile falling there more than [`LIP_CLIFF`] under the crest's own reach.
+///
+/// Before the mouth is cut there is no slit, so no crest is a lip on a shaped
+/// head. `reach` is the midline profile, [`midline`] at a height above the
+/// joint.
+fn is_lip(reach: impl Fn(f32) -> Option<f32>, lo: f32, hi: f32) -> bool {
+    let Some(crest) = reach(0.5 * (lo + hi)) else {
+        return false;
+    };
+    let mut y = hi + CREST_STEP;
+    while y <= hi + LIP_REACH {
+        if reach(y).is_some_and(|at| crest - at > LIP_CLIFF) {
+            return true;
+        }
+        y += CREST_STEP;
+    }
+    false
+}
+
+/// How far over a crest's top [`is_lip`] looks for the mouth's slit, in
+/// metres (#487).
+///
+/// Provenance: **measured**, on every crest [`chin_of`] read over the first
+/// 200 rolled seeds and the first 40 at femininity -2, 1 and 1.8, on the
+/// shaped head and on the carved and cut one. Over seed 15's lip, at
+/// femininity 1 and 1.8, the profile has fallen 8 mm by 2.7 mm over its top;
+/// over no other crest has it fallen that far within 9.0 mm (seeds 43, 49 and
+/// 103 as rolled). Six millimetres is over twice the one and two-thirds of
+/// the other.
+const LIP_REACH: f32 = 0.006;
+
+/// How far under a crest's own reach the profile has to fall within
+/// [`LIP_REACH`] over it for [`is_lip`] to call the crest a lip, in metres
+/// (#487).
+///
+/// Provenance: **measured**, on the crests [`LIP_REACH`] was measured on:
+/// within that distance over its top, a chin's own crest falls at most
+/// 4.8 mm, into the hollow over it (seed 103 as rolled), and seed 15's lip
+/// 18.9 mm, into the slit. Eight millimetres is two-thirds over the one and
+/// under half the other.
+const LIP_CLIFF: f32 = 0.008;
+
+/// Where a lower lip whose crest starts at `lo` gives way to the chin under
+/// it, read on the chin's `lead` (#487). Walking down from the lip's own turn
+/// ([`turn_below`]), the lead falls down the lip's underside and the sulcus
+/// under it, then climbs again up the chin's front. The foot is the lowest
+/// height it reads before it climbs clear of that by [`FALL`]. `None` if it
+/// never climbs again above `floor`.
+///
+/// **On the lead, not on the profile.** Walked on the profile, a lip's foot
+/// is where the reach is least, and on a retrusive chin the reach can keep
+/// falling from the lip all the way down the chin's front and its underside:
+/// walked that way, seed 15 at femininity 1.8 never climbed again above the
+/// floor.
+fn lip_foot(lead: impl Fn(f32) -> Option<f32> + Copy, lo: f32, floor: f32) -> Option<f32> {
+    let underside = turn_below(lead, lo, floor)?;
+    let (mut foot, mut least) = (underside, f32::MAX);
+    let mut y = underside;
+    while y >= floor {
+        if let Some(at) = lead(y) {
+            if at < least {
+                (foot, least) = (y, at);
+            } else if at - least > FALL {
+                return Some(foot);
+            }
+        }
+        y -= CREST_STEP;
+    }
+    None
+}
+
+/// Whether the midline profile turns at `turn` by more than [`TURN_BEND`]
+/// (#487): the surface leans further from the vertical under the turn than
+/// over it, the way a chin's underside does against its front, each slope
+/// read [`TURN_SPAN`] away. A height with no surface counts as no turn.
+fn turns(reach: impl Fn(f32) -> Option<f32>, turn: f32) -> bool {
+    let (Some(under), Some(at), Some(over)) = (
+        reach(turn - TURN_SPAN),
+        reach(turn),
+        reach(turn + TURN_SPAN),
+    ) else {
+        return false;
+    };
+    let below = ((at - under) / TURN_SPAN).atan();
+    let above = ((over - at) / TURN_SPAN).atan();
+    below - above > TURN_BEND
+}
+
+/// How far the profile has to turn at a turn for [`turns`] to take it, in
+/// radians: twenty degrees (#487).
+///
+/// Provenance: **chosen** between measured readings. Seed 15's turn, the one
+/// chin with no crest of its own in the first 200 rolled seeds, reads 33.5
+/// degrees as rolled, 34.5 at femininity 1 and 38.0 at 1.8, and the
+/// shallowest turn on the unsubdivided cage reads 24.7 (seed 6). A head with
+/// no corner reads far less: 4 degrees at the 45-degree point of a sphere as
+/// large as seed 15's head, and -20 to 11 at the lead's crest on the eight of
+/// the first sixteen quadruped heads whose profile has no corner there.
+const TURN_BEND: f32 = std::f32::consts::PI / 9.0;
+
+/// How far either side of a turn [`turns`] reads the profile's slope, in
+/// metres (#487).
+///
+/// Provenance: **chosen**: wide enough that no one facet's tilt decides the
+/// bend, about three of the face's finest cells either side ([`CREST_STEP`]
+/// is half of one), and narrow enough to stay on the chin, a quarter of the
+/// 21 mm from seed 15's turn up to its lip's foot.
+const TURN_SPAN: f32 = 0.005;
 
 /// Which way the chin's landmark leads: forward, and down by this angle below
 /// the horizontal, in radians (#515). See [`chin_of`].
@@ -6298,7 +6541,7 @@ fn turn_below(lead: impl Fn(f32) -> Option<f32>, top: f32, floor: f32) -> Option
 
 /// A midline profile's reach toward [`GNATHION`], in metres: how far each
 /// height's surface stands along that direction.
-fn leading(reach: impl Fn(f32) -> Option<f32>) -> impl Fn(f32) -> Option<f32> {
+fn leading(reach: impl Fn(f32) -> Option<f32> + Copy) -> impl Fn(f32) -> Option<f32> + Copy {
     let (down, ahead) = GNATHION.sin_cos();
     move |y| reach(y).map(|z| z * ahead - y * down)
 }
@@ -6399,15 +6642,18 @@ const FALL: f32 = 0.0002;
 const FLAT: f32 = 0.0001;
 
 /// The lowest crest of the midline profile between `throat` and `ceiling`, as
-/// the height of the middle of that crest above the head joint.
+/// the span of heights level with its maximum: the lowest and the highest, in
+/// metres above the head joint.
 ///
 /// **The chin is the first prominence you meet walking up from the throat**, and
-/// that is the whole definition — no window, no estimate, nothing tuned. Below it
+/// that is the definition - no window, no estimate, nothing tuned. Below it
 /// the surface is still climbing out of the neck; above it comes the mentolabial
 /// sulcus and then the lower lip, which on a carved face reaches FURTHER FORWARD
 /// than the chin does (119.2 mm against 114.0 on the default body). So "the
 /// forward-most point of the lower face" is not the chin and never was; the
-/// forward-most point of the FIRST crest is.
+/// forward-most point of the FIRST crest is. Unless the chin has no crest of
+/// its own, and then the first crest is the lip: [`chin_of`] reads that chin
+/// off its turn (#487).
 ///
 /// This is the definition [`Skull::measure`] reads the landmark with and the one
 /// `the_chin_landmark_lands_on_the_chin_of_the_shipped_face` re-applies to the
@@ -6428,21 +6674,15 @@ const FLAT: f32 = 0.0001;
 /// answer rather than as the top of the scan, which is precisely the reading
 /// error that makes a bounded figure out of an unbounded one.
 ///
-/// `reach` is the midline profile, [`midline`] at a height above the joint.
-fn menton(reach: impl Fn(f32) -> Option<f32>, throat: f32, ceiling: f32) -> Option<f32> {
-    crest_span(reach, throat, ceiling).map(|(lo, hi)| 0.5 * (lo + hi))
-}
-
-/// The crest [`menton`] finds, as the span of heights level with its maximum:
-/// the lowest and the highest, in metres above the head joint.
-///
 /// **A crest is a plateau, and what stands on it is the landmark** ([`FLAT`]).
-/// [`menton`] answers with the middle; a caller that has to leave the landmark
+/// [`chin_of`] answers with the middle; a caller that has to leave the landmark
 /// where it is has to leave the whole plateau alone, and on some heads the
 /// plateau runs a long way below its middle: `examples/chinprofile`'s seed 15
 /// carries its chin on one flat facet over 5 mm tall, and the shelf's fairing,
 /// begun a hundredth of a profile height under the middle, sloped it and moved
 /// the landmark 7.3 mm.
+///
+/// `reach` is the midline profile, [`midline`] at a height above the joint.
 fn crest_span(reach: impl Fn(f32) -> Option<f32>, throat: f32, ceiling: f32) -> Option<(f32, f32)> {
     /// How coarsely the crest is bracketed first, in metres. Four fine steps,
     /// which is still a fifth of the shallowest sulcus's width.
