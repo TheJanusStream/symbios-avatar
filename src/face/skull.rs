@@ -6138,7 +6138,9 @@ fn floor(rig: &Rig, head: usize) -> f32 {
 /// crease and runs partial-weight smoothing straight across it: a band along
 /// the jawline rougher than the head above or the throat below it.
 /// `facing` is the cosine of the azimuth from dead ahead, exactly as
-/// [`reshape_to`] has it; feed it a point's own `across.z / reach`.
+/// [`reshape_to`] has it; feed it a point's own `across.z / reach`, read about
+/// the HEAD joint. Read about the neck joint, which stands behind it, the
+/// border comes out as much as 26 mm low at the jaw's sides (#516).
 pub(crate) fn border_raise(facing: f32) -> f32 {
     (1.0 - facing.max(0.0)).clamp(0.0, 1.0)
 }

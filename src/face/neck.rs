@@ -540,6 +540,37 @@ fn span(rig: &Rig, traits: &HeadTraits) -> Option<(f32, f32, f32, f32)> {
     (bottom - top > f32::EPSILON).then_some((top, bottom, joint, radius))
 }
 
+/// How far under the head joint the mandible's border runs over `point`, in
+/// head radii: `skull::border` at the point's own azimuth about the HEAD
+/// joint.
+///
+/// **The head joint's azimuth, not the column's** (#516). `skull::jaw` draws
+/// the border about the head joint, and the neck joint the column is carved
+/// about stands 19 to 30 mm straight behind it on every body probed. Read
+/// about the neck joint, a point at the side of the jaw faces further forward
+/// than it does on the skull, so the border came out as much as 16 to 26 mm
+/// lower there (under a millimetre dead ahead, and none behind the ear), and
+/// the strip between the two lines got neither [`fair`] nor [`shape`]: on
+/// each of ten rolled bodies, 48 to 110 column vertices within 15 mm under
+/// the jawline's sides kept a fairing weight of zero, and the strip rendered
+/// as a band of lumps under the jaw. The column's own shaping, the narrowing
+/// and its holds at the throat and the nape, stays about the column's axis:
+/// only where the face's shaping ends is read in the face's frame.
+///
+/// Dead on the head's axis counts as dead ahead, which keeps the border at
+/// the menton there.
+fn border_depth(rig: &Rig, head: usize, traits: &HeadTraits, point: Vec3) -> f32 {
+    let joint = rig.joints[head].position;
+    let across = Vec3::new(point.x - joint.x, 0.0, point.z - joint.z);
+    let reach = across.length();
+    let facing = if reach <= f32::EPSILON {
+        1.0
+    } else {
+        across.z / reach
+    };
+    -border(rig, head, traits, border_raise(facing)) / rig.joints[head].radius
+}
+
 /// The longest edge of one face of `mesh`, in metres.
 fn longest_edge(mesh: &PolyMesh, face: usize) -> f32 {
     let corners = &mesh.faces[face];
@@ -635,7 +666,8 @@ pub fn shape(mesh: &mut PolyMesh, rig: &Rig, traits: &HeadTraits) {
 
     // The column's own axis. A neck leans back, so the section it is carved
     // about is not the head's — measured off the neck joint, which is where the
-    // plan put the lean.
+    // plan put the lean. The mandible's border that bounds the carve above is
+    // the head's, and is read about the head joint: see `border_depth`.
     let axis = rig.joints[neck].position;
     let joint = rig.joints[head].position;
 
@@ -777,12 +809,7 @@ pub fn shape(mesh: &mut PolyMesh, rig: &Rig, traits: &HeadTraits) {
         // is a share of the whole run rather than a fixed depth, so a long neck
         // eases in over a longer distance and a short one does not have the
         // carve arrive as a step.
-        let under = at
-            - depth(Vec3::new(
-                0.0,
-                joint.y + border(rig, head, traits, border_raise(facing)),
-                0.0,
-            ));
+        let under = at - border_depth(rig, head, traits, *point);
         // In below its own border, held through the waist, and out again into
         // the shoulders. Both edges are smoothsteps, so the carve arrives and
         // leaves with zero slope and puts no curvature spike at either end.
@@ -996,19 +1023,7 @@ pub fn fair(mesh: &mut PolyMesh, rig: &Rig, traits: &HeadTraits) {
             }
             let across = Vec3::new(point.x - axis.x, 0.0, point.z - axis.z);
             let reach = across.length();
-            // Dead-on-axis counts as dead ahead: a raise of 0 keeps the ramp
-            // anchored at the menton there, exactly as `side.max(behind)` did.
-            let facing = if reach <= f32::EPSILON {
-                1.0
-            } else {
-                across.z / reach
-            };
-            let under = at
-                - depth(Vec3::new(
-                    0.0,
-                    joint.y + border(rig, head, traits, border_raise(facing)),
-                    0.0,
-                ));
+            let under = at - border_depth(rig, head, traits, point);
             // The ramp starts a little ABOVE each point's own border, because
             // the border itself is a seam: `shape_skull` owns the surface up
             // to it and this band below, and a weight that is exactly zero
@@ -1084,12 +1099,7 @@ pub fn fair(mesh: &mut PolyMesh, rig: &Rig, traits: &HeadTraits) {
                 return 0.0;
             }
             let ahead = (across.z / reach).max(0.0);
-            let under = at
-                - depth(Vec3::new(
-                    0.0,
-                    joint.y + border(rig, head, traits, border_raise(ahead)),
-                    0.0,
-                ));
+            let under = at - border_depth(rig, head, traits, point);
             ahead
                 * ahead
                 * smooth((under + run * MELT_OVER) / (run * (0.04 + MELT_OVER)))
@@ -2147,6 +2157,97 @@ mod tests {
         (mesh.positions[hang.vertex as usize] - from)
             .dot(across)
             .abs()
+    }
+
+    /// How far under the head joint `skull::jaw` draws the mandible's border
+    /// over `point`, in head radii: at the point's own azimuth about the head
+    /// joint, as the skull reads it.
+    fn jawline(rig: &Rig, head: usize, traits: &HeadTraits, point: Vec3) -> f32 {
+        let local = point - rig.joints[head].position;
+        let reach = local.x.hypot(local.z);
+        let facing = if reach <= f32::EPSILON {
+            1.0
+        } else {
+            local.z / reach
+        };
+        -border(rig, head, traits, border_raise(facing)) / rig.joints[head].radius
+    }
+
+    #[test]
+    fn the_fairing_and_the_carve_reach_the_skull_s_jawline() {
+        // The defect (#516): both read the mandible's border at a vertex's
+        // azimuth about the neck joint, which stands 19 to 30 mm straight
+        // behind the head joint the skull draws the border about, so at the
+        // jaw's sides their border ran as much as 16 to 26 mm under the
+        // skull's and the strip between got neither pass. Read on the
+        // column's vertices from the skull's border down to 15 mm under it,
+        // 45 to 105 degrees round from dead ahead about the head joint.
+        // Before the fix the fairing left 60, 72 and 60 of them exactly where
+        // they were on these seeds, and the carve 54, 60 and 36 of the ones
+        // 5 mm or more under the border. The carve narrows only a column
+        // wider than the skull's share, and these three are bodies it
+        // narrows there.
+        for seed in [7, 3, 42] {
+            let (mut mesh, rig, traits) = before_the_fairing(seed);
+            let head = *rig.in_zone(Zone::Head).first().expect("a head");
+            let radius = rig.joints[head].radius;
+            let joint = rig.joints[head].position;
+            // Metres under the skull's border, positive below it.
+            let under =
+                |point: Vec3| (joint.y - point.y) - jawline(&rig, head, &traits, point) * radius;
+            let mine = owned(&mesh, &rig);
+            let band: Vec<usize> = (0..mesh.vertex_count())
+                .filter(|&vertex| {
+                    let point = mesh.positions[vertex];
+                    let degrees = (point.x - joint.x)
+                        .abs()
+                        .atan2(point.z - joint.z)
+                        .to_degrees();
+                    mine[vertex]
+                        && (45.0..=105.0).contains(&degrees)
+                        && (0.0..=0.015).contains(&under(point))
+                })
+                .collect();
+            assert!(
+                band.len() > 50,
+                "seed {seed}: only {} column vertices stand under the jawline's sides; the band is misread",
+                band.len()
+            );
+            let deep: Vec<usize> = band
+                .iter()
+                .copied()
+                .filter(|&vertex| under(mesh.positions[vertex]) >= 0.005)
+                .collect();
+            let before = mesh.clone();
+            fair(&mut mesh, &rig, &traits);
+            let unfaired = band
+                .iter()
+                .filter(|&&vertex| mesh.positions[vertex] == before.positions[vertex])
+                .count();
+            let faired = mesh.clone();
+            shape(&mut mesh, &rig, &traits);
+            let uncarved = deep
+                .iter()
+                .filter(|&&vertex| mesh.positions[vertex] == faired.positions[vertex])
+                .count();
+            println!(
+                "seed {seed}: {} vertices under the jawline's sides, {unfaired} left out of the fairing; {} of them 5 mm or more under it, {uncarved} left out of the carve",
+                band.len(),
+                deep.len()
+            );
+            assert_eq!(
+                unfaired,
+                0,
+                "seed {seed}: the fairing left {unfaired} of {} vertices under the jawline's sides where they were",
+                band.len()
+            );
+            assert_eq!(
+                uncarved,
+                0,
+                "seed {seed}: the carve left {uncarved} of {} vertices 5 mm or more under the jawline's sides where they were",
+                deep.len()
+            );
+        }
     }
 
     #[test]
