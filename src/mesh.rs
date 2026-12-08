@@ -1673,7 +1673,8 @@ impl Column<'_> {
 }
 
 /// The corner `face` is fanned from: for a face of five corners or more, the
-/// one whose fan's worst triangle is the best; for a quad or a triangle, the
+/// one whose fan's worst triangle is the best; for a quad, the first unless
+/// its fan folds and the other diagonal's folds less; for a triangle, the
 /// first.
 ///
 /// **A refined face picks up its neighbours' midpoints on its uncut sides**
@@ -1691,13 +1692,25 @@ impl Column<'_> {
 /// length, a triangle turned against its face scores below any that is merely
 /// thin, so a fan that folds is never picked while one that does not exists.
 ///
-/// A quad keeps its first corner. Catmull-Clark's quads are convex and nearly
-/// planar, the diagonal makes no difference a render can see there, and
-/// holding it leaves every quad of every body drawn as it was.
+/// **A quad keeps its first corner unless that corner's fan folds** (#537).
+/// Catmull-Clark's own quads are convex and nearly planar, the diagonal makes
+/// no difference a render can see on them, and none of them folds, so they are
+/// drawn as they always were. But a refined TRIANGLE picks up a neighbour's
+/// midpoint as well, and is then a quad with three corners on one line.
+/// Fanned across the diagonal that joins the ends of that side, it draws the
+/// needle the paragraphs above describe, and once the skull's mapping lifts the
+/// midpoint off its chord the needle can turn against the face: back-face
+/// culled, it lets the background show through the body. Counted on the rest
+/// skin of 26 people when this was written (the default record; mass 1 and
+/// mass 2 with their lean, fat, masculine and feminine corners; a small head on
+/// mass 1; seeds 0 to 15), 37 to 80 quads a body folded fanned from their first
+/// corner, up to 0.72 mm² turned in one quad, and fanned across the other
+/// diagonal none of them did. A rolled beast's skin folded 2 to 58 quads, all
+/// but 0 to 8 of them one way only.
 #[must_use]
 pub fn fan_hub(positions: &[Vec3], face: &[u32]) -> usize {
     let corners = face.len();
-    if corners < 5 {
+    if corners < 4 {
         return 0;
     }
     let at = |corner: usize| positions[face[corner % corners] as usize];
@@ -1708,11 +1721,22 @@ pub fn fan_hub(positions: &[Vec3], face: &[u32]) -> usize {
     let Some(facing) = area.try_normalize() else {
         return 0;
     };
+    let worst = |hub: usize| {
+        (1..corners - 1)
+            .map(|step| fan_quality(at(hub), at(hub + step), at(hub + step + 1), facing))
+            .fold(f32::INFINITY, f32::min)
+    };
+    if corners == 4 {
+        let first = worst(0);
+        return if first < 0.0 && worst(1) > first {
+            1
+        } else {
+            0
+        };
+    }
     let mut best = (0, f32::NEG_INFINITY);
     for hub in 0..corners {
-        let worst = (1..corners - 1)
-            .map(|step| fan_quality(at(hub), at(hub + step), at(hub + step + 1), facing))
-            .fold(f32::INFINITY, f32::min);
+        let worst = worst(hub);
         if worst > best.1 {
             best = (hub, worst);
         }
@@ -1991,6 +2015,32 @@ mod tests {
         assert!(
             (areas.iter().sum::<f32>() - 5.0).abs() < 1e-5,
             "the fan should cover the face once"
+        );
+    }
+
+    #[test]
+    fn a_quad_whose_first_fan_folds_is_fanned_across_its_other_diagonal() {
+        // #537: a refined triangle with its neighbour's midpoint on its bottom
+        // side, lifted off its chord into the face. Fanned from the first
+        // corner, the needle (0, 1, 2) turns against the face, and a renderer
+        // that culls back faces shows the background through it; fanned from
+        // the midpoint, both triangles face up.
+        let positions = [
+            Vec3::new(0.0, 0.0, 0.0),
+            Vec3::new(1.0, 0.1, 0.0),
+            Vec3::new(2.0, 0.0, 0.0),
+            Vec3::new(1.0, 2.0, 0.0),
+        ];
+        let face = [0u32, 1, 2, 3];
+        assert_eq!(fan_hub(&positions, &face), 1);
+        let areas = fanned_areas(&positions, &face);
+        assert!(
+            areas.iter().all(|&area| area > 0.0),
+            "no triangle should face down: {areas:?}"
+        );
+        assert!(
+            (areas.iter().sum::<f32>() - 3.8).abs() < 1e-5,
+            "the fan should cover the face once: {areas:?}"
         );
     }
 

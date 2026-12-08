@@ -153,25 +153,32 @@ fn a_person_s_head_is_asked_round_once() {
     // of footprints; the same seed at frame 0 read 1.029. A head is wrapped
     // once, with its seam's faces a few hundredths over.
     //
-    // **TEMPORARY at 1.11 turns, until #536** (it was 1.1). #519's taller
-    // root put four more faces into seed 2's head as rolled, which moved its
-    // centroid 0.07 mm, and the centroid's x, a float sum over a symmetric
-    // head, from +5.0e-9 to -4.6e-9. A crown face 5 mm behind the wrap's axis
-    // then reads its two midline corners a whole turn round instead of none,
-    // and the seam's lift lays it from 1.0 to 1.103 turns: 1.1028, where #518
-    // read 1.0203. The other two heads read as before. #536 lays such a face
-    // on one side of the seam whatever the sign of a zero.
+    // **Whatever the sign of a zero** (#536). #519's taller root put four
+    // more faces into seed 2's head as rolled, which moved its centroid 0.07
+    // mm, and the centroid's x, a float sum over a symmetric head, from +5.0e-9
+    // to -4.6e-9. A crown face 5 mm behind the wrap's axis then read its two
+    // midline corners a hair under a whole turn instead of none, and the
+    // seam's lift laid it from 1.0 to 1.103 turns: 1.1028, where #518 read
+    // 1.0203. Such corners count as on the seam now (`uv::ON_THE_SEAM`).
+    // Later re-meshes put seed 2 back at 1.0199, but on 6c12d2a 68 of 400
+    // rolled heads asked over 1.06 turns, up to 1.157 on seed 97, every one
+    // by such a face; rolled seeds 3, 4 and 6 read 1.151, 1.151 and 1.153
+    // there and are read here. Counted as on the seam, the 400 read 1.025 at
+    // most.
     for (name, record) in [
         person(2, Some(-2.0)),
         person(2, Some(0.0)),
         rolled("person", Archetype::default(), 2),
+        rolled("person", Archetype::default(), 3),
+        rolled("person", Archetype::default(), 4),
+        rolled("person", Archetype::default(), 6),
     ] {
         crate::uv::wrapped_since();
         Avatar::build(&record).expect("a body builds");
         let turns = crate::uv::wrapped_since().expect("a person's head is charted");
         println!("{name}: its head asks round {turns:.4} turns");
         assert!(
-            turns < 1.11,
+            turns < 1.1,
             "{name}: its head asked round {turns:.3} turns, where a wrap goes round once"
         );
     }

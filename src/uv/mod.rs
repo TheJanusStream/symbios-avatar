@@ -1449,6 +1449,27 @@ fn span_round(mesh: &PolyMesh, face: usize, origin: Vec3, axis: Vec3) -> f32 {
 /// test produced confetti charts.
 const CAP_SPAN: f32 = 1.0;
 
+/// How near the seam a lifted corner still counts as on it, in turns, when a
+/// wrap is read round once (`Projection::round_once`, #536).
+///
+/// **A midline corner behind the wrap's axis reads a whole turn or none by the
+/// sign of a zero.** It stands across the axis by the float noise of the
+/// centroid's x, a sum over a symmetric head, a few nanometres either way, so
+/// its angle comes out at 1.0 or 0.9999999 on one side of the seam and at 0.0
+/// or 0.0000001 on the other. A crown face beside the axis whose other corners
+/// stand just past the seam was lifted wholly past it but for those corners, a
+/// hair under one turn, and counted where it was laid, a tenth of a turn over:
+/// seed 2 as rolled asked 1.1028 turns where its neighbours ask 1.03, once
+/// #519's taller root had moved its centroid's x from +5.0e-9 to -4.6e-9. On
+/// 6c12d2a 68 of 400 rolled heads asked over 1.06 turns, up to 1.157, every
+/// one by such a face; counted as on the seam, none of the 400 asks over
+/// 1.025.
+///
+/// Provenance: **derived**. A hundred-thousandth of a turn is about 6
+/// micrometres round a 10 cm head: a hundred times the noise, and far under any
+/// face's width.
+const ON_THE_SEAM: f32 = 1.0e-5;
+
 /// A connected run of faces sharing one zone and one projection.
 struct Group {
     zone: Zone,
@@ -1818,6 +1839,10 @@ impl Projection {
     /// Read this way it reads 1.025 and keeps 3,759,168, which is the re-mesh's
     /// own share (see `texture::bake::CEILING`); seed 2 at frame 0 and the
     /// default body read 1.029 and 1.017 either way, to the bit.
+    ///
+    /// A corner within [`ON_THE_SEAM`] of the seam counts as on it, so a face
+    /// lifted past the seam but for its midline corners goes back with the
+    /// rest of it (#536).
     fn round_once(&mut self, mesh: &PolyMesh, faces: &[u32]) {
         debug_assert!(self.radii.is_empty(), "a wrap unrolled in turns");
         let mut range = (f32::INFINITY, f32::NEG_INFINITY);
@@ -1837,7 +1862,7 @@ impl Projection {
                 .zip(shifts)
                 .map(|(corner, &shift)| unrolled(self.angle[corner], shift, None))
                 .collect();
-            let back = if lifted.iter().all(|&u| u >= 1.0) {
+            let back = if lifted.iter().all(|&u| u >= 1.0 - ON_THE_SEAM) {
                 1.0
             } else {
                 0.0
