@@ -1596,6 +1596,27 @@ fn the_neck_is_the_width_of_a_neck_on_every_head_it_carries() {
     // The tree before the re-mesh read 0.647 to 0.84 (#517's note above),
     // inside both: this ruler guards #175's stump, and the throat's guards
     // (`tests/throat.rs`) hold the milestone's shape.
+    //
+    // **The ceiling 0.89 -> 0.94 for the throat's landmarks (#527,
+    // 2026-12-09).** The sternocleidomastoid stands out of the column's sides
+    // along the upper part of its run, 2 to 3 mm a side, and on the small head
+    // this ruler's minimum lives there: the small-head mass-1 cell reads 0.922
+    // (49.9 mm against a skull of 54.1) where it read 0.879 (47.6). On the
+    // other eleven cells the minimum lives lower, where the muscle has come
+    // round toward the front, and they move 0.2 to 1.3 mm, to 0.604 to 0.828.
+    // Judged by render on that body: a heavy body's thick neck under a small
+    // head, as before, with the muscle along its sides. A slower rise at the
+    // muscle's top, over half its run for a quarter, still left the cell
+    // 0.8 mm wider than before the muscle, about 0.89, and took the muscle
+    // out of the feminine body's ring (`tests/throat.rs`). Set at the cell
+    // plus about the slack #524 left.
+    //
+    // **A limit with it**: the carve's target (`NECK_SKULL`) was measured on a
+    // neck the muscle is part of, and the muscle is drawn on top of the carved
+    // column, so where it stands at the column's side the neck is that much
+    // wider than the target. The stump this ruler guards was wider than its
+    // head, and no cell comes near that; the one cell now overlaps the foot of
+    // the 0.90 to 1.21 the uncarved stump read.
     let mut grid = Vec::new();
     for &head_size in &[-1.0f32, 0.0, 1.0] {
         for &(mass, femininity) in &[(0.0f32, 0.0f32), (1.0, 0.0), (-1.0, 0.0), (0.0, 1.0)] {
@@ -1707,7 +1728,7 @@ fn the_neck_is_the_width_of_a_neck_on_every_head_it_carries() {
     println!("the column against its skull, head_size/mass/femininity: {report}");
     for (head_size, mass, femininity, _, _, ratio) in &grid {
         assert!(
-            (0.58..0.89).contains(ratio),
+            (0.58..0.94).contains(ratio),
             "head_size {head_size:+.1}, mass {mass:+.1}, femininity {femininity:+.1}: the \
              column is {ratio:.3} of the skull it carries. The grid: {report}"
         );

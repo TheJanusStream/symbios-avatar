@@ -380,11 +380,15 @@ pub(crate) fn build_body_pushed(
         // before the shelf carried the throat forward with it up to the chin.
         // See `face::neck::larynx`.
         face::raise_larynx(&mut mesh, &rig, traits);
-        // And the trapezius, last: the neck's root tilted up to C7 behind and
-        // the shoulder's slope and the upper back hung from it (#518), smooth
-        // by construction and so run after the fairing rather than relaxed by
-        // it. See `face::neck`.
+        // And the trapezius: the neck's root tilted up to C7 behind and the
+        // shoulder's slope and the upper back hung from it (#518), smooth by
+        // construction and so run after the fairing rather than relaxed by it.
+        // See `face::neck`.
         face::fill_trapezius(&mut mesh, &rig, traits);
+        // And the throat's landmarks, last, on what the fill leaves: the
+        // suprasternal notch, the clavicles and the sternocleidomastoids
+        // (#527). See `face::neck::landmarks`.
+        face::shape_landmarks(&mut mesh, &rig, traits);
         // A beast's head, shaped onto the head its plan declares (#367): the
         // beast's counterpart of the face and skull passes above, which
         // decline every head that is not a person's.

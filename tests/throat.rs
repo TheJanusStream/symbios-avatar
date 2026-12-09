@@ -1,4 +1,5 @@
-//! The throat-to-trunk junction: the collar, the nape and the trapezius.
+//! The throat-to-trunk junction: the collar, the nape, the trapezius and the
+//! throat's landmarks.
 //!
 //! **Guards fitted AFTER the geometry was agreed by render, not before** —
 //! milestone #10's standing method (#300). #301 removed a turtleneck collar
@@ -585,5 +586,187 @@ fn the_heavy_and_the_lean_muscular_builds_part_under_the_chin() {
                 gap * 1000.0
             );
         }
+    }
+}
+
+// ------------------------------------------------------------------------
+// The throat's landmarks: the notch, the clavicles and the
+// sternocleidomastoids (#527).
+// ------------------------------------------------------------------------
+
+/// The bodies the landmarks were judged on by render (#527), as femininity,
+/// mass and body fat: the frame axis's stations, mass −1 and the lean muscular
+/// mass-2 body. `None` keeps the default body fat.
+const LANDMARKED: [(f32, f32, Option<f32>); 7] = [
+    (-1.5, 0.0, None),
+    (-1.0, 0.0, None),
+    (0.0, 0.0, None),
+    (1.0, 0.0, None),
+    (1.5, 0.0, None),
+    (0.0, -1.0, None),
+    (0.0, 2.0, Some(0.08)),
+];
+
+/// A body at `femininity`, `mass` and `body_fat`, every other composite the
+/// default's.
+fn of_frame(femininity: f32, mass: f32, body_fat: Option<f32>) -> Avatar {
+    let mut record = AvatarRecord::new("Landmarks", Archetype::default());
+    record.composites.femininity = femininity;
+    record.composites.mass = mass;
+    if let Some(body_fat) = body_fat {
+        record.composites.body_fat = body_fat;
+    }
+    record.composites.sanitize();
+    record.sanitize();
+    Avatar::build_for_shape(&record).expect("a biped builds")
+}
+
+/// The neck's axis, the girdle's crown, and the head joint and its radius:
+/// the frame the landmarks are drawn in.
+fn landmark_frame(avatar: &Avatar) -> (Vec3, f32, Vec3, f32) {
+    let rig = &avatar.rig;
+    let head = *rig.in_zone(Zone::Head).first().expect("a head");
+    let neck = *rig.in_zone(Zone::Neck).first().expect("a neck");
+    let girdle = rig.joints[neck].parent.expect("a girdle");
+    let crown = rig.joints[girdle].position.y + rig.joints[girdle].radius;
+    (
+        rig.joints[neck].position,
+        crown,
+        rig.joints[head].position,
+        rig.joints[head].radius,
+    )
+}
+
+/// How far the throat's midline stands ahead of the skin 0.15 head radii
+/// either side of it at the girdle's crown, in metres: the mean over 5 mm
+/// above the crown, at it and 5 mm under it. Negative is a hollow.
+fn notch_across(avatar: &Avatar) -> f32 {
+    let (axis, crown, _, radius) = landmark_frame(avatar);
+    let front = |x: f32, y: f32| run_inside(avatar, Vec3::new(x, y, axis.z), Vec3::Z);
+    let side = 0.15 * radius;
+    let readings: Vec<f32> = [0.005f32, 0.0, -0.005]
+        .iter()
+        .map(|&rise| {
+            let y = crown + rise;
+            front(axis.x, y) - 0.5 * (front(axis.x - side, y) + front(axis.x + side, y))
+        })
+        .collect();
+    readings.iter().sum::<f32>() / readings.len() as f32
+}
+
+/// How far each sternocleidomastoid stands out of a level ring 0.35 of the
+/// way down its run, in metres, right side first: the ring's reach from the
+/// neck's axis at the muscle's azimuth less the mean of its reach one width
+/// either side.
+///
+/// The muscle's run as the render agreed it (#527, `face::neck`'s `SCM_*`):
+/// from 0.55 head radii under the head joint, 105 degrees round from dead
+/// ahead, to the crown, 14 round, 18 degrees wide at the top and four-tenths
+/// narrower at the crown as the square of the way down. 0.35 of the way down it
+/// stands 73 degrees round and 17 wide.
+fn muscle_proud(avatar: &Avatar) -> [f32; 2] {
+    let (axis, crown, head, radius) = landmark_frame(avatar);
+    let origin = head.y - 0.55 * radius;
+    let down = 0.35f32;
+    let y = origin + (crown - origin) * down;
+    let round = 105.0 + (14.0 - 105.0) * down;
+    let wide = 18.0 * (1.0 - 0.4 * down * down);
+    let reach = |degrees: f32| {
+        let (sin, cos) = degrees.to_radians().sin_cos();
+        run_inside(
+            avatar,
+            Vec3::new(axis.x, y, axis.z),
+            Vec3::new(sin, 0.0, cos),
+        )
+    };
+    [1.0f32, -1.0].map(|side| {
+        let at = side * round;
+        reach(at) - 0.5 * (reach(at - wide) + reach(at + wide))
+    })
+}
+
+#[test]
+fn the_throat_has_a_notch_at_the_crown() {
+    // #527 (review 512): the throat ran into the chest with no suprasternal
+    // notch. Read ACROSS the midline, because in profile the throat already
+    // turns into the chest at the crown and the notch only deepens the turn:
+    // the midline's dip under its chord from 0.3 head radii over the crown to
+    // 0.25 under it read 1.5 to 11.3 mm on these bodies before the notch and
+    // 4.3 to 14.4 after, ranges no bound parts. Across, the front was convex
+    // on every one of them, the midline 1.6 to 3.2 mm ahead of the skin either
+    // side, and it is hollow now, 1.2 to 2.5 mm behind it. Bound at 0.5 mm
+    // behind.
+    //
+    // Not on the heavy masculine body (femininity −1.5, mass 2), whose cells
+    // at the root of the neck are coarser than the notch: it takes 1.8 mm off
+    // a convexity of 3.7 there, and renders as a hollow.
+    for &(femininity, mass, body_fat) in &LANDMARKED {
+        let across = notch_across(&of_frame(femininity, mass, body_fat));
+        let named = format!("femininity {femininity:+.1}, mass {mass:+.1}, body fat {body_fat:?}");
+        println!(
+            "{named}: the midline stands {:.1} mm ahead of the skin either side",
+            across * 1000.0
+        );
+        assert!(
+            across < -0.0005,
+            "{named}: the midline stands {:.1} mm ahead of the skin either side of it at the \
+             girdle's crown: no suprasternal notch",
+            across * 1000.0
+        );
+    }
+}
+
+#[test]
+fn the_sternocleidomastoids_stand_out_of_the_neck() {
+    // #527 (review 512): no sternocleidomastoid. Before the muscle, every
+    // body judged read 0.5 to 1.5 mm LESS at its azimuth than the mean one
+    // width either side, a neck rounding into its sides; with it, 0.7 to 3.8
+    // mm more, on both sides of the neck. Bound at 0.25 mm more. On the heavy
+    // masculine body too, where the muscle is at its fullest.
+    //
+    // A third of the way down, not halfway: further down the column's own
+    // shape varies more than the muscle stands, and halfway down two of these
+    // bodies read more at its azimuth before it was drawn.
+    for &(femininity, mass, body_fat) in LANDMARKED.iter().chain(&[(-1.5, 2.0, None)]) {
+        let proud = muscle_proud(&of_frame(femininity, mass, body_fat));
+        let named = format!("femininity {femininity:+.1}, mass {mass:+.1}, body fat {body_fat:?}");
+        println!(
+            "{named}: the ring reads {:.1} / {:.1} mm more at the muscle",
+            proud[0] * 1000.0,
+            proud[1] * 1000.0
+        );
+        for (proud, side) in proud.iter().zip(["right", "left"]) {
+            assert!(
+                *proud > 0.00025,
+                "{named}: on the {side}, the ring a third of the way down the muscle's run reads \
+                 {:.1} mm more at its azimuth than one width either side: no \
+                 sternocleidomastoid",
+                proud * 1000.0
+            );
+        }
+    }
+}
+
+#[test]
+fn fat_buries_the_throat_s_landmarks() {
+    // #527: padding fades the landmarks and takes them away at 0.45
+    // (`LANDMARK_FAT` in `face::neck`), and mass 2 at 60% fat is well past
+    // it. There the ring reads 2.4 mm less at the muscle's azimuth than either
+    // side, as before the landmarks; drawn whole, the muscle would add over
+    // 4 mm to that. The notch has no guard here: at 60% fat the throat's own
+    // front is barely convex across the crown, landmarks or none.
+    let proud = muscle_proud(&of_frame(0.0, 2.0, Some(0.60)));
+    println!(
+        "mass +2, 60% fat: the ring reads {:.1} / {:.1} mm more at the muscle",
+        proud[0] * 1000.0,
+        proud[1] * 1000.0
+    );
+    for (proud, side) in proud.iter().zip(["right", "left"]) {
+        assert!(
+            *proud < 0.0,
+            "mass +2, 60% fat: on the {side}, the ring reads {:.1} mm more at the muscle's \
+             azimuth than either side: the sternocleidomastoid stands out of a body fat buries it in",
+            proud * 1000.0
+        );
     }
 }

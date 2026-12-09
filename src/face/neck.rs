@@ -1678,9 +1678,9 @@ fn smoothed(mut ring: [f32; BINS]) -> [f32; BINS] {
 /// Both fade out ahead of the trapezius's front edge (`FORE_FADE`), which
 /// runs from the side of the column to the acromion.
 ///
-/// Runs last of the column's passes, after [`shape`]: the fill is smooth by
-/// construction and the fairing before it would only relax it. Moves
-/// vertices without adding any.
+/// Runs after [`shape`], and last of the column's passes but [`landmarks`],
+/// which draws on what it leaves: the fill is smooth by construction and the
+/// fairing before it would only relax it. Moves vertices without adding any.
 pub fn trapezius(mesh: &mut PolyMesh, rig: &Rig, traits: &HeadTraits) {
     let Some(&head) = rig.in_zone(Zone::Head).first() else {
         return;
@@ -2105,6 +2105,372 @@ pub(super) fn taubin(mesh: &mut PolyMesh, around: &[Vec<u32>], weight: &[f32], p
     }
 }
 
+/// How far the suprasternal notch sinks the throat's midline at the girdle's
+/// crown, in head radii, on a body with no padding (#527).
+///
+/// **The throat ran into the chest with nothing to say where** (review 512: no
+/// suprasternal notch, no clavicles' relief and no sternocleidomastoid, the
+/// upper chest one fan from a single vertex). [`landmarks`] draws all three on
+/// the finished column. The notch is a hollow pushed dead back, centred on the
+/// crown, which is the girdle's top and the root's front ([`Root`]): a
+/// Gaussian [`NOTCH_WIDTH`] across, [`NOTCH_ABOVE`] up the throat and
+/// [`NOTCH_BELOW`] down onto the sternum. 4.6 mm on the default body.
+///
+/// Provenance: **tuned by render** (#527), with every landmark below, front,
+/// three quarters and in profile, on the default body, femininity −1 and 1.5,
+/// mass −1 and the lean muscular mass-2 body, and checked on 40% fat, seed 9
+/// and the heavy masculine body.
+const NOTCH_DEPTH: f32 = 0.045;
+
+/// How far across the midline the notch reaches, in head radii, where it has
+/// fallen to a third (e^−1).
+///
+/// Provenance: **tuned by render** (#527).
+const NOTCH_WIDTH: f32 = 0.11;
+
+/// How far up the throat the notch reaches over the crown, in head radii,
+/// where it has fallen to a third.
+///
+/// **Taller above than below** ([`NOTCH_BELOW`]): the hollow runs up between
+/// the sternocleidomastoids' sternal heads, where the trachea stands behind
+/// them.
+///
+/// **Its tail lowers the larynx's lower flank.** The larynx stands 20 to
+/// 30 mm over the crown on the frame axis's stations (`LARYNX`), where the
+/// notch still sinks the midline by 1.6 to 2.5 mm: the larynx stands 1 to
+/// 1.6 mm less proud of the throat above it and 1.6 to 2.2 mm more of the
+/// throat below it. In profile it reads more clearly, not less, with the hollow under
+/// it, on femininity −1.5 and −1; 0.20 rendered the same.
+///
+/// Provenance: **tuned by render** (#527).
+const NOTCH_ABOVE: f32 = 0.28;
+
+/// How far down onto the sternum the notch reaches under the crown, in head
+/// radii, where it has fallen to a third.
+///
+/// **Short, because the manubrium stands forward of the trachea**, and long
+/// enough not to cut a ledge: at 0.10 the chest rose from the notch as a step in
+/// profile, and at this length the sternum's edge is a small step forward
+/// still, which is the manubrium's.
+///
+/// Provenance: **tuned by render** (#527).
+const NOTCH_BELOW: f32 = 0.22;
+
+/// How far each clavicle stands out of the chest along its line, in head
+/// radii, on a neutral body with no padding (#527).
+///
+/// The bone runs from its sternal end beside the notch, [`CLAVICLE_HEAD`] off
+/// the midline and [`CLAVICLE_DROP`] under the crown, straight out to the
+/// acromion's top, and stands out as a ridge [`CLAVICLE_WIDTH`] tall, pushed
+/// away from a point inside the chest ([`PUSH_FROM`]). It fades in over the
+/// half of [`CLAVICLE_HEAD`] nearest its sternal end and out over the fifth of
+/// the run before [`CLAVICLE_END`], where the shoulder's top takes over.
+///
+/// **Less on a muscular body and more on a slight one**: divided by
+/// [`HeadTraits::brawn`] and scaled by two less [`HeadTraits::trapezius`], so
+/// the muscle that grows over the shoulder buries the bone, as it does in life.
+/// 3.6 mm on the default body, 1.8 on the heavy masculine one.
+///
+/// Provenance: **tuned by render** (#527).
+const CLAVICLE_RIDGE: f32 = 0.035;
+
+/// How far off the midline each clavicle's sternal end stands, in head radii.
+///
+/// Provenance: **tuned by render** (#527).
+const CLAVICLE_HEAD: f32 = 0.22;
+
+/// How far under the girdle's crown each clavicle's sternal end stands, in
+/// head radii.
+///
+/// Provenance: **tuned by render** (#527).
+const CLAVICLE_DROP: f32 = 0.12;
+
+/// How tall the clavicle's ridge is, in head radii, where it has fallen to a
+/// third either side of its line.
+///
+/// Provenance: **tuned by render** (#527).
+const CLAVICLE_WIDTH: f32 = 0.14;
+
+/// How far out along its run, from the sternal end to the acromion, the
+/// clavicle's ridge is gone.
+///
+/// Provenance: **tuned by render** (#527).
+const CLAVICLE_END: f32 = 0.85;
+
+/// How deep the hollow over each clavicle sinks, in head radii, on a body with
+/// no padding (#527): the supraclavicular fossa, between the
+/// sternocleidomastoid, the trapezius and the bone.
+///
+/// [`FOSSA_ABOVE`] over the clavicle's line and [`FOSSA_WIDTH`] tall, pushed
+/// in toward [`PUSH_FROM`]'s point. Whole from 0.15 of the way out along the
+/// bone to 0.6, faded in from the sternal end and out by 0.8. 3.6 mm on the
+/// default body.
+///
+/// Provenance: **tuned by render** (#527).
+const FOSSA_DEPTH: f32 = 0.035;
+
+/// How far over the clavicle's line the fossa's floor stands, in head radii.
+///
+/// Provenance: **tuned by render** (#527).
+const FOSSA_ABOVE: f32 = 0.16;
+
+/// How tall the fossa is, in head radii, where it has fallen to a third either
+/// side of its floor.
+///
+/// Provenance: **tuned by render** (#527).
+const FOSSA_WIDTH: f32 = 0.09;
+
+/// How far below the girdle's crown the point the clavicles and the fossae are
+/// pushed away from stands, in head radii, at the girdle's own depth (#527).
+///
+/// **Away from a point inside the chest, not along the surface's normal.**
+/// Pushed along the vertex normals, the relief left a dark fleck where the
+/// normals of the chest's coarse fan disagree; pushed away from one point,
+/// neighbouring vertices move nearly in parallel whatever cells they stand on.
+/// The facing the push takes (its forward share) fades the relief out toward
+/// the shoulder's top and the column's sides.
+///
+/// Provenance: **tuned by render** (#527).
+const PUSH_FROM: f32 = 0.6;
+
+/// How far each sternocleidomastoid stands out of the column, in head radii,
+/// on a neutral body with no padding (#527).
+///
+/// The muscle runs from behind the ear, [`SCM_ORIGIN`] under the head joint and
+/// [`SCM_TOP`] round from dead ahead, down and forward to its sternal head
+/// beside the notch at [`SCM_FOOT`], as a ridge [`SCM_SPREAD`] wide round the
+/// column that narrows toward the sternum ([`SCM_TAPER`]), pushed straight out
+/// from the neck's axis. It rises in over [`SCM_RISE`] of its run and settles
+/// into the crown over the last [`SCM_SETTLE`].
+///
+/// **More on a muscular body and a masculine frame**: scaled by
+/// [`HeadTraits::brawn`] and [`HeadTraits::trapezius`]. 4.6 mm on the default
+/// body, where a level ring 44 mm over the crown reads 4.6 mm more at 50
+/// degrees round, and 8.8 on the heavy masculine one.
+///
+/// Provenance: **tuned by render** (#527).
+const SCM_HEIGHT: f32 = 0.045;
+
+/// How far under the head joint the sternocleidomastoid's run starts, in head
+/// radii: behind the ear, at the mastoid.
+///
+/// Provenance: **tuned by render** (#527).
+const SCM_ORIGIN: f32 = 0.55;
+
+/// How far round from dead ahead the sternocleidomastoid stands at the top of
+/// its run, in degrees: past the column's side, behind the ear.
+///
+/// Provenance: **tuned by render** (#527).
+const SCM_TOP: f32 = 105.0;
+
+/// How far round from dead ahead the sternocleidomastoid's sternal head stands
+/// at the crown, in degrees: beside the notch.
+///
+/// Provenance: **tuned by render** (#527).
+const SCM_FOOT: f32 = 14.0;
+
+/// How wide round the column the sternocleidomastoid is at the top of its run,
+/// in degrees, where it has fallen to a third either side.
+///
+/// Provenance: **tuned by render** (#527).
+const SCM_SPREAD: f32 = 18.0;
+
+/// How much narrower the sternocleidomastoid is at the crown than at the top
+/// of its run, as a share of [`SCM_SPREAD`], narrowing as the square of the way
+/// down.
+///
+/// Provenance: **tuned by render** (#527).
+const SCM_TAPER: f32 = 0.4;
+
+/// Over how much of its run, from the top, the sternocleidomastoid rises in.
+///
+/// Provenance: **tuned by render** (#527).
+const SCM_RISE: f32 = 0.25;
+
+/// Over how much of its run, at the crown, the sternocleidomastoid settles
+/// into the chest.
+///
+/// Provenance: **tuned by render** (#527).
+const SCM_SETTLE: f32 = 0.12;
+
+/// How much padding takes the landmarks away: they fade as it grows and are
+/// gone at this much (#527).
+///
+/// **Fat buries the notch, the bones and the muscle's edge.** Nothing fades on
+/// a body no fatter than the default, whatever its mass, since
+/// [`HeadTraits::padding`] is nothing there; at 40% fat a third of each is left
+/// at mass 0, a fifth at mass 1 and none at mass 2.
+///
+/// **A lean body is not drawn sharper.** Every body at the default fat or
+/// leaner carries the same landmarks, scaled only by its build: a temporary
+/// limit, since padding reads no leaner than the default.
+///
+/// Provenance: **tuned by render** (#527), on 40% fat at mass 0 and seed 9.
+const LANDMARK_FAT: f32 = 0.45;
+
+/// Draws the throat's landmarks on the finished column (#527): the
+/// suprasternal notch, the clavicles' relief with the hollow over each, and the
+/// sternocleidomastoids.
+///
+/// **Last of the column's passes, after the trapezius fill**, which is smooth
+/// by construction and fills the shoulder's top: the relief is drawn on what
+/// the fill leaves, so no fairing, shelf or fill takes it. It moves vertices
+/// and adds none, so the budget cannot see it.
+///
+/// **On the surface the column already has.** Review 512 read the upper chest
+/// as one fan from a single vertex, and the fan is still there: a pole 40 mm
+/// under the crown on the default body. The landmarks stand above it, on the
+/// rows the column's refinement and the shoulder band lay at the neck's root.
+/// A band splitting the coarse faces round the notch was tried (#527): split
+/// linearly it cost 600 to 750 triangles a body, and 70 to 390 split by size,
+/// and rendered the same as no band on the bare body, while the shirt over it
+/// creased along the band's edge on the lean muscular body and seed 42.
+///
+/// Every term fades with padding (`LANDMARK_FAT`). Does nothing to a body with
+/// no girdle or acromion, nor to one whose head or trunk its plan does not call
+/// human (#365).
+pub fn landmarks(mesh: &mut PolyMesh, rig: &Rig, traits: &HeadTraits) {
+    let Some(relief) = Relief::of(rig, traits) else {
+        return;
+    };
+    for point in &mut mesh.positions {
+        if relief.reaches(*point) && on_column(rig, *point) {
+            *point += relief.push(*point);
+        }
+    }
+}
+
+/// The landmarks' frame on one body, their sizes already scaled to its build
+/// and faded with its padding: see [`landmarks`].
+struct Relief {
+    /// The head's radius, the ruler every landmark is drawn in.
+    radius: f32,
+    /// The neck joint: the column's axis.
+    axis: Vec3,
+    /// The neck joint's radius.
+    column: f32,
+    /// The girdle's crown: the notch's height.
+    crown: f32,
+    /// How far out the acromion stands: where each clavicle ends.
+    reach: f32,
+    /// How high the acromion's top stands.
+    acromion: f32,
+    /// What the clavicles and the fossae are pushed away from: see
+    /// [`PUSH_FROM`].
+    centre: Vec3,
+    /// Where the sternocleidomastoid's run starts: see [`SCM_ORIGIN`].
+    origin: f32,
+    /// The notch's depth, in metres: [`NOTCH_DEPTH`], faded.
+    notch: f32,
+    /// The clavicle's height, in metres: [`CLAVICLE_RIDGE`], built and faded.
+    ridge: f32,
+    /// The fossa's depth, in metres: [`FOSSA_DEPTH`], faded.
+    fossa: f32,
+    /// The sternocleidomastoid's height, in metres: [`SCM_HEIGHT`], built and
+    /// faded.
+    muscle: f32,
+}
+
+impl Relief {
+    /// The relief `rig` and `traits` call for, or `None` where [`landmarks`]
+    /// draws nothing.
+    fn of(rig: &Rig, traits: &HeadTraits) -> Option<Self> {
+        let (column, girdle, arm) = shoulder(rig)?;
+        let &head = rig.in_zone(Zone::Head).first()?;
+        let radius = rig.joints[head].radius;
+        let lean = 1.0 - traits.padding / LANDMARK_FAT;
+        if radius <= f32::EPSILON || lean <= 0.0 {
+            return None;
+        }
+        let crown = girdle.position.y + girdle.radius;
+        let frame = traits.trapezius;
+        Some(Self {
+            radius,
+            axis: column.position,
+            column: column.radius,
+            crown,
+            reach: arm.position.x.abs(),
+            acromion: arm.position.y + arm.radius,
+            centre: Vec3::new(
+                column.position.x,
+                crown - PUSH_FROM * radius,
+                girdle.position.z,
+            ),
+            origin: rig.joints[head].position.y - SCM_ORIGIN * radius,
+            notch: NOTCH_DEPTH * radius * lean,
+            ridge: CLAVICLE_RIDGE * radius * lean * (2.0 - frame).max(0.1) / traits.brawn,
+            fossa: FOSSA_DEPTH * radius * lean,
+            muscle: SCM_HEIGHT * radius * lean * traits.brawn * frame,
+        })
+    }
+
+    /// Whether any landmark can reach `point`: a box round all of them, read
+    /// before the bone lookup `on_column` makes. Each fall is taken four of its
+    /// lengths out, where a Gaussian is down to a nine-millionth (e^−16).
+    fn reaches(&self, point: Vec3) -> bool {
+        let radius = self.radius;
+        let top = self.origin.max(self.crown + 4.0 * NOTCH_ABOVE * radius);
+        let bottom = (self.acromion.min(self.crown - CLAVICLE_DROP * radius)
+            - 4.0 * CLAVICLE_WIDTH * radius)
+            .min(self.crown - 4.0 * NOTCH_BELOW * radius);
+        point.y < top && point.y > bottom && (point.x - self.axis.x).abs() < self.reach
+    }
+
+    /// How far the landmarks move `point`.
+    fn push(&self, point: Vec3) -> Vec3 {
+        let radius = self.radius;
+        let across = point.x - self.axis.x;
+        let mut push = Vec3::ZERO;
+
+        // The notch, dead back, on the column's front.
+        if point.z > self.axis.z {
+            let rise = point.y - self.crown;
+            let tall = radius * if rise > 0.0 { NOTCH_ABOVE } else { NOTCH_BELOW };
+            let spread = (across / (NOTCH_WIDTH * radius)).powi(2) + (rise / tall).powi(2);
+            push.z -= self.notch * (-spread).exp();
+        }
+
+        // The clavicle and the fossa over it, on the front of the root.
+        let out = (point - self.centre).normalize_or_zero();
+        let side = across.abs();
+        let head = CLAVICLE_HEAD * radius;
+        if out.z > 0.0
+            && point.z > self.axis.z - self.column
+            && side > 0.5 * head
+            && side < self.reach
+            && self.reach > head
+        {
+            let along = ((side - head) / (self.reach - head)).clamp(0.0, 1.0);
+            let start = self.crown - CLAVICLE_DROP * radius;
+            let line = start + (self.acromion - start) * along;
+            let ridge = self.ridge
+                * (-((point.y - line) / (CLAVICLE_WIDTH * radius)).powi(2)).exp()
+                * smooth((side - 0.5 * head) / (0.5 * head))
+                * smooth((CLAVICLE_END - along) / 0.2);
+            let fossa = self.fossa
+                * (-((point.y - line - FOSSA_ABOVE * radius) / (FOSSA_WIDTH * radius)).powi(2))
+                    .exp()
+                * smooth(along / 0.15)
+                * smooth((0.8 - along) / 0.2);
+            push += out * ((ridge - fossa) * smooth(out.z / 0.5));
+        }
+
+        // The sternocleidomastoid, straight out from the axis, down the
+        // column's side from behind the ear to beside the notch.
+        let flat = Vec3::new(across, 0.0, point.z - self.axis.z);
+        let far = flat.length();
+        if point.y < self.origin && point.y > self.crown && far > f32::EPSILON {
+            let down = (self.origin - point.y) / (self.origin - self.crown);
+            let round = flat.x.atan2(flat.z).abs();
+            let centre = (SCM_TOP + (SCM_FOOT - SCM_TOP) * down).to_radians();
+            let wide = SCM_SPREAD.to_radians() * (1.0 - SCM_TAPER * down * down);
+            let rise = smooth(down / SCM_RISE) * smooth((1.0 - down) / SCM_SETTLE);
+            push += flat / far * (self.muscle * (-((round - centre) / wide).powi(2)).exp() * rise);
+        }
+        push
+    }
+}
+
 /// Which vertices the column may move.
 ///
 /// Zone rather than height, and then height on top of it: an arm crosses these
@@ -2299,5 +2665,106 @@ mod tests {
                 worst * 1000.0
             );
         }
+    }
+
+    /// The default body's rig and head traits.
+    fn default_frame() -> (Rig, HeadTraits) {
+        let mut record = AvatarRecord::new("Landmarks", Archetype::default());
+        record.sanitize();
+        let rig = Rig::from_skeleton(&record.skeleton()).expect("the default body rigs");
+        (rig, HeadTraits::of(&record.composites))
+    }
+
+    #[test]
+    fn each_landmark_moves_the_surface_its_own_way() {
+        // #527, read on the relief rather than on the built surface, where the
+        // clavicle cannot be told from the chest's own bend: the bend IS the
+        // shoulder line, and on the bodies judged the ridge added 1.6 to 4.9 mm
+        // to a second difference down the chest that read −6.3 to 9.3 mm
+        // without it.
+        // The notch and the sternocleidomastoid have guards on the built body
+        // in `tests/throat.rs`.
+        let (rig, traits) = default_frame();
+        let relief = Relief::of(&rig, &traits).expect("a person's throat has landmarks");
+        let radius = relief.radius;
+        let axis = relief.axis;
+        let ahead = axis.z + relief.column;
+
+        // The notch: its whole depth, dead back, on the midline at the crown.
+        let notch = relief.push(Vec3::new(axis.x, relief.crown, ahead));
+        assert!(
+            (notch - Vec3::new(0.0, 0.0, -NOTCH_DEPTH * radius)).length() < 1e-6,
+            "the notch moves the midline at the crown by {notch:?}"
+        );
+
+        // The clavicle: forward on its line, a third of the way out, and the
+        // fossa back over it.
+        let head = CLAVICLE_HEAD * radius;
+        let side = axis.x + head + 0.3 * (relief.reach - head);
+        let start = relief.crown - CLAVICLE_DROP * radius;
+        let line = start + (relief.acromion - start) * 0.3;
+        for (rise, raised) in [(0.0, true), (FOSSA_ABOVE * radius, false)] {
+            let point = Vec3::new(side, line + rise, ahead);
+            let out = (point - relief.centre).normalize_or_zero();
+            let moved = relief.push(point).dot(out);
+            let (named, outward) = if raised {
+                ("clavicle", 1.0)
+            } else {
+                ("fossa", -1.0)
+            };
+            println!("the {named}: {:.2} mm out", moved * 1000.0);
+            assert!(
+                moved * outward > 0.001,
+                "the {named} moves {:.2} mm out",
+                moved * 1000.0
+            );
+        }
+
+        // The sternocleidomastoid: its whole height, straight out, halfway
+        // down its run at its own azimuth.
+        let y = 0.5 * (relief.origin + relief.crown);
+        let (sin, cos) = (0.5 * (SCM_TOP + SCM_FOOT)).to_radians().sin_cos();
+        let flat = Vec3::new(sin, 0.0, cos);
+        let moved = relief.push(Vec3::new(axis.x, y, axis.z) + flat * relief.column);
+        let height = SCM_HEIGHT * radius * traits.brawn * traits.trapezius;
+        assert!(
+            (moved.dot(flat) - height).abs() < 0.02 * height && moved.y.abs() < 1e-6,
+            "the sternocleidomastoid moves its line by {moved:?}, not {:.2} mm out",
+            height * 1000.0
+        );
+    }
+
+    #[test]
+    fn the_landmarks_fade_with_padding_and_decline_a_beast() {
+        let (rig, mut traits) = default_frame();
+        let whole = Relief::of(&rig, &traits).expect("a person's throat has landmarks");
+        traits.padding = 0.5 * LANDMARK_FAT;
+        let half = Relief::of(&rig, &traits).expect("a half-padded throat keeps half");
+        for (half, whole, named) in [
+            (half.notch, whole.notch, "notch"),
+            (half.ridge, whole.ridge, "clavicle"),
+            (half.fossa, whole.fossa, "fossa"),
+            (half.muscle, whole.muscle, "sternocleidomastoid"),
+        ] {
+            assert!(
+                (half - 0.5 * whole).abs() < 1e-6 && whole > 0.0,
+                "half the padding leaves the {named} {half} of {whole}"
+            );
+        }
+        traits.padding = LANDMARK_FAT;
+        assert!(
+            Relief::of(&rig, &traits).is_none(),
+            "a throat padded to `LANDMARK_FAT` keeps its landmarks"
+        );
+        // A quadruped's head and trunk are not a person's (#365).
+        let beast = AvatarRecord::new(
+            "Beast",
+            Archetype::Quadruped(crate::QuadrupedParams::default()),
+        );
+        let rig = Rig::from_skeleton(&beast.skeleton()).expect("a quadruped rigs");
+        assert!(
+            Relief::of(&rig, &HeadTraits::of(&beast.composites)).is_none(),
+            "a quadruped's throat has a person's landmarks"
+        );
     }
 }
