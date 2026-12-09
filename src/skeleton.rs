@@ -311,6 +311,25 @@ pub struct Skeleton {
     /// Defaulted at the field, for [`Self::anatomy`]'s reason.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub beast_feet: Option<BeastFeet>,
+    /// The neck's node as it stood before the body's fat grew it (#544): on
+    /// a person whose neck the fat grew, the neck node with the radius and the
+    /// offset its plan draws without the fat's share; `None` on every other
+    /// body.
+    ///
+    /// **Read by the face's refinement, and nothing else.** The cage's lowest
+    /// head rows are subdivided out of the head's rings and the neck's
+    /// together, so a fatter neck spreads them out round the jaw and fewer of
+    /// the face's cells fall inside the bands
+    /// [`refine_face`](crate::face::refine_face) splits, the finest of them
+    /// under the chin. The build therefore chooses the cells to split as they
+    /// stand on a cage with this node in the neck's place, and builds every
+    /// surface on the grown neck.
+    ///
+    /// Defaulted at the field, for [`Self::anatomy`]'s reason: a skeleton
+    /// written before this existed refines its face as every build before it
+    /// did.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub neck_before_fat: Option<Node>,
 }
 
 impl Skeleton {

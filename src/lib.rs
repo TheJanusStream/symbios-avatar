@@ -344,7 +344,11 @@ pub(crate) fn build_body_pushed(
         // Resolution first, then shape. `refine_face` only adds vertices and
         // moves none, so `shape_skull` maps all of them onto the skull together
         // and the face is sampled finely rather than subdivided after the fact.
-        mesh = face::refine_face(&mesh, &rig, FACE_REFINEMENT);
+        // On a body whose fat grew its neck, the cells it splits are chosen
+        // where they stand on the same body built on the neck before the fat
+        // (#544). See `Skeleton::neck_before_fat`.
+        let lean = lean_reference(skeleton, config, subdivisions);
+        mesh = face::refine_face_against(&mesh, lean.as_ref(), &rig, FACE_REFINEMENT);
         mesh = face::refine_neck(&mesh, &rig, traits);
         // And the trunk, for the same reason and in the same block: the chest
         // is carved onto this surface long after `Avatar::build` has taken it
@@ -405,6 +409,28 @@ pub(crate) fn build_body_pushed(
         extremity::foot::shape(&mut mesh, &rig);
     }
     Ok((mesh, pushed, subdivided))
+}
+
+/// The surface the face's refinement chooses its cells on (#544): the body
+/// subdivided from a cage with [`Skeleton::neck_before_fat`] in the neck's
+/// place. `None` on a body whose plan records no such node, or whose neck no
+/// longer stands where the plan put it, or whose reference cage fails to
+/// build: the face's refinement then chooses its cells on the body itself.
+fn lean_reference(
+    skeleton: &Skeleton,
+    config: &CageConfig,
+    subdivisions: usize,
+) -> Option<PolyMesh> {
+    let lean = skeleton.neck_before_fat?;
+    let neck = skeleton
+        .nodes
+        .iter()
+        .position(|node| node.zone == lean.zone && node.position == lean.position)?;
+    let mut reference = skeleton.clone();
+    reference.nodes[neck] = lean;
+    reference.neck_before_fat = None;
+    let cage = build_cage(&reference, config).ok()?;
+    Some(catmull_clark(&cage, subdivisions))
 }
 pub use texture::{AtlasGeometry, Condition, SkinParams, bake_geometry, paint_skin};
 pub use uv::{Chart, UvConfig, UvUnwrap, unwrap};

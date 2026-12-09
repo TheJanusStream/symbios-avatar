@@ -360,6 +360,15 @@ impl BodyPlan for HumanoidParams {
                 .with_offset(d.neck_offset)
                 .in_zone(Zone::Neck),
         );
+        // And the same node before the body's fat grew it, which the build
+        // lays the face's refinement out against (#544). See
+        // `Skeleton::neck_before_fat`.
+        skeleton.neck_before_fat = d.neck_before_fat.map(|(radius, offset)| {
+            let mut lean = skeleton.nodes[neck as usize];
+            lean.radius = radius;
+            lean.offset = offset;
+            lean
+        });
         // A skull takes two nodes. One leaf gives a capped tube whose dome
         // collapses under subdivision, leaving a flat-topped stub with the head
         // joint sitting at the very top of the body — which is exactly what a

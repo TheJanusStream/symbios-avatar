@@ -521,6 +521,71 @@ fn a_body_no_fatter_than_the_default_carries_no_padding() {
 }
 
 #[test]
+fn the_plan_hands_on_the_neck_before_the_fat_grew_it() {
+    // #544. The face's refinement chooses its cells on the body built on the
+    // neck before the fat grew it, so the plan hands that node on wherever the
+    // fat grew the neck and nowhere else: a body no fatter than the default
+    // hands on none and builds exactly as it did. Where there is one, it is
+    // the neck's own node, thinner and swept back less, and nothing else.
+    let mut handed_on = 0;
+    for mass in [-1.0f32, 0.0, 1.0, 2.0, 3.0] {
+        for femininity in [-1.5f32, 0.0, 1.5] {
+            for body_fat in [None, Some(0.08f32), Some(0.30), Some(0.60)] {
+                let mut record = AvatarRecord::new("Lean neck", Archetype::default());
+                record.composites.mass = mass;
+                record.composites.femininity = femininity;
+                if let Some(body_fat) = body_fat {
+                    record.composites.body_fat = body_fat;
+                }
+                record.composites.sanitize();
+                let padding = HeadTraits::of(&record.composites).padding;
+                let named = format!(
+                    "mass {mass:+.1}, femininity {femininity:+.1}, body fat {:.2}",
+                    record.composites.body_fat
+                );
+                let skeleton = record.skeleton();
+                let Some(lean) = skeleton.neck_before_fat else {
+                    continue;
+                };
+                assert!(
+                    padding > 0.0,
+                    "{named}: a lean neck handed on by a body no fatter than the default"
+                );
+                let neck = skeleton
+                    .nodes
+                    .iter()
+                    .find(|node| node.zone == Zone::Neck)
+                    .expect("a neck");
+                assert!(
+                    lean.radius < neck.radius,
+                    "{named}: the lean neck is {:.4} m against the grown {:.4}",
+                    lean.radius,
+                    neck.radius
+                );
+                assert!(
+                    lean.offset.y > neck.offset.y,
+                    "{named}: the lean neck is swept back {:.4} m against the grown {:.4}",
+                    -lean.offset.y,
+                    -neck.offset.y
+                );
+                let mut grown = lean;
+                grown.radius = neck.radius;
+                grown.offset = neck.offset;
+                assert_eq!(
+                    grown, *neck,
+                    "{named}: the lean neck differs in more than its radius and its sweep"
+                );
+                handed_on += 1;
+            }
+        }
+    }
+    assert!(
+        handed_on >= 20,
+        "only {handed_on} of the sweep's bodies hand on a lean neck"
+    );
+}
+
+#[test]
 fn fat_keeps_the_neck_its_share_of_the_shoulders() {
     // #526. Review 512 reads ANSUR II's men at 0.77 to 0.78 of neck girth over
     // shoulder breadth in every build group, and #520 grew the neck with the

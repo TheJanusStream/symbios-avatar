@@ -1197,9 +1197,54 @@ impl PolyMesh {
         along: Option<Vec3>,
         plane: Option<f32>,
     ) -> PolyMesh {
+        self.refined_carrying(selected, round, along, plane, None).0
+    }
+
+    /// [`PolyMesh::refine_curved`], carrying a value on each vertex through
+    /// the split (#544): handed one per vertex in `carried`, it hands back the
+    /// refined mesh and one per vertex of it. A vertex the split keeps keeps
+    /// its value, and one it adds takes the mean of the corners it is made
+    /// from, the two ends of the edge it splits or every corner of the face it
+    /// centres: the value interpolated linearly onto the new vertex, before
+    /// the lift that bends the new vertex itself onto the surface.
+    ///
+    /// The mesh is exactly the one [`PolyMesh::refine_curved`] makes from the
+    /// same faces.
+    pub(crate) fn refine_curved_carrying(
+        &self,
+        selected: &[bool],
+        carried: &[Vec3],
+    ) -> (PolyMesh, Vec<Vec3>) {
+        self.refined_carrying(selected, ROUND, None, None, Some(carried))
+    }
+
+    /// [`PolyMesh::refine_curved_along`], carrying a value on each vertex
+    /// through the split as [`PolyMesh::refine_curved_carrying`] does.
+    pub(crate) fn refine_curved_along_carrying(
+        &self,
+        selected: &[bool],
+        axis: Vec3,
+        carried: &[Vec3],
+    ) -> (PolyMesh, Vec<Vec3>) {
+        self.refined_carrying(selected, ROUND, axis.try_normalize(), None, Some(carried))
+    }
+
+    /// [`PolyMesh::refined`], and the carried values, one per vertex of the
+    /// mesh it hands back, when `carried` holds one per vertex of this one.
+    /// Empty when `carried` is `None`.
+    fn refined_carrying(
+        &self,
+        selected: &[bool],
+        round: f32,
+        along: Option<Vec3>,
+        plane: Option<f32>,
+        carried: Option<&[Vec3]>,
+    ) -> (PolyMesh, Vec<Vec3>) {
+        debug_assert!(carried.is_none_or(|carried| carried.len() == self.positions.len()));
+        let mut carry = carried.map(<[Vec3]>::to_vec).unwrap_or_default();
         let chosen = |face: usize| selected.get(face).copied().unwrap_or(false);
         if !(0..self.faces.len()).any(chosen) {
-            return self.clone();
+            return (self.clone(), carry);
         }
         // Which edge a halved quad's cut starts on: `Some(0)` cuts edges 0-1
         // and 2-3, `Some(1)` cuts 1-2 and 3-0, and `None` quarters the face.
@@ -1263,9 +1308,19 @@ impl PolyMesh {
                     // that fails both comparisons.
                     let crossing = along.zip(plane).and_then(|(axis, level)| {
                         let t = (level - axis.dot(from)) / axis.dot(to - from);
-                        (t > 0.0 && t < 1.0).then(|| from + (to - from) * t)
+                        (t > 0.0 && t < 1.0).then_some(t)
                     });
-                    let at = crossing.unwrap_or((from + to) * 0.5);
+                    let at = match crossing {
+                        Some(t) => from + (to - from) * t,
+                        None => (from + to) * 0.5,
+                    };
+                    if let Some(carried) = carried {
+                        let (from, to) = (carried[a as usize], carried[b as usize]);
+                        carry.push(match crossing {
+                            Some(t) => from + (to - from) * t,
+                            None => (from + to) * 0.5,
+                        });
+                    }
                     slot.insert(refined.push_vertex(lifted(at, &[a, b])));
                 }
             }
@@ -1300,6 +1355,10 @@ impl PolyMesh {
                 refined.push_face(absorbed(&[a, near, far, d]));
                 refined.push_face(absorbed(&[near, b, c, far]));
             } else if chosen(index) {
+                if let Some(carried) = carried {
+                    let sum: Vec3 = face.iter().map(|&corner| carried[corner as usize]).sum();
+                    carry.push(sum / face.len() as f32);
+                }
                 let centre = refined.push_vertex(lifted(self.face_centroid(index), face));
                 for corner in 0..face.len() {
                     let previous = (corner + face.len() - 1) % face.len();
@@ -1314,7 +1373,8 @@ impl PolyMesh {
             }
         }
 
-        refined
+        debug_assert!(carried.is_none() || carry.len() == refined.positions.len());
+        (refined, carry)
     }
 
     /// How deeply each vertex sits in a cavity: `0` on flat or convex surface,
@@ -2542,6 +2602,49 @@ mod tests {
         let refined = cube.refine(&vec![false; cube.face_count()]);
         assert_eq!(refined.positions, cube.positions);
         assert_eq!(refined.faces, cube.faces);
+    }
+
+    #[test]
+    fn a_carried_value_rides_through_the_split_and_leaves_it_alone() {
+        // #544. The face's refinement carries each vertex's offset to a
+        // reference surface through its splits, so the carrying splits must
+        // make exactly the mesh the plain ones make, and hand back one value
+        // per vertex of it, interpolated as the vertex itself was placed. On a
+        // flat sheet the lift is zero and every new vertex is a plain midpoint
+        // or centre, so a value linear in position comes out as that function
+        // of every vertex's position. Part of the sheet each pass, quartered
+        // and halved in turn, so the later passes split the n-gons a band's
+        // edge leaves.
+        let flat = sheet(4, 3, 1.0, 2.0);
+        let value = |at: Vec3| Vec3::new(2.0 * at.x - at.y, 0.5 * at.y + 3.0, at.x + at.y);
+        let (mut plain, mut mesh) = (flat.clone(), flat.clone());
+        let mut carried: Vec<Vec3> = flat.positions.iter().map(|&at| value(at)).collect();
+        for pass in 0..4 {
+            let selected: Vec<bool> = (0..mesh.face_count())
+                .map(|face| (face + pass) % 3 != 0)
+                .collect();
+            let (next, carry) = if pass % 2 == 0 {
+                plain = plain.refine_curved(&selected);
+                mesh.refine_curved_carrying(&selected, &carried)
+            } else {
+                plain = plain.refine_curved_along(&selected, Vec3::Y);
+                mesh.refine_curved_along_carrying(&selected, Vec3::Y, &carried)
+            };
+            (mesh, carried) = (next, carry);
+            assert_eq!(
+                mesh.positions, plain.positions,
+                "pass {pass} moved a vertex"
+            );
+            assert_eq!(mesh.faces, plain.faces, "pass {pass} changed the faces");
+            assert_eq!(carried.len(), mesh.vertex_count(), "pass {pass}");
+            for (index, (&at, &got)) in mesh.positions.iter().zip(&carried).enumerate() {
+                assert!(
+                    got.abs_diff_eq(value(at), 1e-5),
+                    "pass {pass}: vertex {index} at {at:?} carried {got:?}, against {:?}",
+                    value(at)
+                );
+            }
+        }
     }
 
     #[test]

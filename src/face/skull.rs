@@ -1558,8 +1558,41 @@ pub fn band_at(rig: &Rig, height: f32) -> Option<f32> {
 /// Does nothing to a body with no head, or to one whose plan does not call its
 /// head human (#365): this is a human skull's geometry and a creature's head is
 /// its own shape.
+///
+/// Which cells fall inside a band is asked of `mesh` itself. The crate's own
+/// build asks it instead of the same body built on the neck before the body's
+/// fat grew it, where the plan records one (#544): see
+/// [`Skeleton::neck_before_fat`](crate::skeleton::Skeleton::neck_before_fat).
 #[must_use]
 pub fn refine_face(mesh: &PolyMesh, rig: &Rig, levels: usize) -> PolyMesh {
+    refine_face_against(mesh, None, rig, levels)
+}
+
+/// [`refine_face`], asking which cells fall inside a band of where they stand
+/// on `reference` (#544): the same body subdivided from a cage with the neck
+/// node before the body's fat grew it. Every split is still made in `mesh` and
+/// every new vertex placed on it; only the selection reads the reference, as
+/// each vertex's offset to its twin there, interpolated onto every vertex a
+/// split adds ([`PolyMesh::refine_curved_carrying`]).
+///
+/// **Because the bands were laid out on the lean neck, and the fat's growth
+/// of the neck reaches up into the head.** The cage's lowest head rows are
+/// subdivided out of the head's rings and the neck's together, so a neck the
+/// fat grew carries them outward and back, and the angle the bands are cut by
+/// grows with them: each pass finds fewer cells in its band, and the loss
+/// compounds through the passes, most of all in the finest, under the chin.
+///
+/// `reference` is ignored unless it has as many vertices and faces as `mesh`,
+/// and the offset is zero on every corner of a face the two list differently:
+/// where the cage's stitching follows the neck's radius, the same index need
+/// not be the same point.
+#[must_use]
+pub(crate) fn refine_face_against(
+    mesh: &PolyMesh,
+    reference: Option<&PolyMesh>,
+    rig: &Rig,
+    levels: usize,
+) -> PolyMesh {
     if levels == 0 || !rig.anatomy.human_head() {
         return mesh.clone();
     }
@@ -1578,6 +1611,9 @@ pub fn refine_face(mesh: &PolyMesh, rig: &Rig, levels: usize) -> PolyMesh {
     // would be a slower way of getting the same number.
     let stretch = (floor(rig, head) * SETTLE / JUNCTION).max(f32::EPSILON);
     let section = rig.joints[head].scale.x.max(f32::EPSILON);
+    // Each vertex's offset to its twin on the reference, carried through
+    // every split below. See `offsets_to`.
+    let mut shift = reference.and_then(|reference| offsets_to(mesh, reference));
 
     let mut refined = mesh.clone();
     for pass in 0..levels {
@@ -1597,6 +1633,16 @@ pub fn refine_face(mesh: &PolyMesh, rig: &Rig, levels: usize) -> PolyMesh {
         let selected: Vec<bool> = (0..refined.face_count())
             .map(|face| {
                 let at = refined.face_centroid(face);
+                // Where the cell stands on the reference, if there is one: the
+                // mean of its corners' offsets is the offset of its centroid.
+                let at = match &shift {
+                    Some(shift) => {
+                        let corners = &refined.faces[face];
+                        let sum: Vec3 = corners.iter().map(|&corner| shift[corner as usize]).sum();
+                        at + sum / corners.len().max(1) as f32
+                    }
+                    None => at,
+                };
                 // Asked of the rig rather than cut by height, for the same
                 // reason `shape` does: the neck runs up into the same band and
                 // refining it would spend triangles on a throat.
@@ -1623,12 +1669,47 @@ pub fn refine_face(mesh: &PolyMesh, rig: &Rig, levels: usize) -> PolyMesh {
                 span > f32::EPSILON && across.z / span > near && across.z / span <= far
             })
             .collect();
-        refined = match split {
-            Split::Both => refined.refine_curved(&selected),
-            Split::Down => refined.refine_curved_along(&selected, Vec3::Y),
-        };
+        if let Some(carried) = shift.take() {
+            let (next, carry) = match split {
+                Split::Both => refined.refine_curved_carrying(&selected, &carried),
+                Split::Down => refined.refine_curved_along_carrying(&selected, Vec3::Y, &carried),
+            };
+            refined = next;
+            shift = Some(carry);
+        } else {
+            refined = match split {
+                Split::Both => refined.refine_curved(&selected),
+                Split::Down => refined.refine_curved_along(&selected, Vec3::Y),
+            };
+        }
     }
     refined
+}
+
+/// How far each vertex of `mesh` stands from its twin on `reference`, for
+/// [`refine_face_against`]: `None` unless the two have as many vertices and
+/// faces, and zero on every corner of a face the two list differently, on
+/// either side, where the same index need not be the same point.
+fn offsets_to(mesh: &PolyMesh, reference: &PolyMesh) -> Option<Vec<Vec3>> {
+    if reference.vertex_count() != mesh.vertex_count()
+        || reference.face_count() != mesh.face_count()
+    {
+        return None;
+    }
+    let mut shift: Vec<Vec3> = reference
+        .positions
+        .iter()
+        .zip(&mesh.positions)
+        .map(|(twin, at)| *twin - *at)
+        .collect();
+    for (twin, face) in reference.faces.iter().zip(&mesh.faces) {
+        if twin != face {
+            for &corner in twin.iter().chain(face) {
+                shift[corner as usize] = Vec3::ZERO;
+            }
+        }
+    }
+    Some(shift)
 }
 
 /// Shapes the head of a built body, in place.
@@ -3208,6 +3289,106 @@ mod tests {
                 }
             }
         }
+    }
+
+    /// The faces the face's refinement adds to `record`'s body three ways: as
+    /// the crate builds it, chosen on the body built on the neck before the fat
+    /// grew it; chosen on the body itself, as every build before #544 did; and
+    /// on that lean body itself. `None` on a body whose plan records no lean
+    /// neck. One rig serves all three: the lean neck moves no joint, and the
+    /// selection reads the head's joint and the bones' segments alone.
+    fn refined_on_the_lean_neck(record: &AvatarRecord) -> Option<[usize; 3]> {
+        let skeleton = record.skeleton();
+        skeleton.neck_before_fat?;
+        let config = CageConfig::default();
+        let cage = build_cage(&skeleton, &config).expect("meshes");
+        let mesh = catmull_clark(&cage, crate::BODY_SUBDIVISIONS);
+        let lean = crate::lean_reference(&skeleton, &config, crate::BODY_SUBDIVISIONS)
+            .expect("the lean neck meshes");
+        let rig = Rig::from_skeleton(&skeleton).expect("rigs");
+        let added = |mesh: &PolyMesh, reference: Option<&PolyMesh>| {
+            refine_face_against(mesh, reference, &rig, crate::FACE_REFINEMENT).face_count()
+                - mesh.face_count()
+        };
+        Some([
+            added(&mesh, Some(&lean)),
+            added(&mesh, None),
+            added(&lean, None),
+        ])
+    }
+
+    #[test]
+    fn a_neck_the_fat_grew_leaves_the_face_as_finely_refined_as_the_lean_neck() {
+        // #544. The cage's lowest head rows are subdivided out of the head's
+        // rings and the neck's together, so #526's fatter neck carried them out
+        // round the jaw and fewer of the face's cells fell inside its bands,
+        // the loss compounding through the passes into the finest, under the
+        // chin, where rolled seed 9's shelf end crumpled for want of them.
+        // Measured, the faces the refinement adds, chosen on the body itself
+        // as before, chosen on the lean neck as now, and on the lean body:
+        //
+        // ```text
+        //   body                          before    now    lean
+        //   rolled seed 9                  3,871   4,229   4,251
+        //   rolled seed 10                 3,967   4,389   4,389
+        //   rolled seed 17                 4,135   4,371   4,371
+        //   40% fat                        4,059   4,185   4,185
+        //   feminine, 45% fat              4,129   4,491   4,491
+        //   small head, 45% fat            4,077   4,403   4,383
+        //   mass 2, 40% fat                4,015   4,329   4,347
+        //   masculine, mass 1, 60% fat     3,723   4,273   4,271
+        // ```
+        //
+        // 3.0 to 12.8% short before, within 0.5% now. Not equal everywhere,
+        // because a cell's offset is interpolated through the splits rather
+        // than measured on a refined twin, and where the cage's stitching
+        // follows the neck's radius the offset is zero.
+        const WITHIN: f32 = 0.01;
+        let rolled = |seed: i64| {
+            let mut record = AvatarRecord::new("Lean neck", Archetype::default());
+            record.reroll(seed);
+            record
+        };
+        let built = |femininity: f32, mass: f32, body_fat: f32, head_size: f32| {
+            let mut record = AvatarRecord::new("Lean neck", Archetype::default());
+            record.composites.femininity = femininity;
+            record.composites.mass = mass;
+            record.composites.body_fat = body_fat;
+            if let Archetype::Humanoid(params) = &mut record.archetype {
+                params.head_size = head_size;
+            }
+            record.composites.sanitize();
+            record.sanitize();
+            record
+        };
+        let mut worst_before = 0.0f32;
+        for (name, record) in [
+            ("rolled seed 9", rolled(9)),
+            ("rolled seed 10", rolled(10)),
+            ("rolled seed 17", rolled(17)),
+            ("40% fat", built(0.0, 0.0, 0.40, 0.0)),
+            ("feminine, 45% fat", built(1.5, 0.0, 0.45, 0.0)),
+            ("small head, 45% fat", built(0.0, 0.0, 0.45, -1.0)),
+            ("mass 2, 40% fat", built(0.0, 2.0, 0.40, 0.0)),
+            ("masculine, mass 1, 60% fat", built(-1.5, 1.0, 0.60, 0.0)),
+        ] {
+            let [now, before, lean] = refined_on_the_lean_neck(&record)
+                .unwrap_or_else(|| panic!("{name}: the plan hands on no lean neck"));
+            let short = |faces: usize| (lean as f32 - faces as f32) / lean as f32;
+            assert!(
+                short(now).abs() <= WITHIN,
+                "{name}: the face's refinement adds {now} faces against the lean neck's {lean}"
+            );
+            worst_before = worst_before.max(short(before));
+        }
+        // And the bodies still show what this guards: chosen on the body
+        // itself, the worst of them loses 12.8% of its face's refinement.
+        assert!(
+            worst_before > 0.05,
+            "chosen on the body itself, no body here loses more than {:.1}% of its face's \
+             refinement to the fat's neck, so this guards nothing: pick fatter bodies",
+            100.0 * worst_before
+        );
     }
 
     fn head(seed: i64) -> (PolyMesh, PolyMesh, Rig, Vec3, f32) {

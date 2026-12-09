@@ -1022,6 +1022,12 @@ pub(crate) struct Dimensions {
     /// and on a body whose girdle has grown the shoulders' share of the
     /// radius goes behind it too (#520).
     pub neck_offset: Vec2,
+    /// The neck node's radius and offset before the body's fat grew it
+    /// (#526), on a body whose fat did, and `None` on every other: what the
+    /// plan hands on as `Skeleton::neck_before_fat`, for the face's refinement
+    /// alone (#544). Bounded by the same ring as [`Self::neck_r`] and swept
+    /// back by the same rule as [`Self::neck_offset`].
+    pub neck_before_fat: Option<(f32, Vec2)>,
     /// Height of the head's joint.
     pub head_y: f32,
     /// Radius of the head node.
@@ -1753,7 +1759,10 @@ impl Dimensions {
                 .min(NECK_FOLLOW_HEAD * head_r),
         );
         // And the neck's own fat (#526), on a body fatter than the default
-        // only, and never past the same bound. See `NECK_FAT`.
+        // only, and never past the same bound. See `NECK_FAT`. The radius
+        // before it is kept for the face's refinement (#544): see
+        // `Dimensions::neck_before_fat`.
+        let neck_lean = neck_r;
         let neck_r = neck_r.max(
             (neck_r * (1.0 + NECK_FAT * fat_padding(composites))).min(NECK_FOLLOW_HEAD * head_r),
         );
@@ -2843,6 +2852,13 @@ impl Dimensions {
         // width and rear reach. Zero on every body whose girdle has not grown.
         // See `NECK_LOBE`.
         let neck_lobe = NECK_LOBE + NECK_SECTION.y * (1.0 - neck_soft / neck_r);
+        // The same neck before the fat grew it (#544), bounded by the same
+        // ring and swept back by the same rule, on a body whose fat grew it.
+        let neck_lean = neck_lean.min(ring);
+        let neck_before_fat = (neck_lean < neck_r).then(|| {
+            let lobe = NECK_LOBE + NECK_SECTION.y * (1.0 - neck_soft / neck_lean);
+            (neck_lean, Vec2::new(0.0, -lobe * neck_lean))
+        });
         //
         // How high the shoulder mass arrives — and **raising it does not
         // shorten the visible neck, which was measured and is worth not
@@ -3196,6 +3212,7 @@ impl Dimensions {
             neck_r,
             neck_section: NECK_SECTION,
             neck_offset: Vec2::new(0.0, -neck_lobe * neck_r),
+            neck_before_fat,
             head_y,
             head_r,
             skull_section,

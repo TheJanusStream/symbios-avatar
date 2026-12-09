@@ -51,6 +51,7 @@ pub use neck::{
 };
 pub use relief::carve as carve_face;
 pub use saccade::{SaccadeConfig, Saccaded, Saccades};
+pub(crate) use skull::refine_face_against;
 pub use skull::{
     HeadTraits, Skull, band_at, refine_face, shape as shape_skull, shape_chin_pad, shape_submental,
 };
