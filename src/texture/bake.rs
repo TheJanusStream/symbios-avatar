@@ -573,8 +573,8 @@ struct Drawn {
 }
 
 /// Hands every triangle of the body's charts, and then of each attached part,
-/// to `visit`, in the order the bake draws them, fanned from each face's first
-/// corner and carrying everything [`rasterize`] reads at its corners - the
+/// to `visit`, in the order the bake draws them, fanned as the renderer fans
+/// them ([`fan`]) and carrying everything [`rasterize`] reads at its corners - the
 /// stretch tensors of [`spreads`] and the occlusion of [`occlusion`] only if
 /// it should `measure`, and nothing where it should not.
 fn triangles(

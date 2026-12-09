@@ -754,18 +754,20 @@ fn a_person_s_face_is_one_island_laid_once() {
     // relaxed out, lays 3 twice, and 2 or 3 under a nudge of libm; roll 0 turns
     // a fifth of a texel over under one; the other eighteen none.
     //
-    // **Slider corner rc5 turns a sliver over since #540, and is let off for
-    // now** (#542). Its head is 320 mm in radius, and its face chart holds a
-    // needle quad on the side of the jaw, 87 mm off the midline and 65 mm under
-    // the chin: three of its corners stand within 9 mm of each other and the
-    // fourth 21 mm off, and the neck's size split halves its long edge (#517).
-    // Fanned from the split, its first triangle is a sliver a texel across. The
-    // same needle stood there before #540 and was laid the right way; with the
-    // submental construction retired, that face turns some 12 degrees further
-    // to the side, and the flattening lays the sliver the wrong way: 6 texels
-    // laid twice and 7.51 turned over, and 10 and 9.82 under one nudge of libm.
-    // Nothing shows in render. #542 asks the chart to lay such a needle, and
-    // takes this allowance back.
+    // **Read on the triangles the renderer draws** (#542). A polygon of the
+    // face is drawn and baked fanned from the corner `mesh::fan_hub` picks,
+    // and until #542 this read the face, and the flattening fitted it, fanned
+    // from each polygon's first corner, which nothing draws. Read on the
+    // triangles drawn, 8 of the twenty turned skin over, 5 past the limits
+    // below: roll 0 laid 13 texels twice and turned 13.53 over and roll 175
+    // 12 and 12.45, both at the corner of the face's border under the jaw
+    // where the flattening held its chart (`uv::unfold`'s `middle`); slider
+    // corner rc5 7 and 8.29 at a hexagon on the side of its jaw; the longest
+    // nose 5 and 4.08; and slider corner rc10 2 and 1.60. Of it all, the
+    // first corner's fans showed only rc5's, let off here from #540 to #542.
+    // Fitted on the triangles drawn and held nearest its middle, the chart
+    // lays none of the twenty's texels twice and turns none over, under every
+    // nudge of libm too.
     let corner = |edit: fn(&mut AvatarRecord)| {
         let mut record = AvatarRecord::default();
         edit(&mut record);
@@ -859,13 +861,17 @@ fn a_person_s_face_is_one_island_laid_once() {
                 );
             }
         }
+        // The triangles the renderer draws and the bake rasterises.
+        let positions: Vec<symbios_avatar::Vec3> = uv
+            .source
+            .iter()
+            .map(|&vertex| body.positions[vertex as usize])
+            .collect();
         let triangles: Vec<[symbios_avatar::Vec2; 3]> = (0..uv.faces.len())
             .filter(|&face| uv.chart_of_face[face] == chart && charted(face))
             .flat_map(|face| {
-                let corners = &uv.faces[face];
-                (1..corners.len() - 1).map(move |fan| {
-                    [corners[0], corners[fan], corners[fan + 1]].map(|at| uv.uvs[at as usize])
-                })
+                symbios_avatar::mesh::fan(&positions, &uv.faces[face])
+                    .map(|triangle| triangle.map(|at| uv.uvs[at as usize]))
             })
             .collect();
         let (twice, flipped) = laid_twice(&triangles, size);
@@ -873,14 +879,12 @@ fn a_person_s_face_is_one_island_laid_once() {
         read.push((index, twice, flipped));
     }
     for (index, twice, flipped) in read {
-        // Body 13 is slider corner rc5, let off until #542.
-        let (most, over) = if index == 13 { (12, 12.0) } else { (4, 1.0) };
         assert!(
-            twice <= most,
+            twice <= 4,
             "body {index}: {twice} of the face's texels are laid twice"
         );
         assert!(
-            flipped < over,
+            flipped < 1.0,
             "body {index}: {flipped:.2} texels of the face are laid the other way round"
         );
     }

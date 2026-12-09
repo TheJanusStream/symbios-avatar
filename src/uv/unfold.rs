@@ -23,13 +23,24 @@
 //! takes the turn that best lays its own shape over where the chart has it
 //! (the closest rotation, in closed form); then the chart is the one that best
 //! fits all those turned triangles at once, the cotangent Laplacian of the
-//! patch solved by conjugate gradients from the chart before, one vertex held
-//! where it was. The matrix is the mesh's own edges, a handful a vertex, so the
-//! solve holds a few arrays the length of the patch and nothing dense: for
-//! the largest faces, some 8,800 vertices and 17,500 triangles (roll 2 and
-//! the largest slider heads), 4.4 to 7.15 MB while it runs (measured by #473's
-//! critic), all of it freed before the bake; a person's crown and the band
-//! round the back of the head are a few hundred vertices each.
+//! patch solved by conjugate gradients from the chart before, the vertex
+//! nearest the middle of the starting chart held where it was ([`middle`]).
+//! The matrix is the mesh's own edges, a handful a vertex, so the solve holds
+//! a few arrays the length of the patch and nothing dense: for the largest
+//! faces, some 8,800 vertices and 17,500 triangles (roll 2 and the largest
+//! slider heads), 4.4 to 7.15 MB while it runs (measured by #473's critic),
+//! all of it freed before the bake; a person's crown and the band round the
+//! back of the head are a few hundred vertices each.
+//!
+//! **The triangles fitted are the triangles drawn** (#542): each face fanned
+//! from the corner [`fan_hub`](crate::mesh::fan_hub) picks, as the renderer
+//! draws it ([`PolyMesh::triangulated`]) and the texture bake rasterises it.
+//! Until #542 the fit fanned each face from its first corner, so it laid
+//! triangles nothing draws, and the triangles drawn across a polygon beside
+//! the face's finer faces were free to fold: read on them, 8 of the 20 heads
+//! of `tests/uv.rs`'s face test turned skin over, up to 13 texels laid twice
+//! and 13.53 turned over (roll 0), where the first corner's fans, which the
+//! test read, showed it on one.
 //!
 //! **The scale.** The chart comes back in metres of skin, scaled so that its
 //! area is the patch's, so that it is sized for the atlas as honestly as a
@@ -284,13 +295,11 @@ pub(super) fn unfold(
         let normal = (b - a).cross(c - a).normalize_or_zero();
         f64::from(detail(centroid.as_vec3(), normal.as_vec3()).max(f32::EPSILON))
     };
+    // The triangles the renderer draws, each face fanned from the corner
+    // `mesh::fan_hub` picks (see the module's docs).
     let fans: Vec<[u32; 3]> = faces
         .iter()
-        .flat_map(|&face| {
-            let corners = &mesh.faces[face as usize];
-            (1..corners.len().saturating_sub(1))
-                .map(move |fan| [corners[0], corners[fan], corners[fan + 1]])
-        })
+        .flat_map(|&face| crate::mesh::fan(&mesh.positions, &mesh.faces[face as usize]))
         .map(|corners| corners.map(local))
         .collect();
     // Every edge each way, for finding the patch's holes.
@@ -359,12 +368,14 @@ pub(super) fn unfold(
         .iter()
         .map(|&vertex| start(mesh.positions[vertex as usize]).as_dvec2())
         .collect();
-    // One vertex is held where it starts, which fixes the chart's place; a
-    // vertex no triangle weighs is held too. (A row's diagonal can be negative
-    // where its triangles are obtuse; the matrix is still the sum of each
-    // triangle's own energy, never negative, and the preconditioner takes the
-    // diagonal's size.)
-    let held = |index: usize| index == 0 || first[index] == first[index + 1];
+    // One vertex is held where it starts, which fixes the chart's place: the
+    // one nearest the middle of the start (see [`middle`]); a vertex no
+    // triangle weighs is held too. (A row's diagonal can be negative where its
+    // triangles are obtuse; the matrix is still the sum of each triangle's own
+    // energy, never negative, and the preconditioner takes the diagonal's
+    // size.)
+    let pin = middle(&places);
+    let held = |index: usize| index == pin || first[index] == first[index + 1];
     let apply = |x: &[DVec2], out: &mut [DVec2]| {
         for row in 0..count {
             let mut sum = diagonal[row] * x[row];
@@ -475,6 +486,31 @@ pub(super) fn unfold(
     }
 }
 
+/// The vertex of `places` nearest their middle: the one [`unfold`] holds where
+/// it starts, which fixes the chart's place.
+///
+/// **Not the patch's first vertex** (#542). The patch's vertices are its mesh
+/// vertices in order, and on a person's face the first is a corner of the
+/// border under one side of the jaw, beside the neck, the same corner on every
+/// body. The solve is truncated ([`ROUNDS`]), and held at that corner it laid
+/// the skin round it otherwise than round its mirror on the other side:
+/// fanned from each face's first corner, the triangles drawn there turned
+/// over on rolls 0 and 175, 13 and 12 texels laid twice; fanned as they are
+/// drawn, the border crossed itself there on rolls 22 and 175, 17 texels laid
+/// twice on each, and `untangle` could not relax it. Held nearest the middle,
+/// no roll from 0 to 42 and no head of `tests/uv.rs` lays a texel twice
+/// there.
+fn middle(places: &[DVec2]) -> usize {
+    let mean = places.iter().sum::<DVec2>() / places.len().max(1) as f64;
+    (0..places.len())
+        .min_by(|&one, &two| {
+            places[one]
+                .distance(mean)
+                .total_cmp(&places[two].distance(mean))
+        })
+        .unwrap_or(0)
+}
+
 /// How many times at most [`untangle`] relaxes the skin round what is still
 /// laid twice once every triangle it could has been laid back by its own
 /// shape, each time a ring of faces wider every fourth time.
@@ -524,18 +560,22 @@ const LAY_BACK_THINNEST: f64 = 1e-4;
 /// where every triangle round that corner is the chart's way round, standing
 /// at least [`LAY_BACK_SHARE`] of its own height off the edge across from the
 /// corner: the corner of the three that moves least, as long as that turns
-/// over less of the triangles round it than before, and no more of them. Most
-/// of what a chart has turned over is needles - a fanned polygon's corners all
-/// but in a line - that a smooth reshaping bent, the magnified mouth's band
+/// over less of the triangles round it than before, and no more of them.
+/// While the fit fanned each face from its first corner (until #542), most of
+/// what a chart turned over was needles - a fanned polygon's corners all but
+/// in a line - that a smooth reshaping bent, the magnified mouth's band
 /// (`PersonHead::magnify`) 24 to 50 of them on each of the 43 rolls, and a
-/// needle a few thousandths of a millimetre wide is laid back by about as
+/// needle a few thousandths of a millimetre wide was laid back by about as
 /// much: over the rolls, a median of 0.007 mm of skin, nine in ten under
-/// 0.07 mm. The flattening itself leaves the lips folded too on most faces,
-/// up to 28 of their triangles on the rolls, laid back the same way by a
-/// median of 0.12 mm. #473's second fixer relaxed every one of these toward
-/// the middle of its neighbours over a growing ring of the skin round it,
-/// and the needles came out coarse along their length beside the mouth's
-/// corners, 3 m a texel at worst.
+/// 0.07 mm. The flattening itself left the lips folded too on most faces, up
+/// to 28 of their triangles on the rolls, laid back the same way by a median
+/// of 0.12 mm. Fitted on the triangles drawn, each polygon fanned from the
+/// corner whose worst triangle is the best, a face is handed few needles: 0 to
+/// 13 triangles are left turned over on each of the 43 rolls' faces, 4 at the
+/// median, where 33 to 69 were before (#542). #473's second fixer relaxed
+/// every one of these toward the middle of its neighbours over a growing ring
+/// of the skin round it, and the needles came out coarse along their length
+/// beside the mouth's corners, 3 m a texel at worst.
 ///
 /// **What it cannot lay back is relaxed.** Each fault left's corners, and the
 /// skin within a ring or more round them, are moved toward where the

@@ -529,10 +529,12 @@ impl<'a> PersonHead<'a> {
     /// moves out more than it moved along it. Each line is laid on itself, in
     /// order, so the chart stays one sheet; but a triangle's sides stay
     /// straight where the push bends, and a needle - a fanned polygon's corners
-    /// all but in a line - bends over: 24 to 50 on each of the 43 rolls, most
-    /// round the band's rim below and beside the mouth's corners, where the
-    /// ellipse turns tightest. `unfold`'s `untangle` lays each back by the few
-    /// thousandths of a millimetre it bent (#473's third fixer).
+    /// all but in a line - bends over: 24 to 50 on each of the 43 rolls while
+    /// the chart fanned each face from its first corner, most round the band's
+    /// rim below and beside the mouth's corners, where the ellipse turns
+    /// tightest, and few since it is fanned as it is drawn (#542). `unfold`'s
+    /// `untangle` lays each back by the few thousandths of a millimetre it bent
+    /// (#473's third fixer).
     fn magnify(
         &self,
         mesh: &PolyMesh,
