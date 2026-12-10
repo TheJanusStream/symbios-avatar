@@ -42,7 +42,7 @@ use glam::{Mat4, Vec3};
 use serde::{Deserialize, Serialize};
 
 use super::super::clump::loft::{Binding, loft_bound};
-use super::super::clump::scatter::Seat;
+use super::super::clump::scatter::{Seat, Sequence};
 use super::super::clump::{Bed, LIFT, Root, Shape};
 use super::super::follicle::{Follicle, Follicles, chin::Pad};
 use super::super::shell::face::{Sculpt, Sculpted};
@@ -300,11 +300,18 @@ const BACK: f32 = 0.2;
 ///
 /// Measured: at a third, one vertex of a braid was inside the neck at rest, and
 /// no width or schedule moved it, because what was wrong was that there was hair
-/// hanging there at all.
+/// hanging there at all. At 0.78 the roots this reads nearly nothing of (out
+/// 0.82 to 0.90 across the patch, a fifth to a third of the way forward) still
+/// put their last station into the throat on a full beard on rolled body 26
+/// and a braid on 48, at rest and talking (#552); at 0.9, over 100 rolled
+/// bodies, one such contact is left (a braid on 41 at rest, one vertex at
+/// 2 mm), and what else the throat guard's reading still finds is the patch's
+/// inner roots swinging with the open jaw at their first station. At 1 that
+/// braid is clear and another (53) newly is not.
 ///
 /// Provenance: **derived** from where the region ends, **measured** against the
-/// body.
-const CORNER: f32 = 0.78;
+/// body over 100 rolled bodies.
+const CORNER: f32 = 0.9;
 
 /// Over how much of its own reach, below the menton, a clump finishes closing on
 /// the line it hangs from.
@@ -364,6 +371,88 @@ const DEEP: f32 = 0.002;
 /// Provenance: **derived** from [`DEEP`].
 const CLEAR: f32 = DEEP;
 
+/// How many of a full beard's cards lie along the chin's lower border rather
+/// than hanging (#549): a number, not a share, so a thin beard keeps its
+/// border as a dense one does.
+///
+/// **The menton was the chin's draw.** A clump leaving the chin stands off it
+/// by [`STAND`] once it has left, so over the chin's own tip the border under
+/// a full beard was covered only where a root happened to be seated within a
+/// few millimetres of it, and the chin's seats are by area: on 12 of 48 hair
+/// seeds the border at the midline stood more than 4 mm from any card, up to
+/// 6.7, and the flanks' jaw row stops short of it at `JAW_FRONT`. A card laid
+/// along the border, as the jaw row lies along the mandible's, covers it
+/// whatever the seats are.
+///
+/// Provenance: **derived** from [`MENTON_RUN`] against the border's length
+/// (about 57 mm on the default head), so the widest gap the even sequence
+/// leaves between five cards is under a card's run; **measured** over 48
+/// hair seeds: with the row, the border at the midline stands at most 2.6 mm
+/// from a card on every one of them.
+const MENTON_CARDS: f32 = 5.0;
+
+/// The most of a full beard's cards the border may take, however few the
+/// beard has.
+///
+/// Provenance: **derived**: a quarter, so the hang keeps three in four.
+const MENTON_MOST: f32 = 0.25;
+
+/// How far round either side of the midline the border row runs, in the
+/// azimuth's cosine.
+///
+/// Past where the flanks' jaw row stops (its `JAW_FRONT`, 0.97), so the two
+/// rows overlap and a full beard with full flanks has no stretch of jaw that
+/// neither draws.
+///
+/// Provenance: **derived** from the flanks' `JAW_FRONT`.
+const MENTON_FRONT: f32 = 0.95;
+
+/// How far one of the border row's cards runs along the border, in metres.
+///
+/// Provenance: **derived** from the border's length and [`MENTON_CARDS`]
+/// (see there); the flanks' jaw cards run 30 mm at the default cut.
+const MENTON_RUN: f32 = 0.030;
+
+/// How wide one of them is, in metres, before the cut's own coarseness.
+///
+/// The flanks' jaw card's width, for its reason: it lies across the chin's
+/// lower edge, and a card is a tangent plane, so its edges stand off a curve
+/// of radius `R` by `w^2 / 2R`.
+///
+/// Provenance: **carried** from the flanks' `JAW_WIDTH`.
+const MENTON_WIDTH: f32 = 0.012;
+
+/// How thin one of them is at each end, as a share of its middle.
+///
+/// Provenance: **carried** from the flanks' own `ENDS`, a card that tiles
+/// rather than rows.
+const MENTON_ENDS: f32 = 0.58;
+
+/// How far past either end of the border the row's places are spread, as a
+/// share of the border they are placed along.
+///
+/// Cards placed past an end are folded back just inside it (see
+/// [`MENTON_FOLD`]), so each end has a card close by on every draw.
+/// Provenance: **derived**, as the flanks' `JAW_SPILL` is.
+const MENTON_SPILL: f32 = 0.2;
+
+/// How far back inside an end a card spilled past it is drawn, as a share of
+/// how far past it was placed: near the end, and no two on one plane.
+///
+/// Provenance: **carried** from the flanks' `JAW_FOLD`.
+const MENTON_FOLD: f32 = 0.25;
+
+/// How many points of the border a full beard carries to lay its row on.
+///
+/// Provenance: **derived**: a point every two and a quarter degrees, a chord
+/// of under 4 mm, which a card's own sampling then follows.
+const MENTON_POINTS: usize = 17;
+
+/// The salt lane the border row is drawn from.
+///
+/// Provenance: **derived**: any lane no other draw in this file uses.
+const MENTON_SALT: u32 = 8;
+
 /// The shortest reach a hang is sized down to, in metres (#543).
 ///
 /// [`REACH`]'s full beard, which ends at the throat's own hollow: a hang that
@@ -411,7 +500,81 @@ impl ChinStyle {
             },
             coarse,
             seat: None,
+            border: (slot == 1).then(|| Border::of(head)),
         })
+    }
+}
+
+/// The chin's lower border either side of the midline, as a full beard's
+/// border row lies along it (#549): points just off the skin, from one side
+/// to the other, with the skin's own normal and the length walked to each.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct Border {
+    /// Each point, head-local, [`LIFT`] off the skull's surface.
+    at: [Vec3; MENTON_POINTS],
+    /// Which way the surface faces there, out of the head.
+    out: [Vec3; MENTON_POINTS],
+    /// How far along the border each point is from the first, in metres.
+    walked: [f32; MENTON_POINTS],
+}
+
+impl Border {
+    /// The border on `head`: the mandible's own lower line, the one the
+    /// flanks' jaw row rides and the jawline is read on, at azimuths either
+    /// side of the midline out to [`MENTON_FRONT`].
+    fn of(head: &Follicles) -> Self {
+        const STEP: f32 = 0.001;
+        let skull = head.skull();
+        let reach = MENTON_FRONT.clamp(-1.0, 1.0).acos();
+        let mut border = Self {
+            at: [Vec3::ZERO; MENTON_POINTS],
+            out: [Vec3::Z; MENTON_POINTS],
+            walked: [0.0; MENTON_POINTS],
+        };
+        for point in 0..MENTON_POINTS {
+            let azimuth = reach * (2.0 * point as f32 / (MENTON_POINTS - 1) as f32 - 1.0);
+            let height = head.jawline(azimuth.cos());
+            let on = skull.surface_at(height, azimuth);
+            // Across the surface's two directions, round and up, which is
+            // outward by the order they are taken in: the flanks' own normal.
+            let round =
+                skull.surface_at(height, azimuth + STEP) - skull.surface_at(height, azimuth - STEP);
+            let up =
+                skull.surface_at(height + STEP, azimuth) - skull.surface_at(height - STEP, azimuth);
+            let out = round
+                .cross(up)
+                .normalize_or(Vec3::new(on.x, 0.0, on.z).normalize_or(Vec3::Z));
+            border.at[point] = on + out * LIFT;
+            border.out[point] = out;
+            if point > 0 {
+                border.walked[point] =
+                    border.walked[point - 1] + border.at[point].distance(border.at[point - 1]);
+            }
+        }
+        border
+    }
+
+    /// How long the border is, in metres.
+    fn length(&self) -> f32 {
+        self.walked[MENTON_POINTS - 1]
+    }
+
+    /// The point `walked` metres along the border, the skin's normal there and
+    /// the way the border runs.
+    fn along(&self, walked: f32) -> (Vec3, Vec3, Vec3) {
+        let walked = walked.clamp(0.0, self.length());
+        let segment = (1..MENTON_POINTS)
+            .find(|&point| self.walked[point] >= walked)
+            .unwrap_or(MENTON_POINTS - 1);
+        let (from, to) = (segment - 1, segment);
+        let span = (self.walked[to] - self.walked[from]).max(f32::EPSILON);
+        let share = ((walked - self.walked[from]) / span).clamp(0.0, 1.0);
+        let at = self.at[from].lerp(self.at[to], share);
+        let out = self.out[from]
+            .lerp(self.out[to], share)
+            .normalize_or(self.out[from]);
+        let runs = (self.at[to] - self.at[from]).normalize_or(Vec3::X);
+        (at, out, runs)
     }
 }
 
@@ -491,9 +654,53 @@ struct Beard {
     /// grown through `Growth::grow`: where its strand comes from (#532).
     /// `None` on the style itself, which draws from the root.
     seat: Option<Seat>,
+    /// The chin's lower border, which a full beard lays its border row along
+    /// (#549). `None` on every other style.
+    border: Option<Border>,
 }
 
 impl Beard {
+    /// Where along the chin's border this card lies, in metres from the
+    /// border's first point, if it is one of a full beard's border row
+    /// (#549).
+    ///
+    /// **A number of the region's seats, placed by the one value that picks
+    /// them**, as the flanks' jaw row is: `Seat::even` takes the row in
+    /// proportion over the seats, and a card's value within the row's share
+    /// places it along the border, spilled past either end and folded back in
+    /// so each end has a card near it whatever the count. The root is the one the card was seated on,
+    /// on the chin's own patch: it gives the card its binding, which is the
+    /// jaw's on all of the patch and all of the border, and nothing else.
+    /// Asked without a seat, as this file's own tests ask the style, every
+    /// root hangs, as it always did.
+    fn bordering(&self) -> Option<f32> {
+        let (border, seat) = (self.border.as_ref()?, self.seat?);
+        let share = (MENTON_CARDS / seat.count().max(1) as f32).min(MENTON_MOST);
+        let even = seat.even(MENTON_SALT, 0.0, Sequence::Golden);
+        if even >= share {
+            return None;
+        }
+        let place = even / share;
+        let span = (border.length() - MENTON_RUN).max(0.0);
+        let spilled = place * span * (1.0 + 2.0 * MENTON_SPILL) - MENTON_SPILL * span;
+        let folded = if spilled > span {
+            span - (spilled - span) * MENTON_FOLD
+        } else if spilled < 0.0 {
+            -spilled * MENTON_FOLD
+        } else {
+            spilled
+        };
+        Some(folded.clamp(0.0, span))
+    }
+
+    /// How far one of the border row's cards runs: its own run, or the whole
+    /// border on a chin too small to hold it.
+    fn border_run(&self) -> f32 {
+        self.border
+            .as_ref()
+            .map_or(0.0, |border| MENTON_RUN.min(border.length()))
+    }
+
     /// How much of the full length this root gets.
     ///
     /// The mask's own weight, square-rooted as everywhere, times the outline the
@@ -865,6 +1072,9 @@ impl Beard {
 
 impl Shape for Beard {
     fn length(&self, root: &Root) -> f32 {
+        if self.bordering().is_some() {
+            return self.border_run();
+        }
         let length = self.reach * self.share(root);
         if length < self.reach * LEAST_WORTH {
             return 0.0;
@@ -873,10 +1083,21 @@ impl Shape for Beard {
     }
 
     fn at(&self, root: &Root, along: f32) -> Vec3 {
+        if let (Some(start), Some(border)) = (self.bordering(), self.border.as_ref()) {
+            return border
+                .along(start + self.border_run() * along.clamp(0.0, 1.0))
+                .0;
+        }
         self.placed(root, along).0
     }
 
     fn width_at(&self, root: &Root, along: f32) -> f32 {
+        if self.bordering().is_some() {
+            // Thin, full, thin, as the flanks' cards that tile a skin are.
+            let (base, _) = self.width(root);
+            let from_middle = ((along.clamp(0.0, 1.0) - 0.5) / 0.5).abs().min(1.0);
+            return base * (1.0 - (1.0 - MENTON_ENDS) * from_middle * from_middle);
+        }
         // Thin, full, thin — see [`ENDS`], and fullest a little past the middle
         // so the ragged end of the mass is at the bottom where a beard's is.
         let (base, tip) = self.width(root);
@@ -895,6 +1116,13 @@ impl Shape for Beard {
     }
 
     fn across_at(&self, root: &Root, along: f32) -> Vec3 {
+        if let (Some(start), Some(border)) = (self.bordering(), self.border.as_ref()) {
+            // In the plane of the skin, across the border it runs along: over
+            // the chin's lower edge that is up and round the crease, as the
+            // flanks' jaw card's is.
+            let (_, out, runs) = border.along(start + self.border_run() * along.clamp(0.0, 1.0));
+            return out.cross(runs);
+        }
         let leaving = self.across(root);
         if !self.rope {
             return leaving;
@@ -926,6 +1154,10 @@ impl Shape for Beard {
     }
 
     fn width(&self, root: &Root) -> (f32, f32) {
+        if self.bordering().is_some() {
+            let base = MENTON_WIDTH * self.coarse * 0.5;
+            return (base, base);
+        }
         // As thick as it is long, so a clump the outline cut short is the fine
         // hair a beard's edge ends in rather than a lozenge (#205).
         let base = self.width * 0.5 * self.share(root);
@@ -953,6 +1185,17 @@ impl Shape for Beard {
     fn fitted(&self, bed: &Bed, roots: &[(Root, Seat)]) -> Option<Box<dyn Shape + '_>> {
         let reach = self.clear_of_chest(bed, roots)?;
         Some(Box::new(Self { reach, ..*self }))
+    }
+
+    fn left_skin(&self, root: &Root, along: f32) -> f32 {
+        // A border card lies on skin the jaw carries the whole way, so it is
+        // bound like its root the whole way and opens with the mouth (#549).
+        let _ = root;
+        if self.bordering().is_some() {
+            0.0
+        } else {
+            along
+        }
     }
 }
 
@@ -1058,25 +1301,38 @@ mod tests {
         // end (#543): seed 9's head spans 125.9 mm below its joint and its
         // full braid had 81 vertices in the chest, 24.9 mm deep at most, and
         // seed 78's 17; seed 11, 141.9 mm, buried one on an earlier draw of
-        // its seats and clears by 4.2 mm on this one. Each carries all three
-        // styles clear. Seeds 26 and 48 are left out: a full beard on 26 and
-        // a braid on 48 each keep one vertex a little under the chin, where
-        // no length reaches, a defect of the throat's rather than of the
-        // hang's length (#552). Over rolled seeds 0 to 99 this reading finds
-        // one to three such vertices on 8 braids and 11 full beards, at rest
-        // or talking, a class the seats before #532 showed too, on other
-        // bodies; and the most extreme slider bodies bury whole beards, the
-        // chin against the chest (#553).
+        // its seats and clears by 4.2 mm on this one. And seeds 26 and 48,
+        // where a full beard and a braid each put one vertex into the throat
+        // a little under the chin, at rest and talking, from a root at the
+        // patch's outer corner that still hung there (#552): `CORNER` is what
+        // keeps them clear. Each carries every carded style clear.
+        //
+        // **And the sculpted chin at its full length** (#556), a shell rather
+        // than cards, read the same way: over rolled seeds 0 to 99, at rest and
+        // talking, none of its vertices is inside the body.
+        //
+        // What this reading still finds over rolled seeds 0 to 99 is one to
+        // three vertices at 2 to 6 mm on 8 full beards and 5 braids, all but
+        // two of them talking: roots in the middle of the patch at their first
+        // or second station as the open jaw swings them back, and one corner
+        // root of a braid on 41 at rest (#552); and the most
+        // extreme slider bodies bury whole beards, the chin against the chest
+        // (#553).
         let wearers = [
             ("the default body", None, None),
             ("femininity -1", Some(-1.0), None),
             ("rolled seed 9", None, Some(9)),
             ("rolled seed 11", None, Some(11)),
+            ("rolled seed 26", None, Some(26)),
+            ("rolled seed 48", None, Some(48)),
             ("rolled seed 78", None, Some(78)),
         ];
+        let styles = every_style()
+            .into_iter()
+            .chain([ChinStyle::Sculpted { length: 1.0 }]);
         for ((wearer, femininity, seed), style) in wearers
             .into_iter()
-            .flat_map(|wearer| every_style().map(|style| (wearer, style)))
+            .flat_map(|wearer| styles.clone().map(move |style| (wearer, style)))
         {
             let mut record = AvatarRecord::new("Throat", Archetype::default());
             if let Some(seed) = seed {

@@ -44,6 +44,7 @@
 use glam::{Quat, Vec3};
 use serde::{Deserialize, Serialize};
 
+use std::cell::RefCell;
 use std::sync::Arc;
 
 use super::super::clump::scatter::{Seat, Sequence};
@@ -226,7 +227,15 @@ impl ScalpStyle {
 /// **The tied-back entry is the TAIL's length from the knot** (#316), since
 /// that is the only part of the style that hangs; the hair that is not
 /// gathered lies to the hairline and stops.
-const REACH: [f32; 5] = [0.022, 0.130, 0.330, 0.160, 0.120];
+///
+/// **0.120, where it read 0.160, and no tail is shorter for it** (#548). The
+/// falling cards' path stopped a station short, at three quarters of the
+/// reach, and a tail's length was budgeted from where its card left the scalp
+/// rather than from the knot, so in every render agreed most of a tail hung
+/// three quarters of 0.160 below the knot, clamped onto the path's end (61.5
+/// mm on the default head, to the micrometre). Measured from the knot now,
+/// 0.120 is the tail those renders showed, with its stagger back.
+const REACH: [f32; 5] = [0.022, 0.130, 0.330, 0.120, 0.120];
 
 /// How wide a lock is at its root at the coarsest cut, in metres.
 ///
@@ -423,6 +432,51 @@ impl Style for ScalpStyle {
         if let Some(cap) = self.helmet(head) {
             return Some(cap.shape(cut, head));
         }
+        self.sheet(cut, head)
+            .map(|sheet| Box::new(sheet) as Box<dyn Shape>)
+    }
+
+    fn clumps(&self, cut: &Cut, follicle: Follicle) -> usize {
+        // A helmet's count is its rim's, and the rim is a fixed ring of
+        // meridians rather than a density: the solid is the mass, so a thinner
+        // cut thins nothing and a denser one has nothing to fill.
+        if let Some(cards) = self.rim_cards() {
+            return cards;
+        }
+        let Some(slot) = self.slot() else {
+            return 0;
+        };
+        ((clumps_for(cut, follicle) as f32) * CROWD[slot]).round() as usize
+    }
+
+    fn sanitize(&mut self) {
+        match self {
+            Self::None | Self::Crop => {}
+            Self::Bob { fringe } => *fringe = scaled::quantize(fringe.clamp(0.0, 1.0)),
+            Self::Long { weight } => *weight = scaled::quantize(weight.clamp(0.0, 1.0)),
+            Self::TiedBack { tail } => *tail = scaled::quantize(tail.clamp(0.0, 1.0)),
+            Self::Curly { curl } => *curl = scaled::quantize(curl.clamp(0.0, 1.0)),
+            Self::Cap { fringe } => *fringe = scaled::quantize(fringe.clamp(0.0, 1.0)),
+            Self::SlickBack { volume } => *volume = scaled::quantize(volume.clamp(0.0, 1.0)),
+            Self::Bell { length } => *length = scaled::quantize(length.clamp(0.0, 1.0)),
+            Self::Bun { height } | Self::Crest { height } => {
+                *height = scaled::quantize(height.clamp(0.0, 1.0));
+            }
+            Self::Afro { size } => *size = scaled::quantize(size.clamp(0.0, 1.0)),
+            Self::Braids { rows } => *rows = scaled::quantize(rows.clamp(0.0, 1.0)),
+        }
+    }
+
+    fn paint_floor(&self) -> Option<f32> {
+        self.shaved()
+    }
+}
+
+impl ScalpStyle {
+    /// The card every one of the five card styles compiles to, or `None` for
+    /// a style that grows none: [`Style::shape`]'s, before it is boxed, so a
+    /// test can ask the sheet's own walk (#548).
+    fn sheet(self, cut: &Cut, head: &Follicles) -> Option<Sheet> {
         let slot = self.slot()?;
         let length = 0.25 + 0.75 * cut.length.clamp(0.0, 1.0);
         let coarse = 0.65 + 0.7 * cut.thickness.clamp(0.0, 1.0);
@@ -466,7 +520,7 @@ impl Style for ScalpStyle {
             Self::Curly { curl } => curl.clamp(0.0, 1.0),
             _ => 0.0,
         };
-        Some(Box::new(Sheet {
+        Some(Sheet {
             regions: Arc::new(head.clone()),
             seat: None,
             reach: REACH[slot] * length,
@@ -489,46 +543,10 @@ impl Style for ScalpStyle {
                 Self::Bob { fringe } => ROOM[0] + (ROOM[1] - ROOM[0]) * fringe.clamp(0.0, 1.0),
                 _ => ROOM[0],
             },
-        }))
+            walks: Walks::default(),
+        })
     }
 
-    fn clumps(&self, cut: &Cut, follicle: Follicle) -> usize {
-        // A helmet's count is its rim's, and the rim is a fixed ring of
-        // meridians rather than a density: the solid is the mass, so a thinner
-        // cut thins nothing and a denser one has nothing to fill.
-        if let Some(cards) = self.rim_cards() {
-            return cards;
-        }
-        let Some(slot) = self.slot() else {
-            return 0;
-        };
-        ((clumps_for(cut, follicle) as f32) * CROWD[slot]).round() as usize
-    }
-
-    fn sanitize(&mut self) {
-        match self {
-            Self::None | Self::Crop => {}
-            Self::Bob { fringe } => *fringe = scaled::quantize(fringe.clamp(0.0, 1.0)),
-            Self::Long { weight } => *weight = scaled::quantize(weight.clamp(0.0, 1.0)),
-            Self::TiedBack { tail } => *tail = scaled::quantize(tail.clamp(0.0, 1.0)),
-            Self::Curly { curl } => *curl = scaled::quantize(curl.clamp(0.0, 1.0)),
-            Self::Cap { fringe } => *fringe = scaled::quantize(fringe.clamp(0.0, 1.0)),
-            Self::SlickBack { volume } => *volume = scaled::quantize(volume.clamp(0.0, 1.0)),
-            Self::Bell { length } => *length = scaled::quantize(length.clamp(0.0, 1.0)),
-            Self::Bun { height } | Self::Crest { height } => {
-                *height = scaled::quantize(height.clamp(0.0, 1.0));
-            }
-            Self::Afro { size } => *size = scaled::quantize(size.clamp(0.0, 1.0)),
-            Self::Braids { rows } => *rows = scaled::quantize(rows.clamp(0.0, 1.0)),
-        }
-    }
-
-    fn paint_floor(&self) -> Option<f32> {
-        self.shaved()
-    }
-}
-
-impl ScalpStyle {
     /// Where a tail is knotted, if this style has one: behind the head at a
     /// height its own axis picks, head-local.
     fn knot(self, head: &Follicles) -> Option<Vec3> {
@@ -938,12 +956,56 @@ const RISE: f32 = 1.0;
 /// How far round the head a card's meridian must be for it to rise, in
 /// radians from dead ahead.
 ///
-/// **Only the back of the head**: a card from just behind the ear climbed a
-/// quarter of the way round the head to the knot, and a wide flat card on that
-/// diagonal read as a plate standing off the nape on the sheet.
+/// **Only the back of the head** (#342): a card from just behind the ear
+/// climbed a quarter of the way round the head to the knot, and a wide flat
+/// card on that diagonal read as a plate standing off the nape on the sheet.
 ///
-/// Provenance: **tuned by render**.
-const RISE_FROM: f32 = 2.3;
+/// **From just behind the ear now, 92 degrees, where it was 132** (#548). The
+/// scalp under the knot from 105 to 150 degrees round was bare on every seed:
+/// cards from there were gathered and left the scalp at the knot's height, and
+/// none rose to cover what lay below it. The rising cards from there do not
+/// stand off the head: over nine tied-back heads (the default record at four
+/// tails, 0.26.1's worst seeds) the furthest a card stands off the skin, its
+/// tail aside, reads 16.4 to 17.6 mm, where it read 16.3 to 18.2, and the
+/// sheets of the round show them lying on it.
+///
+/// Provenance: **tuned by render** (#342), **re-tuned by a 48-seed sweep and
+/// render** (#548).
+const RISE_FROM: f32 = 1.6;
+
+/// Over how much of the cosine of its azimuth a tied-back card's comb toward
+/// the back comes on, behind [`PULL_FROM`] (#548).
+///
+/// **Gentler than the pull that says which cards are gathered**
+/// ([`PULL_FADE`]), and that difference is what covers the head behind the
+/// ear. Combed by the gather's own pull, the cards from 80 to 92 degrees
+/// round were turned from a quarter to seven eighths of the way to the back,
+/// so two neighbours a sector apart at the crown were some 45 degrees apart
+/// behind the ear and the scalp between them was bare: at a tail of 0.3, a
+/// strip from above the ear down to the nape, past 7% on 12 of 48 seeds at
+/// 0.26.1. Combed over this,
+/// a card from behind the ear stays near its own meridian down the side of the
+/// head and is brought round to the back nearer the knot ([`Sheet::combed`],
+/// and the brushing round of [`Sheet::walked`]).
+///
+/// Provenance: **tuned by a 48-seed sweep and render** (#548): 1.0 left 6.6%
+/// bare on the worst seed and tail, 1.3 5.2%, 1.6 4.8%; 1.3 still combs the
+/// back sixth of the head fully to the knot as before.
+const COMB_FADE: f32 = 1.3;
+
+/// How finely a gathered card is brushed round to the back of the head at
+/// the knot's height, in radians (#548).
+///
+/// Provenance: **derived** from [`RISE_STEPS`]' turn: under six degrees a
+/// step, so the chord between two steps stays on the head.
+const BRUSH_STEP: f32 = 0.08;
+
+/// How finely a gathered card is turned back along the hairline that would
+/// otherwise end it above the knot, in radians (#548).
+///
+/// Provenance: **derived**: a few millimetres round a head of 80 mm radius,
+/// under the hairline's own fade.
+const STEER: f32 = 0.03;
 
 /// How many steps a rising card takes from the nape's hairline to the knot.
 ///
@@ -1200,6 +1262,8 @@ struct Sheet {
     room: f32,
     /// How far round the pole the card turns leaving the crown; see [`WHORL`].
     whorl: f32,
+    /// The last card walked, and its walk; see [`Walk`].
+    walks: Walks,
 }
 
 impl Sheet {
@@ -1321,7 +1385,7 @@ impl Sheet {
     /// A rising card starts instead just above the hairline under the knot,
     /// climbs the skull turning toward the back of the head, meets the knot,
     /// and hangs as tail like every other gathered card.
-    fn risen(&self, root: &Root, want: f32, knot: Vec3) -> Walked {
+    fn risen(&self, root: &Root, knot: Vec3) -> Walk {
         let from = Self::azimuth(root);
         let back = std::f32::consts::PI * if from < 0.0 { -1.0 } else { 1.0 };
         let skull = self.regions.skull();
@@ -1340,11 +1404,10 @@ impl Sheet {
         // The first leg that leaves the scalp is the one to the knot.
         let scalp = points.len();
         points.push(knot);
-        points.extend(
-            (1..=HANG).map(|hung| knot + Vec3::NEG_Y * (self.reach * hung as f32 / HANG as f32)),
-        );
+        points.extend((1..=HANG).map(|hung| self.hung(knot, hung)));
         let (mut gone, mut free) = (0.0f32, 0.0f32);
         let (mut cap, mut left) = (None, None);
+        let mut legs = Vec::with_capacity(points.len());
         for index in 1..points.len() {
             let (from, to) = (points[index - 1], points[index]);
             let leg = from.distance(to);
@@ -1353,36 +1416,74 @@ impl Sheet {
                 cap = Some(gone);
                 left = Some(from);
             }
-            if gone + leg >= want {
-                let share = if leg > f32::EPSILON {
-                    ((want - gone) / leg).clamp(0.0, 1.0)
-                } else {
-                    0.0
-                };
-                return Walked {
-                    at: from.lerp(to, share),
-                    gone: want,
-                    free: if hanging { free + leg * share } else { 0.0 },
-                    grows: true,
-                    cap,
-                    left,
-                    floor: None,
-                };
-            }
+            legs.push(Leg {
+                from,
+                to,
+                gone,
+                leg,
+                ends: Ends::Risen { free, hanging },
+                grows: true,
+                cap,
+                left,
+                floor: None,
+            });
             gone += leg;
             if hanging {
                 free += leg;
             }
         }
-        Walked {
-            at: points[points.len() - 1],
-            gone,
-            free,
-            grows: true,
-            cap,
-            left,
-            floor: None,
+        Walk {
+            legs,
+            end: Walked {
+                at: points[points.len() - 1],
+                gone,
+                free,
+                grows: true,
+                cap,
+                left,
+                floor: None,
+            },
         }
+    }
+
+    /// The way a gathered card that has come down to the knot's height at
+    /// `at`, short of the back of the head, is brushed round to it along the
+    /// scalp: points on the head at that height, [`BRUSH_STEP`] apart, ending
+    /// behind it (#548). `None` for a card already there, and for one whose
+    /// comb and whorl have carried it past the back.
+    fn brushed(&self, at: Vec3, from: f32) -> Option<Vec<Vec3>> {
+        let side = if from < 0.0 { -1.0 } else { 1.0 };
+        let back = std::f32::consts::PI * side;
+        let start = at.x.atan2(at.z);
+        if start * side <= 0.0 {
+            return None;
+        }
+        let pieces = ((back - start).abs() / BRUSH_STEP).ceil() as usize;
+        if pieces == 0 {
+            return None;
+        }
+        let skull = self.regions.skull();
+        Some(
+            (1..=pieces)
+                .map(|piece| {
+                    skull.surface_at(at.y, start + (back - start) * piece as f32 / pieces as f32)
+                })
+                .collect(),
+        )
+    }
+
+    /// Station `hung` of a tail's hang below `knot`: the knot itself at `0`,
+    /// and [`HANG`] stations down a straight line to [`STAGGER_LEAST`] past the
+    /// reach.
+    ///
+    /// **Past the longest tail, so no tip is clamped onto its end** (#548).
+    /// The path stopped at the reach - and a faller's at three quarters of
+    /// it, a station short - so every gathered card whose length asked for
+    /// more ended on the path's last point: the fallers' tips on one line,
+    /// their stagger lost. The line is straight, so how far it runs moves no
+    /// point a card is drawn through.
+    fn hung(&self, knot: Vec3, hung: usize) -> Vec3 {
+        knot + Vec3::NEG_Y * ((self.reach + STAGGER_LEAST) * hung as f32 / HANG as f32)
     }
 
     /// How far this lock hangs past the hairline, before the mask's own thinning.
@@ -1522,7 +1623,10 @@ impl Sheet {
         if let Some(knot) = self.knot.filter(|_| self.pull > 0.0) {
             let share = ((root - height) / (root - knot.y).max(f32::EPSILON)).clamp(0.0, 1.0);
             let back = std::f32::consts::PI * side;
-            return from + (back - from) * (self.pull * Self::pulled(from) * share);
+            // Over [`COMB_FADE`] rather than the gather's own pull (#548): see
+            // there for the strip behind the ear the steeper one combed bare.
+            let pulled = crate::face::smooth((PULL_FROM - from.cos()) / COMB_FADE);
+            return from + (back - from) * (self.pull * pulled * share);
         }
         if self.part > 0.0 {
             // Only the locks over the face are parted, and the turn fades
@@ -1660,11 +1764,32 @@ impl Sheet {
     /// hair out, and keeping the widest radius it has passed once the head starts
     /// coming back in — which is hair draping, stated as an inequality rather
     /// than as a special case. Below the head entirely it simply hangs.
+    ///
+    /// **Walked once a card and read from there** (#548's critic): see
+    /// [`Walk`]. The walk is the same whatever is asked of it, so a point
+    /// read off the kept walk is the point a walk stopped there would have
+    /// reached, to the bit.
     fn walked(&self, root: &Root, want: f32) -> Walked {
+        let kept = self
+            .walks
+            .0
+            .borrow()
+            .as_ref()
+            .and_then(|(asked, walk)| Walks::same(asked, root).then(|| Arc::clone(walk)));
+        let walk = kept.unwrap_or_else(|| {
+            let walk = Arc::new(self.walk(root));
+            *self.walks.0.borrow_mut() = Some((*root, Arc::clone(&walk)));
+            walk
+        });
+        walk.to(want)
+    }
+
+    /// The whole of this card's walk, leg by leg: see [`Self::walked`].
+    fn walk(&self, root: &Root) -> Walk {
         if let Some(knot) = self.knot
             && self.rises(root)
         {
-            return self.risen(root, want, knot);
+            return self.risen(root, knot);
         }
         let from = Self::azimuth(root);
         let skull = self.regions.skull();
@@ -1755,6 +1880,9 @@ impl Sheet {
         let mut tail: Option<usize> = None;
         // Where the lock left the scalp, once it has.
         let mut left_scalp: Option<Vec3> = None;
+        // How far a gathered card has been turned back toward the knot by the
+        // hairline, on top of its comb: see below.
+        let mut steer = 0.0f32;
         // **The face is kept clear by construction** (#341): the travel at
         // which this lock, as drawn, would first enter the space in front of
         // the face. A lock's length stops there (see [`Shape::length`]), so no
@@ -1765,6 +1893,11 @@ impl Sheet {
         let out = Vec3::new(from.sin(), 0.0, from.cos());
         let stray = self.stray();
         let mut floor: Option<f32> = None;
+        // Every leg as it is walked, with what the walk had seen before it.
+        let mut legs: Vec<Leg> = Vec::with_capacity(STEPS + HANG + 1);
+        // Which way the last step of the descent went: where a gathered
+        // card's edges lie as it turns (see the steer below).
+        let mut came = Vec3::NEG_Y;
         // One leg, `gone` metres and `free` of them hanging at its start. A leg
         // nowhere near the face is passed over on its spine, grown by how far a
         // drawn lock can stray from it; a leg near it is checked as drawn, in
@@ -1810,39 +1943,56 @@ impl Sheet {
                 && height <= knot.y
                 && Self::pulled(from) >= 0.5
             {
+                // **Brushed round to the back along the scalp, not flown to
+                // the knot** (#548). Combed over [`COMB_FADE`], a card from
+                // behind the ear reaches the knot's height short of the back
+                // of the head, and from there it left the scalp for the knot:
+                // 41 and 64 mm through the air on two the default head
+                // gathered from the side. It goes round the head at that
+                // height instead, lying on it, and leaves for the knot from
+                // behind as every other card does.
+                if let Some(round) = self.brushed(at, from) {
+                    for next in round {
+                        let leg = (next - at).length();
+                        legs.push(Leg {
+                            from: at,
+                            to: next,
+                            gone,
+                            leg,
+                            ends: Ends::Brushed,
+                            grows: begun,
+                            cap,
+                            left: left_scalp,
+                            floor,
+                        });
+                        gone += leg;
+                        at = next;
+                    }
+                }
                 tail = Some(0);
                 hung = Some(0.0);
                 cap = Some(gone);
                 left_scalp = Some(at);
             }
             if let (Some(knot), Some(hung_at)) = (self.knot, tail) {
-                if hung_at >= HANG {
+                if hung_at > HANG {
                     break;
                 }
-                let next = if hung_at == 0 {
-                    knot
-                } else {
-                    knot + Vec3::NEG_Y * (self.reach * hung_at as f32 / HANG as f32)
-                };
+                let next = self.hung(knot, hung_at);
                 tail = Some(hung_at + 1);
                 let leg = (next - at).length();
                 free += leg;
-                if gone + leg >= want {
-                    let left = if leg > f32::EPSILON {
-                        (want - gone) / leg
-                    } else {
-                        0.0
-                    };
-                    return Walked {
-                        at: at.lerp(next, left.clamp(0.0, 1.0)),
-                        gone: want,
-                        free: (free - leg * (1.0 - left)).max(0.0),
-                        grows: begun,
-                        cap,
-                        left: left_scalp,
-                        floor,
-                    };
-                }
+                legs.push(Leg {
+                    from: at,
+                    to: next,
+                    gone,
+                    leg,
+                    ends: Ends::Stepped { free },
+                    grows: begun,
+                    cap,
+                    left: left_scalp,
+                    floor,
+                });
                 if floor.is_none() {
                     floor = enters(at, next, gone, free - leg, true);
                 }
@@ -1856,7 +2006,96 @@ impl Sheet {
             // measured in steps finishes turning long after the lock has ended, or
             // never starts. Measured in travel, the turn completes exactly when
             // the lock does.
-            let azimuth = self.combed(from, top, height) + self.twist(top, height);
+            let mut azimuth = self.combed(from, top, height) + self.twist(top, height);
+            // Where the walk steps to at an azimuth, held out by what it has
+            // draped over: see below.
+            let step_to = |azimuth: f32| {
+                let held = radius(height, azimuth).max(radius(crest, azimuth));
+                Vec3::new(held * azimuth.sin(), height, held * azimuth.cos())
+            };
+            // **A gathered card never leaves the scalp before the knot: where
+            // the hairline turns it, it follows the hairline back** (#548), as
+            // hair combed round an ear does. Combed gently, a card from behind
+            // the ear came down to the hairline over the ear above a low knot
+            // and hung there, past the ear to the neck; turned back along the
+            // hairline it stays on the scalp until the knot's height, covering
+            // the head behind the ear on its way. The turn is kept, so the
+            // card never swings forward again: kept after it leaves the
+            // scalp too, for under a knot lower than the nape's hairline a
+            // card turned back to the nape leaves the scalp there and hangs,
+            // and given back to its comb it swung forward round the neck at
+            // the radius it left with, a strand across the nape on the
+            // default head at a tail of 0.
+            let side = if from < 0.0 { -1.0 } else { 1.0 };
+            let back = std::f32::consts::PI * side;
+            let short = |azimuth: f32| (back - azimuth) * side > 0.0;
+            if let Some(knot) = self.knot
+                && begun
+                && hung.is_none()
+                && height > knot.y
+                && Self::pulled(from) >= 0.5
+            {
+                // Kept its own half-width above the hairline, so that its
+                // lower edge, and not only its spine, lies on the scalp: held
+                // to its spine, a card running back along the hairline over
+                // a low knot lay half over the ear (#548).
+                let half = self.width(root).0;
+                let below = (height - half).max(throat);
+                // **And both its edges where the card will draw them, at
+                // [`EDGE`] at least** (#548's critic). Straight below the
+                // spine is where the lower edge lies only while the card
+                // runs level. Turned back along the hairline, a card's width
+                // lies across the way it is heading, so its lower edge sits
+                // forward of the spine, toward the ear; and at the corner
+                // where it turns, the width lies across the turn's mean. A
+                // thick cut's cards are 63 mm wide: on rolled body 19 their
+                // lower edges came down over the ear at every turn, 34% of
+                // the ear hidden at a tail of 0.3 where 0.26.1 hid none. So
+                // the edges are read across this step's heading at both its
+                // ends, across the last step's at its end, and across the
+                // mean of the two where it turns. Against the mask's middle
+                // whatever the card's own edge: the spine feathers the
+                // hairline, but an edge is the card's flat face, and in the
+                // fade's lower half it lies over the top of the ear, which
+                // pokes into the scalp's region (see the scalp's `SIDE`).
+                let rim_edge = edge.max(EDGE);
+                let off = |azimuth: f32| {
+                    let to = step_to(azimuth);
+                    if self.regions.weight(Follicle::Scalp, to) < edge
+                        || self
+                            .regions
+                            .weight(Follicle::Scalp, skull.surface_at(below, azimuth))
+                            < edge
+                    {
+                        return true;
+                    }
+                    let heading = (to - at).normalize_or(Vec3::NEG_Y);
+                    let normal = self.normal(height, azimuth);
+                    let rims_off = |middle: Vec3, heading: Vec3| {
+                        let across = normal.cross(heading).normalize_or(Vec3::ZERO);
+                        [1.0f32, -1.0].into_iter().any(|sign| {
+                            let rim = middle + across * (half * sign);
+                            let on =
+                                skull.surface_at(rim.y.clamp(throat, crown), rim.x.atan2(rim.z));
+                            self.regions.weight(Follicle::Scalp, on) < rim_edge
+                        })
+                    };
+                    rims_off(to, heading)
+                        || rims_off(to, came)
+                        || rims_off(at, heading)
+                        || rims_off(at, came.lerp(heading, 0.5))
+                };
+                while short(azimuth + steer) && off(azimuth + steer) {
+                    steer += STEER * side;
+                }
+            }
+            if steer != 0.0 {
+                azimuth = if short(azimuth + steer) {
+                    azimuth + steer
+                } else {
+                    back
+                };
+            }
             // **Held out by whatever it has draped over.** Above the widest part
             // of the head the surface pushes the hair out; below it, the head
             // falls away and the hair does not follow it in.
@@ -1881,31 +2120,27 @@ impl Sheet {
             if hung.is_some() {
                 free += leg;
             }
-            if gone + leg >= want {
-                let left = if leg > f32::EPSILON {
-                    (want - gone) / leg
-                } else {
-                    0.0
-                };
-                return Walked {
-                    at: at.lerp(next, left.clamp(0.0, 1.0)),
-                    gone: want,
-                    free: (free - leg * (1.0 - left)).max(0.0),
-                    // Whatever the walk has seen SO FAR, which is all a caller
-                    // asking about a point can be told; `grows` and `cap` are asked
-                    // of a walk to the end.
-                    grows: begun,
-                    cap,
-                    left: left_scalp,
-                    floor,
-                };
-            }
+            legs.push(Leg {
+                from: at,
+                to: next,
+                gone,
+                leg,
+                ends: Ends::Stepped { free },
+                // Whatever the walk has seen SO FAR, which is all a caller
+                // asking about a point can be told; `grows` and `cap` are asked
+                // of a walk to the end.
+                grows: begun,
+                cap,
+                left: left_scalp,
+                floor,
+            });
             if floor.is_none() {
                 let hanging = hung.is_some();
                 let from_free = if hanging { free - leg } else { free };
                 floor = enters(at, next, gone, from_free, hanging);
             }
             gone += leg;
+            came = (next - at).normalize_or(came);
             at = next;
             let grows = self.regions.weight(Follicle::Scalp, next) >= edge;
             begun |= grows;
@@ -1915,15 +2150,176 @@ impl Sheet {
                 left_scalp = Some(next);
             }
         }
+        Walk {
+            legs,
+            end: Walked {
+                at,
+                gone,
+                free,
+                grows: begun,
+                cap,
+                left: left_scalp,
+                floor,
+            },
+        }
+    }
+}
+
+/// A card's whole walk, kept leg by leg so that any point of it is read
+/// without walking it again.
+///
+/// **A tied-back head grew its hair three times slower than 0.26.1, and the
+/// walk was all of it** (#548's critic). Every point the loft asks of a card
+/// is a walk from the crown: [`Shape::at`] walks once to the end for the
+/// length and once more to the point, and across a build that is some 16,000
+/// walks for 470 cards. #548's steer, which keeps a gathered card on the
+/// scalp, reads the mask twice more on most steps of the descent, and on the
+/// default head at a tail of 0 the build went from 0.25 s of hair to 0.85 s.
+/// Kept, a card is walked once, and a point is found by the same test the
+/// walk made at each leg (`gone + leg >= want`) and reached by the same
+/// arithmetic, so it is the same point to the bit.
+struct Walk {
+    /// Every leg in order.
+    legs: Vec<Leg>,
+    /// Where the walk ends, for a point past its last leg.
+    end: Walked,
+}
+
+impl Walk {
+    /// Where the walk is `want` metres from the root: what [`Sheet::walked`]
+    /// returned when it walked there and stopped.
+    fn to(&self, want: f32) -> Walked {
+        self.legs
+            .iter()
+            .find(|leg| leg.gone + leg.leg >= want)
+            .map_or(self.end, |leg| leg.reached(want))
+    }
+}
+
+/// One leg of a [`Walk`]: where it runs, how far the walk had gone at its
+/// start, and what the walk had seen by then.
+#[derive(Clone, Copy)]
+struct Leg {
+    /// Where it starts.
+    from: Vec3,
+    /// Where it ends.
+    to: Vec3,
+    /// How far the walk had travelled at its start.
+    gone: f32,
+    /// How long it is.
+    leg: f32,
+    /// How a point on it counts its free share.
+    ends: Ends,
+    /// [`Walked::grows`] so far.
+    grows: bool,
+    /// [`Walked::cap`] so far.
+    cap: Option<f32>,
+    /// [`Walked::left`] so far.
+    left: Option<Vec3>,
+    /// [`Walked::floor`] so far.
+    floor: Option<f32>,
+}
+
+/// How a point on a [`Leg`] counts how far it hangs: the three ways the walk
+/// stopped on a leg.
+#[derive(Clone, Copy)]
+enum Ends {
+    /// A step of the descent or of a tail's hang: `free` is the walk's,
+    /// this leg's own share counted in if it hangs.
+    Stepped { free: f32 },
+    /// Brushed round on the scalp: none of it hangs.
+    Brushed,
+    /// A rising card's: `free` before this leg, and whether this leg hangs.
+    Risen { free: f32, hanging: bool },
+}
+
+impl Leg {
+    /// The point `want` metres from the root, on this leg.
+    fn reached(&self, want: f32) -> Walked {
+        let (at, free) = match self.ends {
+            Ends::Stepped { free } => {
+                let left = if self.leg > f32::EPSILON {
+                    (want - self.gone) / self.leg
+                } else {
+                    0.0
+                };
+                (
+                    self.from.lerp(self.to, left.clamp(0.0, 1.0)),
+                    (free - self.leg * (1.0 - left)).max(0.0),
+                )
+            }
+            Ends::Brushed | Ends::Risen { .. } => {
+                let share = if self.leg > f32::EPSILON {
+                    ((want - self.gone) / self.leg).clamp(0.0, 1.0)
+                } else {
+                    0.0
+                };
+                let free = match self.ends {
+                    Ends::Risen {
+                        free,
+                        hanging: true,
+                    } => free + self.leg * share,
+                    _ => 0.0,
+                };
+                (self.from.lerp(self.to, share), free)
+            }
+        };
         Walked {
             at,
-            gone,
+            gone: want,
             free,
-            grows: begun,
-            cap,
-            left: left_scalp,
-            floor,
+            grows: self.grows,
+            cap: self.cap,
+            left: self.left,
+            floor: self.floor,
         }
+    }
+}
+
+/// The last card a [`Sheet`] walked, and its walk: see [`Walk`].
+///
+/// One card's, because a sheet is asked about one card at a time: each
+/// seated card is asked through its own copy of the sheet (`Shape::seated`).
+/// Not part of what a sheet is: a copy starts with none, and two sheets
+/// compare equal whatever they hold.
+#[derive(Default)]
+struct Walks(RefCell<Option<(Root, Arc<Walk>)>>);
+
+impl Walks {
+    /// Whether `one` and `two` are the same root to the bit: a walk reads
+    /// a root's position, its weight and its salt, which is its bits.
+    fn same(one: &Root, two: &Root) -> bool {
+        let bits = |root: &Root| {
+            [
+                root.at.x,
+                root.at.y,
+                root.at.z,
+                root.out.x,
+                root.out.y,
+                root.out.z,
+                root.weight,
+            ]
+            .map(f32::to_bits)
+        };
+        bits(one) == bits(two)
+    }
+}
+
+impl Clone for Walks {
+    fn clone(&self) -> Self {
+        Self::default()
+    }
+}
+
+impl PartialEq for Walks {
+    fn eq(&self, _: &Self) -> bool {
+        true
+    }
+}
+
+impl std::fmt::Debug for Walks {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("Walks")
     }
 }
 
@@ -1931,6 +2327,7 @@ impl Sheet {
 ///
 /// The free share is what the coil and the volume are scaled by: hair coils and
 /// stands off once it is hanging, and a card lying on a scalp does neither.
+#[derive(Clone, Copy)]
 struct Walked {
     /// The point reached, head-local.
     at: Vec3,
@@ -1990,6 +2387,17 @@ impl Shape for Sheet {
             root.weight.clamp(0.0, 1.0).sqrt()
         };
         let reached = walked.cap.unwrap_or(walked.gone) + self.fall(root, &walked) * thinned;
+        // **A tail is measured from the knot, not from where its card left
+        // the scalp** (#548). `cap` is set where the card leaves the scalp,
+        // before its leg through the air to the knot, so a tail budgeted from
+        // it hung its reach less that leg: 14 to 18 mm on most cards, but 41
+        // and 64 mm on two the default head gathered from the side, whose
+        // tips ended 25 to 45 mm above the rest. Paid here, every tip hangs
+        // its reach and stagger below the knot, whatever way it came.
+        let reached = match (self.knot, walked.left) {
+            (Some(knot), Some(left)) if self.tailed(root) => reached + left.distance(knot),
+            _ => reached,
+        };
         // And never into the face: see [`Walked::floor`].
         walked.floor.map_or(reached, |floor| reached.min(floor))
     }
@@ -2602,6 +3010,218 @@ mod tests {
             tied * 1000.0,
             loose * 1000.0
         );
+    }
+
+    /// The roots a tied-back sheet gathers into its tail: every meridian
+    /// from the front of the gather round to the back, on both sides, rooted
+    /// high, half-way and low, so that the cards falling from the crown, the
+    /// ones rising from the nape and the side cards between are all asked.
+    fn gathered(head: &Follicles, sheet: &Sheet) -> Vec<Root> {
+        let (throat, crown) = head.skull().throat_and_crown();
+        let mut roots = Vec::new();
+        for step in 0..=40 {
+            let turn = 1.4 + (std::f32::consts::PI - 1.4) * step as f32 / 40.0;
+            for side in [1.0f32, -1.0] {
+                for high in [0.1f32, 0.4, 0.7] {
+                    let root = root(head, turn * side, crown - (crown - throat) * high);
+                    if sheet.tailed(&root) {
+                        roots.push(root);
+                    }
+                }
+            }
+        }
+        roots
+    }
+
+    #[test]
+    fn a_gathered_card_never_swings_forward_once_it_leaves_the_scalp() {
+        // **#548.** A gathered card turned back along the hairline is turned
+        // for good. A tail of 0 ties the knot below the nape's hairline (58 mm
+        // under the head's origin on the default head, the hairline about 40
+        // at the back), so a card turned back to the nape left the scalp
+        // there above the knot, was given back to its comb, and swung forward
+        // round the neck at the radius it left with: a strand across the nape
+        // from 179 degrees round to 123. Read from where each card leaves the
+        // scalp - on the scalp the whorl unwinds by as much as 48 degrees, and
+        // always has - at every tail down to 0, which the coverage guards do
+        // not reach.
+        let head = head();
+        let mut worst = (0.0f32, 0.0f32, 0.0f32);
+        for tail in [0.0f32, 0.15, 0.3, 0.6, 0.9] {
+            let sheet = ScalpStyle::TiedBack { tail }
+                .sheet(&Cut::default(), &head)
+                .expect("a tied-back head grows cards");
+            // A rising card climbs to the knot from below it and hangs
+            // straight from there: it is never turned by the hairline.
+            for root in gathered(&head, &sheet)
+                .iter()
+                .filter(|root| !sheet.rises(root))
+            {
+                let walked = sheet.walked(root, f32::MAX);
+                let (Some(left), Some(cap)) = (walked.left, walked.cap) else {
+                    continue;
+                };
+                let leaves = cap / sheet.length(root);
+                let mut furthest = left.x.atan2(left.z).abs();
+                for step in 0..=64 {
+                    let along = step as f32 / 64.0;
+                    if along < leaves {
+                        continue;
+                    }
+                    let at = sheet.at(root, along);
+                    let round = at.x.atan2(at.z).abs();
+                    furthest = furthest.max(round);
+                    if furthest - round > worst.0 {
+                        worst = (furthest - round, tail, Sheet::azimuth(root));
+                    }
+                }
+            }
+        }
+        println!(
+            "the furthest a gathered card swings forward off the scalp: {:.1} degrees, at tail {}, \
+             from {:.0}",
+            worst.0.to_degrees(),
+            worst.1,
+            worst.2.to_degrees()
+        );
+        assert!(
+            worst.0 <= SWING_FORWARD,
+            "at tail {} a card gathered from {:.0} degrees swings {:.1} degrees forward round \
+             the head once it has left the scalp",
+            worst.1,
+            worst.2.to_degrees(),
+            worst.0.to_degrees()
+        );
+    }
+
+    /// How far a gathered card may come forward round the head once it has
+    /// left the scalp, from the furthest back it has been since: 0.26.1 read
+    /// 2.2 degrees, #548's tree 3.3, and the defect, its steer dropped once
+    /// the card hangs, 60.9 at a tail of 0.
+    const SWING_FORWARD: f32 = 0.1;
+
+    #[test]
+    fn a_tail_hangs_its_reach_below_the_knot_whatever_way_its_card_came() {
+        // **#548.** A gathered card's length was budgeted from where it left
+        // the scalp, before its leg through the air to the knot, so its tail
+        // hung its reach less that leg; and the hang's path stopped a station
+        // short of the reach, so most falling cards ended on the path's last
+        // point with their stagger lost. On the default head the falling
+        // cards' tips sat 61.5 mm under the knot to the micrometre, the
+        // rising ones 63 to 72, and two side cards whose legs were 41 and 64
+        // mm 17 and 43. Every tip now hangs the reach and its own stagger
+        // below the knot, at the three tails the coverage guard reads.
+        //
+        // The rising cards are what the guard has to see, and which tail has
+        // them is the knot's height: so it asks for many at the tail with the
+        // most (#548's critic), where one at every tail rested on the lowest
+        // tail's few, which a libm ulp took from 14 to 4.
+        let head = head();
+        let mut most = (0usize, 0.0f32);
+        for tail in [0.3f32, 0.6, 0.9] {
+            let sheet = ScalpStyle::TiedBack { tail }
+                .sheet(&Cut::default(), &head)
+                .expect("a tied-back head grows cards");
+            let knot = sheet.knot.expect("a tied-back head has a knot");
+            let roots = gathered(&head, &sheet);
+            let (mut risen, mut worst) = (0usize, 0.0f32);
+            for root in &roots {
+                risen += usize::from(sheet.rises(root));
+                let drop = knot.y - sheet.at(root, 1.0).y;
+                worst = worst.max((drop - sheet.reach).abs());
+            }
+            println!(
+                "tail {tail}: {} gathered roots, {risen} rising; the furthest tip {:.2} mm off \
+                 the {:.1} mm reach below the knot",
+                roots.len(),
+                worst * 1000.0,
+                sheet.reach * 1000.0
+            );
+            assert!(
+                roots.len() > 100,
+                "tail {tail}: {} gathered roots: the guard asks nothing",
+                roots.len()
+            );
+            if risen > most.0 {
+                most = (risen, tail);
+            }
+            assert!(
+                worst <= STAGGER_LEAST * 0.5 + 1e-4,
+                "tail {tail}: a gathered tip ends {:.1} mm off the {:.1} mm reach below the knot, \
+                 past its {:.1} mm of stagger",
+                worst * 1000.0,
+                sheet.reach * 1000.0,
+                STAGGER_LEAST * 500.0
+            );
+        }
+        assert!(
+            most.0 >= RISING_LEAST,
+            "{} rising cards at tail {}, the most at any tail, under {RISING_LEAST}: the guard \
+             asks little of a rising card",
+            most.0,
+            most.1
+        );
+    }
+
+    /// How many synthetic gathered roots must rise at the tail with the most,
+    /// for `a_tail_hangs_its_reach_below_the_knot_whatever_way_its_card_came`
+    /// to read rising cards at all: see there.
+    ///
+    /// Provenance: **measured** (#548's critic, 2026-12-10): of the 234
+    /// roots, 14, 66 and 130 rise at tails of 0.3, 0.6 and 0.9. The lowest
+    /// tail's 14 fell to 4 under a libm ulp; half of the highest's is clear
+    /// of any such nudge and still says that the rising path is drawn.
+    const RISING_LEAST: usize = 50;
+
+    #[test]
+    fn a_gathered_card_lies_on_the_head_until_it_is_behind_the_knot() {
+        // **#548.** Combed toward the back, a card from behind the ear reached
+        // the knot's height short of the back of the head and left the scalp
+        // there for the knot: on the default head two cards rooted at +87 and
+        // +91 degrees crossed 64 and 41 mm of air. A gathered card is brushed
+        // round to the back along the scalp instead, and leaves for the knot
+        // from behind it, as the back's own cards do: its leg is the knot's
+        // standoff off the back of the head and a step of the walk's descent.
+        let head = head();
+        let skull = head.skull();
+        let (throat, crown) = skull.throat_and_crown();
+        let descent = (crown - skull.crown_band() - throat) / (STEPS - CROWN_STEPS) as f32;
+        for tail in [0.3f32, 0.6, 0.9] {
+            let sheet = ScalpStyle::TiedBack { tail }
+                .sheet(&Cut::default(), &head)
+                .expect("a tied-back head grows cards");
+            let knot = sheet.knot.expect("a tied-back head has a knot");
+            let standoff = knot.z.abs() * (1.0 - 1.0 / KNOT_STANDOFF);
+            let most = standoff + 2.0 * descent;
+            let worst = gathered(&head, &sheet)
+                .iter()
+                .map(|root| {
+                    let walked = sheet.walked(root, f32::MAX);
+                    let left = walked.left.expect("a gathered card leaves the scalp");
+                    (left.distance(knot), Sheet::azimuth(root))
+                })
+                .fold(
+                    (0.0f32, 0.0f32),
+                    |worst, leg| {
+                        if leg.0 > worst.0 { leg } else { worst }
+                    },
+                );
+            println!(
+                "tail {tail}: the longest leg {:.1} mm, from {:.0} degrees (standoff {:.1} mm)",
+                worst.0 * 1000.0,
+                worst.1.to_degrees(),
+                standoff * 1000.0
+            );
+            assert!(
+                worst.0 <= most,
+                "tail {tail}: a card gathered from {:.0} degrees crosses {:.1} mm of air to the \
+                 knot, past the {:.1} mm standoff and two {:.1} mm steps",
+                worst.1.to_degrees(),
+                worst.0 * 1000.0,
+                standoff * 1000.0,
+                descent * 1000.0
+            );
+        }
     }
 
     #[test]

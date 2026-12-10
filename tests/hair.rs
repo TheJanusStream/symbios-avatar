@@ -43,6 +43,8 @@ struct Head {
     clearance: symbios_avatar::hair::follicle::scalp::Clearance,
     /// Where each kind of hair grows on this head, and is painted.
     follicles: Follicles,
+    /// The ears' vertices, head-local.
+    ears: Vec<Vec3>,
 }
 
 impl Head {
@@ -70,6 +72,13 @@ impl Head {
                 .all(|grown| grown.follicle == symbios_avatar::hair::Follicle::Scalp),
             "only the scalp is dressed here"
         );
+        let ears = avatar
+            .parts
+            .features
+            .iter()
+            .flat_map(|features| features.ears.iter())
+            .flat_map(|ear| ear.positions.iter().copied())
+            .collect();
         Some(Self {
             hair,
             body: avatar.parts.body.clone(),
@@ -77,6 +86,7 @@ impl Head {
             skull,
             clearance: follicles.clearance(),
             follicles,
+            ears,
         })
     }
 
@@ -323,6 +333,11 @@ fn scalp_cards_are_spaced_round_the_head() {
 /// 4.40 and 5.92; 12 of the 48 are still past three. What spreads those is the
 /// whorl: a falling card is spun at the crown and a rising one is not, so the
 /// two sets still mix at station one.
+///
+/// With #548 cards from 92 degrees round rise from the nape and the gathered
+/// cards are combed more gently, so the sets are drawn again: the default head
+/// reads 2.59, the same under libm's four nudges, and 48 seeds a median of
+/// 2.63, a tenth past 3.04 and the worst 3.35 (seed 28), 8 of them past three.
 const WIDEST_GAP: f32 = 3.0;
 
 #[test]
@@ -653,19 +668,21 @@ fn a_tail_gathers_the_back_and_leaves_the_front() {
 }
 
 /// How far a tied-back tail's gathered tips may spread about their middle, in
-/// metres: 45 mm while #548 is open, where it was 30 before #532 held the draw.
+/// metres: the few centimetres a tail's tips meet within.
 ///
-/// **Raised when #532 held the draw (2026-12-10), until #548.** A gathered
-/// card's tail hangs its reach below the knot less its own leg through the air
-/// from where it left the scalp to the knot. Most legs are 14 to 18 mm, but a
-/// card gathered from the side of the head leaves the scalp far from the knot:
-/// on the default head two rooted at +87 and +91 degrees cross 64 and 41 mm, so
-/// their tips end 25 to 45 mm above the rest, and the default head reads 42
-/// mm. Before #532 it read 8.7 mm on a lucky draw: across 48 hair seeds, 31
-/// read past 30 mm at HEAD 01935eb and 23 do on the held draw (median 27). 45
-/// mm is still the few centimetres this asks, and it comes back to 30 when #548
-/// pays each card's way to the knot.
-const TAIL_SPREAD: f32 = 0.045;
+/// **Raised to 45 mm when #532 held the draw (2026-12-10), back to 30 with
+/// #548.** A gathered card's tail hung its reach below the knot less its own
+/// leg through the air from where it left the scalp to the knot. Most legs
+/// were 14 to 18 mm, but a card gathered from the side of the head left the
+/// scalp far from the knot: on the default head two rooted at +87 and +91
+/// degrees crossed 64 and 41 mm, their tips ended 25 to 45 mm above the rest,
+/// and the default head read 42 mm. Before #532 it read 8.7 mm on a lucky
+/// draw: across 48 hair seeds, 31 read past 30 mm at 01935eb and 23 at
+/// 0.26.1 (median 27, worst 83). With each tail measured from the knot and
+/// every gathered card brushed round to the back before it leaves the scalp,
+/// the default head reads 6.5 mm, the same under libm's four nudges, and the
+/// 48 seeds a median of 6.2, the worst 7.3 (seed 34).
+const TAIL_SPREAD: f32 = 0.030;
 
 /// How much of the scalp painted at full strength behind the temple plane no
 /// card covers, in square metres: `(painted, bare)`.
@@ -820,9 +837,148 @@ fn a_tied_back_head_covers_its_painted_scalp_behind_the_temples() {
     }
 }
 
+#[test]
+fn a_tied_back_head_keeps_its_cards_off_the_ears() {
+    // **#548's own regression.** Combed gently so that the head behind the
+    // ear is covered, a gathered card from beside the ear came down over the
+    // ear above a low knot, and turned back along the hairline by its spine
+    // alone it lay half over the ear: on the default head at tail 0.3 the ear
+    // showed through the card as a fleck of skin. Each card is kept its own
+    // half-width above the hairline now. Read as the side view sees it: an ear
+    // vertex is hidden where a ray from it straight out to its own side meets
+    // a card.
+    //
+    // **And on two rolled bodies with their own cuts, at every tail from 0**
+    // (#548's critic). The default head alone hid the regression on others:
+    // a thick cut's cards are 63 mm wide, and turned back along the hairline
+    // their lower edges, which lie across the way the card heads and not
+    // straight below its spine, came down over the ear. Rolled body 19 (cut
+    // length 0.199, thickness 0.865) hid 32.3%, 33.9%, 33.9%, 27.4% and 1.6%
+    // of its ears at tails of 0, 0.15, 0.3, 0.6 and 0.9, where 0.26.1 hid
+    // 4.0%, 0.8% and then none; body 25 18.5%, 21.8% and 16.1% at the first
+    // three, where 0.26.1 hid 11.3%, 4.0% and 2.4%. Each card's edges are now
+    // kept on the scalp where the card draws them.
+    let heads: [(Option<i64>, f32); 3] = [
+        (None, EARS_UNDER_CARDS),
+        (Some(25), EARS_UNDER_CARDS),
+        (Some(19), EARS_UNDER_A_THICK_CUT),
+    ];
+    for (body, bound) in heads {
+        for tail in [0.0f32, 0.15, 0.3, 0.6, 0.9] {
+            let mut record = AvatarRecord::new("Hair", Archetype::default());
+            if let Some(body) = body {
+                record.reroll(body);
+            }
+            record.hair.scalp.style = ScalpStyle::TiedBack { tail };
+            let head = Head::of(record).expect("a tied-back head grows hair");
+            ears_under_cards(&head, body, tail, bound);
+        }
+    }
+}
+
+/// The share of `head`'s ear vertices that cards hide from the side, printed
+/// and held at `bound`: see `a_tied_back_head_keeps_its_cards_off_the_ears`.
+fn ears_under_cards(head: &Head, body: Option<i64>, tail: f32, bound: f32) {
+    let body = body.map_or("the default body".to_owned(), |body| {
+        format!("rolled body {body}")
+    });
+    assert!(
+        head.ears.len() > 50,
+        "{body}: the ears have {} vertices: nothing to read",
+        head.ears.len()
+    );
+    let mesh = &head.hair.mesh;
+    let triangles: Vec<[Vec3; 3]> = mesh
+        .faces
+        .iter()
+        .flat_map(|face| {
+            (1..face.len() - 1).map(move |fan| {
+                [face[0], face[fan], face[fan + 1]].map(|at| mesh.positions[at as usize])
+            })
+        })
+        .collect();
+    let hidden = head
+        .ears
+        .iter()
+        .filter(|at| {
+            let out = Vec3::new(at.x.signum(), 0.0, 0.0);
+            triangles.iter().any(|tri| ray_meets(**at, out, tri))
+        })
+        .count();
+    let share = hidden as f32 / head.ears.len() as f32;
+    println!(
+        "{body}, tail {tail}: {hidden} of {} ear vertices hidden from the side by a card \
+         ({:.1}%)",
+        head.ears.len(),
+        share * 100.0
+    );
+    assert!(
+        share <= bound,
+        "a tied-back head on {body} at tail {tail} hides {:.1}% of its ears from the side \
+         under cards, past {:.0}%",
+        share * 100.0,
+        bound * 100.0
+    );
+}
+
+/// Whether a ray from `from` along `along` meets a triangle in front of it
+/// (Moller and Trumbore).
+fn ray_meets(from: Vec3, along: Vec3, [a, b, c]: &[Vec3; 3]) -> bool {
+    let (one, two) = (*b - *a, *c - *a);
+    let cross = along.cross(two);
+    let det = one.dot(cross);
+    if det.abs() < 1e-12 {
+        return false;
+    }
+    let to = from - *a;
+    let u = to.dot(cross) / det;
+    if !(0.0..=1.0).contains(&u) {
+        return false;
+    }
+    let up = to.cross(one);
+    let v = along.dot(up) / det;
+    if v < 0.0 || u + v > 1.0 {
+        return false;
+    }
+    two.dot(up) / det > 1e-5
+}
+
+/// The most of a tied-back head's ears, by vertex, that cards may hide from
+/// the side: see `a_tied_back_head_keeps_its_cards_off_the_ears`.
+///
+/// **Fitted on #548's tree (2026-12-10)**, where the default head reads 7.3%,
+/// 5.6% and 0.0% at tails of 0.3, 0.6 and 0.9: the top of the ear meets the
+/// hairline, and the cards lying to it hide a few of its vertices. 0.26.1
+/// read 7.3%, 10.5% and 8.1%; the defect, cards turned back along the
+/// hairline by their spines alone, 54.0% at tail 0.3.
+///
+/// **Held on rolled body 25 too since #548's critic (2026-12-10).** With
+/// each card's edges kept on the scalp where it draws them, the default head
+/// reads 1.6%, 0.8%, 0.0%, 1.6% and 0.0% at tails of 0, 0.15, 0.3, 0.6 and
+/// 0.9, and body 25 with its own cut 4.0%, 1.6%, 1.6% and then none, where
+/// the tree before hid 18.5%, 21.8% and 16.1% of body 25's ears at the first
+/// three. Over 48 rolled bodies with their own cuts, one is past this at any
+/// tail (body 19, below), where the tree before had 13 at tail 0 and 0.26.1
+/// 17; over 48 hair seeds of the default body the worst is 4.8%.
+const EARS_UNDER_CARDS: f32 = 0.15;
+
+/// The most of rolled body 19's ears that cards may hide from the side: see
+/// `a_tied_back_head_keeps_its_cards_off_the_ears`.
+///
+/// **Its own bound, because what is left there is the ear's, not the
+/// cards'** (#548's critic, 2026-12-10). Body 19's thick short cut (length
+/// 0.199, thickness 0.865) draws 63 mm cards, and with their edges kept on
+/// the scalp it reads 12.9%, 7.3%, 19.4%, 11.3% and 1.6% at tails of 0,
+/// 0.15, 0.3, 0.6 and 0.9. What still hides the ear is cards lying where the
+/// scalp's mask is at full strength: the built ear is oversized and its top
+/// pokes into the scalp's region (the scalp mask's `SIDE`), and 0.26.1 kept
+/// clear of it only because its steeper comb had carried those cards round
+/// to the back by then. The tree before the fix read 32.3%, 33.9%, 33.9%,
+/// 27.4% and 1.6%, which this fails.
+const EARS_UNDER_A_THICK_CUT: f32 = 0.25;
+
 /// The most of a tied-back head's full-strength painted scalp behind the temple
-/// plane that may have no card over it: 17% while #548 is open, where it was 7%
-/// before milestone #25; see
+/// plane that may have no card over it: 7%, as before milestone #25; see
 /// `a_tied_back_head_covers_its_painted_scalp_behind_the_temples`.
 ///
 /// Measured at #342: 6.3%, 3.6% and 5.0% at tails of 0.3, 0.6 and 0.9. Not
@@ -850,7 +1006,17 @@ fn a_tied_back_head_covers_its_painted_scalp_behind_the_temples() {
 /// knot, on every seed. Cards from there are gathered and leave the scalp at
 /// the knot's height, and only cards from past `RISE_FROM` (132 degrees) rise
 /// from the nape to cover it. That band is #548.
-const BARE_BEHIND_THE_TEMPLES: f32 = 0.17;
+///
+/// **Back to 7% with #548 (2026-12-10).** Cards from 92 degrees round now rise
+/// from the nape, and a gathered card is combed more gently, follows the
+/// hairline back round the ear and is brushed round to the back at the knot's
+/// height, so the head behind the ear is covered on its way to the knot. The
+/// default head reads 0.2%, 1.5% and 2.9%, the same under libm's four nudges;
+/// 48 seeds at the worst tail a median of 2.9%, a tenth past 4.2% and the worst
+/// 5.2% (seed 16), where 0.26.1 read 12.8%, 17.6% and 20.2%. 7% still fails
+/// the bare temples #342 was written for (27.3% at tail 0.9), and 0.26.1's
+/// default head (16.9%).
+const BARE_BEHIND_THE_TEMPLES: f32 = 0.07;
 
 /// A ribbon of cards read segment by segment, by area: all of it, where a
 /// segment's two stations put its edges on opposite sides of the spine (a
@@ -1029,7 +1195,16 @@ struct Beard {
 
 impl Beard {
     fn wearing(chin: ChinStyle, flanks: FlankStyle) -> Self {
+        Self::drawn(chin, flanks, None)
+    }
+
+    /// [`Self::wearing`], its hair drawn from hair seed `seed` if one is
+    /// given: `record.seed` set, so the hair re-draws and the body does not.
+    fn drawn(chin: ChinStyle, flanks: FlankStyle, seed: Option<i64>) -> Self {
         let mut record = AvatarRecord::new("Beard", Archetype::default());
+        if let Some(seed) = seed {
+            record.seed = seed;
+        }
         record.hair.scalp.style = ScalpStyle::None;
         record.hair.brows.style = BrowStyle::None;
         record.hair.moustache.style = MoustacheStyle::None;
@@ -1177,11 +1352,37 @@ const JAWLINE_REACH: f32 = 0.004;
 /// **Kept at two when #532 held the draw (2026-12-10), until #549.** Across 48
 /// seeds the most points past at any reach read a median of one, a tenth past
 /// two and the worst four, where the tree before read one, three and six; 31
-/// seeds have one or more, so none cannot come back. The default record reads
-/// two, the furthest 8.26 mm (4.55 mm before), the same under libm's four
-/// nudges. The furthest points sit at the menton or beside it (facing 0.95 to
-/// 1), under the chin's own clumps, which no role decides: a chin's seats by
-/// area leave a gap there or not. That gap is #549.
+/// seeds have one or more. The default record read two, the furthest 8.26 mm
+/// (4.55 mm before), the same under libm's four nudges. The furthest points sat
+/// at the menton or beside it (facing 0.95 to 1), under the chin's own clumps,
+/// which no role decides: a chin's seats by area left a gap there or not.
+///
+/// **None again since #549 (2026-12-10).** A full beard lays a row of cards
+/// along the chin's lower border, the flanks' jaw row spreads its cards over
+/// the whole jaw rather than wherever its roots were, and each jaw card is the
+/// row's width rather than its root's share of it. The default record reads
+/// none past at every reach, the furthest 2.97 mm, a millimetre inside
+/// [`JAWLINE_REACH`]. Across the same 48 hair seeds the most points past at
+/// any reach read a median of none and the worst five (seed 30): 9 seeds
+/// keep one or more, 2 of them more than two, where the tree before had 31
+/// and 3; the border at the midline stands at most 2.6 mm from a card on all
+/// of them. What is left is mostly the angle of the jaw (facing 0 to 0.1),
+/// where the skull's model the jaw row rides stands 2.3 to 3.3 mm outside the
+/// skin, and a few points at facing 0.925 to 0.95 that the chin's border row
+/// and the jaw row both just miss, none further than 4.83 mm.
+///
+/// **Two again since #549's critic (2026-12-10), the guard split in two.**
+/// None held on the default record's draw alone: 9 of the 48 hair seeds keep
+/// a point past, so a change that re-keys the hair stream, as #532 did,
+/// would trip it about one time in five with nothing wrong. What #549
+/// promised, the menton covered on every draw, has its own guard over a
+/// fixed set of seeds (`a_full_beard_covers_its_menton_on_every_draw`). This
+/// one reads the whole jawline on the default record and keeps headroom for
+/// a re-key: two, because what stays bare is mostly the angle of the jaw,
+/// where the skull's model the jaw row rides stands 2.3 to 3.3 mm outside the
+/// built skin, which no card placement closes. Across the 48 seeds the most
+/// at any reach is a median of none and a tenth past one; the default record
+/// reads none, the furthest 2.97 mm.
 const STRAY: usize = 2;
 
 #[test]
@@ -1194,9 +1395,8 @@ fn a_full_beard_draws_its_whole_jawline() {
     // the jawline, so its tip touches every point of it. What the sheet showed
     // bare was under the jaw, and paint as coverage is what closed it. So this
     // held the line at none, which the jaw row along the border does, and its
-    // liveness is a chin with its flanks shaved. It holds it at [`STRAY`]:
-    // points past it are the layout's draw, and STRAY says what that no
-    // longer fails.
+    // liveness is a chin with its flanks shaved. It holds it at [`STRAY`];
+    // the menton has its own guard over many draws (#549's critic).
     let shaved = bare_jawline(&Beard::wearing(ChinStyle::Full, FlankStyle::None));
     println!(
         "flanks shaved: {} of {} bare, the longest run {}",
@@ -1228,6 +1428,97 @@ fn a_full_beard_draws_its_whole_jawline() {
             worst.0 * 1000.0,
             worst.1
         );
+    }
+}
+
+/// How far round either side of the midline the menton runs, in the
+/// azimuth's cosine: the chin's `MENTON_FRONT`, out to which its border row is
+/// laid.
+const MENTON_FROM: f32 = 0.95;
+
+/// The hair seeds `a_full_beard_covers_its_menton_on_every_draw` reads.
+///
+/// **The four worst of 48, and a spread** (#549's critic, 2026-12-10). Read
+/// on hair seeds 0 to 47 at full flanks 0, 0.7 and 1, the furthest point of
+/// the menton from a card is a median of 1.97 mm, the worst 3.37 mm (seed
+/// 34), then 3.35 (23), 3.32 (11) and 3.16 (20). Before #549 it was a median
+/// of 5.64 mm and 46 of the 48 were past [`JAWLINE_REACH`], the default
+/// record (seed 0) 8.24 mm and seed 36 8.10. Seed 30 is the whole jawline's
+/// worst draw, five points past at full flanks 1.
+const MENTON_SEEDS: [i64; 8] = [0, 11, 20, 23, 30, 34, 36, 43];
+
+#[test]
+fn a_full_beard_covers_its_menton_on_every_draw() {
+    // **What #549 promised, on many draws rather than one.** The chin's
+    // clumps are seated by area, which no role decides, so the menton under
+    // them was covered or not as the seats fell: before #549 a median of 5.6
+    // mm of it was more than [`JAWLINE_REACH`] from a card across 48 draws.
+    // A full chin lays a row of cards along its lower border out to
+    // [`MENTON_FROM`] either side, and that row is what this reads: the
+    // mandible's line under the menton, where the row is laid (the chin's
+    // `Border`), at every quarter of a hundredth of the facing. On that line
+    // and not on the skin under it, which the whole jawline's guard reads:
+    // the skull's model stands off the built skin, most at the angle of the
+    // jaw (2.3 to 3.3 mm), and that is not the row's to close. Its liveness is
+    // the default record's flanks with the chin shaved: the jaw row stops by
+    // the flanks' own front, short of the midline.
+    let menton = |beard: &Beard| {
+        let hair = beard.triangles();
+        let mut furthest = (0.0f32, 0.0f32);
+        for step in 0..=20 {
+            let facing = MENTON_FROM + (1.0 - MENTON_FROM) * step as f32 / 20.0;
+            let on = beard
+                .skull
+                .surface_at(beard.follicles.jawline(facing), facing.acos());
+            for side in [1.0f32, -1.0] {
+                let point = Vec3::new(on.x * side, on.y, on.z);
+                let apart = hair
+                    .iter()
+                    .map(|[a, b, c]| closest_on_triangle(point, *a, *b, *c).0.distance(point))
+                    .fold(f32::MAX, f32::min);
+                if apart > furthest.0 {
+                    furthest = (apart, facing * side);
+                }
+            }
+        }
+        furthest
+    };
+    let shaved = menton(&Beard::wearing(
+        ChinStyle::None,
+        FlankStyle::FullConnect { reach: 0.0 },
+    ));
+    println!(
+        "the chin shaved: the menton's furthest point {:.2} mm from a card",
+        shaved.0 * 1000.0
+    );
+    assert!(
+        shaved.0 > JAWLINE_REACH,
+        "full flanks with the chin shaved read the menton {:.2} mm from a card at most, so the \
+         reading does not see a missing chin",
+        shaved.0 * 1000.0
+    );
+    for seed in MENTON_SEEDS {
+        for reach in [0.0f32, 0.7, 1.0] {
+            let furthest = menton(&Beard::drawn(
+                ChinStyle::Full,
+                FlankStyle::FullConnect { reach },
+                Some(seed),
+            ));
+            println!(
+                "hair seed {seed}, full flanks {reach}: the menton's furthest point {:.2} mm \
+                 from a card, at facing {:+.4}",
+                furthest.0 * 1000.0,
+                furthest.1
+            );
+            assert!(
+                furthest.0 <= JAWLINE_REACH,
+                "hair seed {seed} at full flanks {reach}: a point of the menton is {:.2} mm from a \
+                 card, at facing {:+.4}, past {:.0} mm",
+                furthest.0 * 1000.0,
+                furthest.1,
+                JAWLINE_REACH * 1000.0
+            );
+        }
     }
 }
 

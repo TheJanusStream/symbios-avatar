@@ -130,7 +130,9 @@ pub(in crate::hair) enum Binding<'a> {
     Rooted,
     /// Each vertex like the skin under it, the clump lying along the skin
     /// the whole way: a moustache's, whose ends run down beside the mouth onto
-    /// the skin the jaw carries and must open with it (#475).
+    /// the skin the jaw carries and must open with it (#475); and a card of
+    /// the flanks' jaw row, laid along the jaw away from its root (#549's
+    /// critic, `Shape::lies_on_skin`).
     Under(&'a dyn Fn(Vec3) -> VertexSkin),
 }
 
@@ -302,7 +304,11 @@ pub(in crate::hair) fn loft_bound(
                 // the scalp, the brows and the upper lip — three of the five regions
                 // move not at all.
                 into.skin.push(match binding {
-                    Binding::Over(head) => handed_over(root.skin, *head, *along),
+                    // As far as it has LEFT the skin, which for a card
+                    // lying on it is not at all (#549).
+                    Binding::Over(head) => {
+                        handed_over(root.skin, *head, shape.left_skin(root, *along))
+                    }
                     Binding::Rooted => root.skin,
                     // Each edge of the card as the skin under that edge
                     // (#475's fixer), not the spine's: across a mouth's

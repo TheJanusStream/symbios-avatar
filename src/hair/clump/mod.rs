@@ -298,6 +298,41 @@ pub trait Shape {
         let _ = (bed, roots);
         None
     }
+
+    /// How far a share `along` of the way the clump from `root` has left the
+    /// skin, `0` to `1`: plumbing for the binding a head's cards take (#549).
+    ///
+    /// **A card is bound like the skin at its root and handed over to the
+    /// head as it leaves the skin**, so a beard hangs rather than swinging
+    /// rigidly with the jaw. The default is `along`, which is right for every
+    /// clump that leaves the skin over its length. A card that lies on the
+    /// skin all the way answers `0`, and stays bound like its root: one
+    /// along the chin's border, on skin the jaw carries, opens with it rather
+    /// than staying where the closed jaw was.
+    #[doc(hidden)]
+    fn left_skin(&self, root: &Root, along: f32) -> f32 {
+        let _ = root;
+        along
+    }
+
+    /// Whether the clump from `root` is laid along the jaw's skin, away from
+    /// its root, and so bound vertex by vertex like the skin under it:
+    /// plumbing for the binding a head's cards take (#549's critic).
+    ///
+    /// **A card that lies somewhere other than its root cannot take its
+    /// root's binding.** The flanks' jaw row is placed along the jaw whatever
+    /// its roots are (#549), so a jaw card bound like its root, a seat
+    /// anywhere on the cheek, was bound like skin it does not lie on, and
+    /// where it overlapped the chin's border row the two came apart as the
+    /// jaw opened. Bound like the skin under each vertex, as the moustache
+    /// is, it opens with the jaw it lies on. The default is `false`: the
+    /// root's binding, handed over to the head as the clump leaves the skin
+    /// ([`Self::left_skin`]).
+    #[doc(hidden)]
+    fn lies_on_skin(&self, root: &Root) -> bool {
+        let _ = root;
+        false
+    }
 }
 
 /// A small closed solid a style asks for beside its clumps. See [`Shape::lump`].
@@ -607,7 +642,65 @@ const TIER_AIM: f32 = 0.98;
 /// last.
 #[must_use]
 pub fn grow_head(bed: &Bed, sowings: &[Sowing], seed: i64, ceiling: usize) -> Growth {
-    tiered(bed, sowings, seed, ceiling).0
+    tiered(bed, sowings, seed, ceiling, &mut Fits::default()).0
+}
+
+/// What each region's style answered when it was fitted to the body, held
+/// for one build so that a region grown again from the very same roots is
+/// not fitted again (#555).
+///
+/// **[`Shape::fitted`] can cost more than the whole of the rest of a
+/// region's growth**: a long braid's chest fit lofts, binds and poses the
+/// region's own cards at rest and talking, over a hundred milliseconds on a
+/// body whose chest it shortens. And a build asks it of the same region
+/// more than once: `tiered`'s moustache passes regrow every other region
+/// from the roots it grew the first time, and [`grow_tiers`]' replay regrows
+/// every region at the count the tier settled on.
+///
+/// **Held on everything the answer depends on, and asked again on any
+/// difference.** A fit is a function of the style, the bed and the roots
+/// alone. A region's roots depend only on the bed, its key and its count,
+/// but they are compared whole rather than trusted to that: a held answer
+/// is handed back only for the same style (by address) and the same roots
+/// with the same seats, so it is the very answer asking again would give.
+/// The holder is made by the call that grows one build's hair, on one bed,
+/// and dropped when that call returns: nothing outlives it.
+#[derive(Default)]
+struct Fits<'a> {
+    held: Vec<Fit<'a>>,
+}
+
+/// One region's fit, held: what was asked, and what came back.
+struct Fit<'a> {
+    style: &'a dyn Shape,
+    roots: Vec<(Root, scatter::Seat)>,
+    fitted: Option<Box<dyn Shape + 'a>>,
+}
+
+impl<'a> Fits<'a> {
+    /// `style` fitted to `bed` for `roots`: the held answer if this exact
+    /// question was asked before, or asked now and held.
+    fn of(
+        &mut self,
+        bed: &Bed,
+        style: &'a dyn Shape,
+        roots: &[(Root, scatter::Seat)],
+    ) -> &(dyn Shape + 'a) {
+        let held = self
+            .held
+            .iter()
+            .position(|fit| std::ptr::addr_eq(fit.style, style) && fit.roots == roots);
+        let at = held.unwrap_or_else(|| {
+            self.held.push(Fit {
+                style,
+                roots: roots.to_vec(),
+                fitted: style.fitted(bed, roots),
+            });
+            self.held.len() - 1
+        });
+        let fit = &self.held[at];
+        fit.fitted.as_deref().unwrap_or(fit.style)
+    }
 }
 
 /// Grows a whole head of hair twice: the near tier exactly as [`grow_head`]
@@ -640,7 +733,10 @@ pub fn grow_tiers(
     seed: i64,
     ceiling: usize,
 ) -> (Growth, Growth) {
-    let (near, counts) = tiered(bed, sowings, seed, ceiling);
+    // One holder for the tier and the replay: the replay regrows each region
+    // at the count the tier settled on, from the same roots (#555).
+    let mut fits = Fits::default();
+    let (near, counts) = tiered(bed, sowings, seed, ceiling, &mut fits);
     let mut stream = Pcg64Mcg::seed_from_u64(seed as u64);
     let mut growth = Growth::on(bed.follicles.head);
     for (sowing, &count) in sowings.iter().zip(&counts) {
@@ -668,7 +764,12 @@ pub fn grow_tiers(
                 );
                 growth.grow(bed, stand_in, &mut Pcg64Mcg::seed_from_u64(seed as u64));
             }
-            None => growth.grow(bed, &Sowing { count, ..*sowing }, &mut stream),
+            None => growth.grow_fitted(
+                bed,
+                &Sowing { count, ..*sowing },
+                &mut stream,
+                Some(&mut fits),
+            ),
         }
     }
     (near, growth)
@@ -687,9 +788,18 @@ pub fn grow_tiers(
 /// down to its style's own count, and only then is every region scaled - from
 /// the very counts a moustache with no extra would have asked for, so no
 /// other region is thinner for the ends than it would be without them.
-fn tiered(bed: &Bed, sowings: &[Sowing], seed: i64, ceiling: usize) -> (Growth, Vec<usize>) {
+///
+/// Every pass is grown through one [`Fits`] the caller holds, so a region
+/// regrown from the roots it grew from before is not fitted again (#555).
+fn tiered<'a>(
+    bed: &Bed,
+    sowings: &[Sowing<'a>],
+    seed: i64,
+    ceiling: usize,
+    fits: &mut Fits<'a>,
+) -> (Growth, Vec<usize>) {
     let mut counts: Vec<usize> = sowings.iter().map(|sowing| sowing.count).collect();
-    let mut grown = sow(bed, sowings, seed, &counts);
+    let mut grown = sow(bed, sowings, seed, &counts, fits);
     let moustache = sowings
         .iter()
         .position(|sowing| sowing.follicle == Follicle::Moustache);
@@ -710,7 +820,7 @@ fn tiered(bed: &Bed, sowings: &[Sowing], seed: i64, ceiling: usize) -> (Growth, 
             let each = (cards as f32 / counts[at].max(1) as f32).max(1.0);
             let shed = ((tris - ceiling) as f32 / each / TIER_AIM).ceil() as usize;
             counts[at] = counts[at].saturating_sub(shed.max(1)).max(paid);
-            grown = sow(bed, sowings, seed, &counts);
+            grown = sow(bed, sowings, seed, &counts, fits);
         }
     }
     let asked = counts.clone();
@@ -722,7 +832,7 @@ fn tiered(bed: &Bed, sowings: &[Sowing], seed: i64, ceiling: usize) -> (Growth, 
         }
         share *= (ceiling as f32 / tris as f32) * TIER_AIM;
         counts = asked.iter().map(|&count| counted(count, share)).collect();
-        grown = sow(bed, sowings, seed, &counts);
+        grown = sow(bed, sowings, seed, &counts, fits);
     }
     (grown, counts)
 }
@@ -741,12 +851,19 @@ fn counted(count: usize, share: f32) -> usize {
     }
 }
 
-/// Grows every region once, each at its count in `counts`.
-fn sow(bed: &Bed, sowings: &[Sowing], seed: i64, counts: &[usize]) -> Growth {
+/// Grows every region once, each at its count in `counts`, fitted through
+/// `fits`.
+fn sow<'a>(
+    bed: &Bed,
+    sowings: &[Sowing<'a>],
+    seed: i64,
+    counts: &[usize],
+    fits: &mut Fits<'a>,
+) -> Growth {
     let mut stream = Pcg64Mcg::seed_from_u64(seed as u64);
     let mut growth = Growth::on(bed.follicles.head);
     for (sowing, &count) in sowings.iter().zip(counts) {
-        growth.grow(bed, &Sowing { count, ..*sowing }, &mut stream);
+        growth.grow_fitted(bed, &Sowing { count, ..*sowing }, &mut stream, Some(fits));
     }
     growth
 }
@@ -779,6 +896,18 @@ impl Growth {
     /// own shape decides what each becomes. `stream` is drawn from the record's
     /// own seed, so a body grows the same hair every time it is built.
     pub fn grow(&mut self, bed: &Bed, sowing: &Sowing, stream: &mut Pcg64Mcg) {
+        self.grow_fitted(bed, sowing, stream, None);
+    }
+
+    /// [`Self::grow`], its fit taken from `fits` where one is held for the
+    /// very same roots, and held there for the next pass if not (#555).
+    fn grow_fitted<'a>(
+        &mut self,
+        bed: &Bed,
+        sowing: &Sowing<'a>,
+        stream: &mut Pcg64Mcg,
+        fits: Option<&mut Fits<'a>>,
+    ) {
         // The very roots `scatter::roots` seats, each with the seat its card
         // is keyed by (#532).
         let roots = scatter::seats(
@@ -804,16 +933,31 @@ impl Growth {
         };
         // Sized to this body first, if the style answers to it (#543), and
         // keyed to each card's seat from that.
-        let fitted = sowing.shape.fitted(bed, &roots);
-        let style = fitted.as_deref().unwrap_or(sowing.shape);
+        let asked;
+        let style = match fits {
+            Some(fits) => fits.of(bed, sowing.shape, &roots),
+            None => {
+                asked = sowing.shape.fitted(bed, &roots);
+                asked.as_deref().unwrap_or(sowing.shape)
+            }
+        };
+        // The jaw's skin, gathered the first time a card asks to lie on it
+        // (see [`Shape::lies_on_skin`]).
+        let mut jaw: Option<SkinUnder> = None;
         for (root, seat) in &roots {
             let keyed = style.seated(*seat);
             let shape = keyed.as_deref().unwrap_or(style);
+            let lies = shape.lies_on_skin(root);
+            if lies && jaw.is_none() {
+                jaw = Some(SkinUnder::along_jaw(bed));
+            }
+            let on_jaw = |at: Vec3| jaw.as_ref().map_or_else(Default::default, |u| u.at(at));
+            let laid = loft::Binding::Under(&on_jaw);
             if loft::loft_bound(
                 &mut self.mesh,
                 root,
                 shape,
-                &binding,
+                if lies { &laid } else { &binding },
                 seat.lane(),
                 sowing.roots,
                 sowing.tips,
@@ -927,6 +1071,10 @@ pub(in crate::hair) struct SkinUnder<'a> {
 /// patch.
 const UNDER_MARGIN: f32 = 0.012;
 
+/// How many points of the jawline [`SkinUnder::along_jaw`] reads for how
+/// high and low the jaw runs, from the angle (facing `0`) to the menton.
+const JAW_SAMPLES: usize = 20;
+
 /// The side of one cell of [`SkinUnder`]'s grid, in metres.
 ///
 /// About the size of the refined face's own triangles, so a cell holds a
@@ -937,7 +1085,6 @@ const UNDER_CELL: f32 = 0.004;
 impl<'a> SkinUnder<'a> {
     pub(in crate::hair) fn of(bed: &Bed<'a>) -> Self {
         let outline = bed.follicles.outline();
-        let origin = bed.follicles.origin();
         let reach = outline.lip.half * 1.6 + UNDER_MARGIN;
         let (low, high) = (
             outline.bottom - UNDER_MARGIN,
@@ -946,6 +1093,28 @@ impl<'a> SkinUnder<'a> {
         let held = |local: Vec3| {
             local.z > 0.0 && local.x.abs() <= reach && local.y >= low && local.y <= high
         };
+        Self::within(bed, held)
+    }
+
+    /// The skin along the jaw, from either angle round the chin: what a card
+    /// laid along the jaw (`Shape::lies_on_skin`) is bound to (#549's
+    /// critic). From [`UNDER_MARGIN`] under the lowest point of the jawline
+    /// to the same over its highest, in front of the ears.
+    pub(in crate::hair) fn along_jaw(bed: &Bed<'a>) -> Self {
+        let follicles = bed.follicles;
+        let (low, high) = (0..=JAW_SAMPLES).fold((f32::MAX, f32::MIN), |(low, high), step| {
+            let line = follicles.jawline(step as f32 / JAW_SAMPLES as f32);
+            (low.min(line), high.max(line))
+        });
+        let (low, high) = (low - UNDER_MARGIN, high + UNDER_MARGIN);
+        Self::within(bed, |local: Vec3| {
+            local.z > -UNDER_MARGIN && local.y >= low && local.y <= high
+        })
+    }
+
+    /// The skin of every face of the body with a corner `held`, head-local.
+    fn within(bed: &Bed<'a>, held: impl Fn(Vec3) -> bool) -> Self {
+        let origin = bed.follicles.origin();
         let body = bed.body;
         let mut triangles = Vec::new();
         for corners in &body.faces {
@@ -1467,6 +1636,171 @@ mod tests {
             "the same seed grew two different heads of hair"
         );
         assert_eq!(one.tris(), two.tris(), "and they cost different amounts");
+    }
+
+    /// A style that counts how often it is fitted, and is otherwise the
+    /// style it wraps (#555).
+    struct Counted<'a> {
+        inner: &'a dyn Shape,
+        asked: &'a std::cell::Cell<usize>,
+    }
+
+    impl Shape for Counted<'_> {
+        fn length(&self, root: &Root) -> f32 {
+            self.inner.length(root)
+        }
+        fn at(&self, root: &Root, along: f32) -> Vec3 {
+            self.inner.at(root, along)
+        }
+        fn width(&self, root: &Root) -> (f32, f32) {
+            self.inner.width(root)
+        }
+        fn width_at(&self, root: &Root, along: f32) -> f32 {
+            self.inner.width_at(root, along)
+        }
+        fn across(&self, root: &Root) -> Vec3 {
+            self.inner.across(root)
+        }
+        fn across_at(&self, root: &Root, along: f32) -> Vec3 {
+            self.inner.across_at(root, along)
+        }
+        fn seating(&self) -> Seating {
+            self.inner.seating()
+        }
+        fn shade_at(&self, root: &Root, along: f32) -> f32 {
+            self.inner.shade_at(root, along)
+        }
+        fn lump(&self) -> Option<Lump> {
+            self.inner.lump()
+        }
+        fn keeps_its_way_round(&self) -> bool {
+            self.inner.keeps_its_way_round()
+        }
+        fn seamed(&self) -> bool {
+            self.inner.seamed()
+        }
+        fn turns(&self) -> bool {
+            self.inner.turns()
+        }
+        fn flatness(&self) -> f32 {
+            self.inner.flatness()
+        }
+        fn shell(&self) -> Option<crate::hair::shell::Shell> {
+            self.inner.shell()
+        }
+        fn sculpt(&self) -> Option<crate::hair::shell::face::Sculpt> {
+            self.inner.sculpt()
+        }
+        fn seated(&self, seat: scatter::Seat) -> Option<Box<dyn Shape + '_>> {
+            self.inner.seated(seat)
+        }
+        fn fitted(
+            &self,
+            bed: &Bed,
+            roots: &[(Root, scatter::Seat)],
+        ) -> Option<Box<dyn Shape + '_>> {
+            self.asked.set(self.asked.get() + 1);
+            self.inner.fitted(bed, roots)
+        }
+        fn left_skin(&self, root: &Root, along: f32) -> f32 {
+            self.inner.left_skin(root, along)
+        }
+        fn lies_on_skin(&self, root: &Root) -> bool {
+            self.inner.lies_on_skin(root)
+        }
+    }
+
+    #[test]
+    fn a_build_fits_a_region_once_for_the_same_roots_and_grows_the_same_bytes() {
+        // **#555.** A long braid's chest fit lofts, binds and poses the
+        // region's own cards before any is drawn, and a build asked it of
+        // the same roots twice: once in the tier and again in `grow_tiers`'
+        // replay, which regrows every region at the count the tier settled
+        // on. Held for the build, it is asked once - and what is grown is
+        // the very bytes an unheld grow draws, at rest under the ceiling and
+        // through tier passes that change the count.
+        //
+        // Rolled seed 9, whose chest stops the cut's full braid: the fit
+        // shortens it, so the answer held is a fitted style, not `None`.
+        let grounds = bed(9);
+        let bed = grounds.bed();
+        let hair = crate::hair::HairRecord {
+            chin: crate::hair::Tress {
+                style: crate::hair::ChinStyle::Braided { twist: 0.6 },
+                cut: crate::hair::Cut {
+                    length: 1.0,
+                    droop: 1.0,
+                    density: 1.0,
+                    thickness: 1.0,
+                },
+                ..Default::default()
+            },
+            ..crate::hair::HairRecord::bald()
+        };
+        let sown = hair
+            .sowing(Follicle::Chin, &grounds.follicles)
+            .expect("a braid sows");
+        let asked = std::cell::Cell::new(0usize);
+        let counted = Counted {
+            inner: sown.shape.as_ref(),
+            asked: &asked,
+        };
+        let sowing = Sowing {
+            follicle: Follicle::Chin,
+            count: sown.clumps,
+            shape: &counted,
+            roots: Vec3::from_array(sown.roots),
+            tips: Vec3::from_array(sown.tips),
+        };
+        // What an unheld grow draws: the one region, from the record's
+        // stream, fitted afresh.
+        let plain = |count: usize| {
+            let mut growth = Growth::on(bed.follicles.head);
+            growth.grow(
+                &bed,
+                &Sowing { count, ..sowing },
+                &mut Pcg64Mcg::seed_from_u64(7),
+            );
+            growth
+        };
+        let unheld = plain(sown.clumps);
+        asked.set(0);
+        let (near, far) = grow_tiers(&bed, &[sowing], &[], 7, usize::MAX);
+        assert_eq!(
+            asked.get(),
+            1,
+            "a build with a far tier fitted the braid {} times for the same roots",
+            asked.get()
+        );
+        assert!(
+            near == unheld && far == unheld,
+            "a held fit grew different bytes from an unheld one"
+        );
+        // And the braid is fitted here, so the bytes compared are a fitted
+        // braid's.
+        let roots = scatter::seats(
+            &bed,
+            Follicle::Chin,
+            sowing.shape.seating(),
+            sown.clumps,
+            &mut Pcg64Mcg::seed_from_u64(7),
+        );
+        assert!(
+            sown.shape.fitted(&bed, &roots).is_some(),
+            "seed 9's chest no longer stops the braid: this compares an unfitted one"
+        );
+        // Through tier passes, each at a count of its own: the ceiling at
+        // half of what the braid asks for.
+        let ceiling = unheld.tris() / 2;
+        let (tiered, counts) = tiered(&bed, &[sowing], 7, ceiling, &mut Fits::default());
+        assert!(
+            counts[0] < sown.clumps,
+            "a ceiling of {ceiling} triangles did not tier the braid"
+        );
+        assert!(
+            tiered == plain(counts[0]),
+            "a held fit grew different bytes from an unheld one through the tier"
+        );
     }
 
     #[test]

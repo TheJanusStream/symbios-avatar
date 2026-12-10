@@ -403,6 +403,12 @@ impl Seat {
         (offset + sequence.term(step)).fract() as f32
     }
 
+    /// How many seats the region was cut into: what a style that wants a
+    /// number of its cards in a role, rather than a share, divides by (#549).
+    pub(in crate::hair) fn count(self) -> usize {
+        self.count as usize
+    }
+
     /// Which lane of the strand mask this card is cut from (#340): the
     /// seat's, where it was the root's position's (`mask::lane_of`).
     pub(in crate::hair) fn lane(self) -> u32 {

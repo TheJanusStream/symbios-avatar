@@ -261,6 +261,42 @@ const JAW_UNDER: f32 = 0.5;
 /// Provenance: **tuned by render** (#344).
 const JAW_FRONT: f32 = 0.97;
 
+/// How far past either end of the jaw the row's places are spread, as a share
+/// of the jaw it is placed along (#549).
+///
+/// Cards placed past an end are folded back just inside it (see
+/// [`JAW_FOLD`]), so each end has a card placed close by on every draw: the
+/// row's values are spread evenly, but the one nearest either end of the
+/// share can still fall up to a gap and a half short of it.
+///
+/// **Placed, not always grown.** A jaw card is still declined where its
+/// root's share of the mask is under `LEAST_WORTH` (`Shape::length`), and
+/// its root is wherever its seat landed, not where the card lies: a card
+/// placed at the jaw's front is lost when its root sits on the mask's
+/// weakest edge or forward of how far the style reaches, and that end is
+/// then as bare as the draw leaves it.
+///
+/// Provenance: **derived** from the even sequence's widest gap, 2.62 over its
+/// count (the three-gap theorem), on the eight or so cards a side of the
+/// default cut; **measured** over 48 hair seeds, with the spilled cards drawn
+/// at the end: none left the jaw's front end bare less often than this, and
+/// 0.4 and 0.6 read the same as 0.2.
+const JAW_SPILL: f32 = 0.2;
+
+/// How far back inside an end a card spilled past it is drawn, as a share of
+/// how far past it was placed.
+///
+/// **Folded, not drawn AT the end.** Drawn at it, two cards spilled past one
+/// end were the same card twice, cut from two lanes on one plane, and which
+/// was which turned on a micrometre of skin (#532's guard read one changed
+/// lane). Folded all the way back, the end card stood up to a fifth of the
+/// row inside the end and the front of the jaw was bare again on more seeds;
+/// a quarter of the way keeps the spilled cards within a few millimetres of
+/// the end and apart from each other.
+///
+/// Provenance: **measured** over 48 hair seeds.
+const JAW_FOLD: f32 = 0.25;
+
 /// The salt lane a full connection's roles are drawn from.
 ///
 /// Provenance: **derived**: any lane no other draw in this file uses.
@@ -416,7 +452,8 @@ impl Flank {
     /// A number in `0..1` for `lane` spread evenly over the region's seats in
     /// their order rather than drawn card by card (`Seat::even`, #532), or
     /// without a seat [`Self::salt`]. The jaw row's is the one lane the flanks
-    /// read so, and it takes the golden sequence.
+    /// read so, and it takes the golden sequence: it decides which cards take
+    /// the row and where along the jaw each runs (see [`Self::jaw_span`]).
     fn even(&self, root: &Root, lane: u32) -> f32 {
         match self.seat {
             Some(seat) => seat.even(lane, 0.0, Sequence::Golden),
@@ -461,21 +498,8 @@ impl Flank {
     /// Where a jaw or strip card's station sits: its height and signed azimuth.
     fn station(&self, root: &Root, along: f32) -> (f32, f32) {
         let along = along.clamp(0.0, 1.0);
-        let side = if root.at.x < 0.0 { -1.0 } else { 1.0 };
-        let from = root.at.x.atan2(root.at.z).abs();
-        let reach = (root.at.x * root.at.x + root.at.z * root.at.z)
-            .sqrt()
-            .max(0.02);
         if self.role(root) == Role::Jaw {
-            // Toward the chin, or away from it for a root already in front of
-            // where the row stops.
-            let turn = JAW_RUN * self.stretch / reach;
-            let front = JAW_FRONT.clamp(-1.0, 1.0).acos();
-            let to = if from - turn >= front {
-                from - turn
-            } else {
-                from + turn
-            };
+            let (side, from, to) = self.jaw_span(root);
             let azimuth = side * (from + (to - from) * along);
             (
                 self.regions.jawline(azimuth.cos()) - self.rides * JAW_UNDER,
@@ -485,6 +509,61 @@ impl Flank {
             let (azimuth, top, bottom) = self.strip_span(root);
             (top + (bottom - top) * along, azimuth)
         }
+    }
+
+    /// A jaw card's side and the azimuths it runs between, from the back of
+    /// its run toward the chin.
+    ///
+    /// **Spread along the jaw, not over the cards' seats** (#549). The row was
+    /// a card from wherever each was rooted, so where the jaw had a card was
+    /// the seats' draw: on most seeds nothing ran the last stretch to
+    /// [`JAW_FRONT`], where the chin's own clumps stand off the skin and the
+    /// border read 9.5 mm from the nearest card, and on some the angle of the
+    /// jaw had a gap. The share that takes the role (`Seat::even`, #532) also
+    /// places each card: its value within the share says which side, and how
+    /// far along that side's jaw, and that is even over the row whatever the
+    /// seats are, as a jaw's own order is not - the seats run in the order of
+    /// the skin's faces. The places are spilled past both ends and folded
+    /// back in, so the front and back of the jaw each take a card near them
+    /// whatever the row's count: the first ends by [`JAW_FRONT`], the last
+    /// starts by the angle, as long as neither card is declined (see
+    /// `JAW_SPILL`).
+    ///
+    /// **What the root still gives a jaw card is its seat**: its place in the
+    /// even sequence, its strand lane, and whether it is grown at all, for a
+    /// root whose share of the mask is under `LEAST_WORTH` declines its card
+    /// (`Shape::length`). Its run is the row's, and so are its width, the
+    /// row's full width (`Shape::width`), and its binding, the skin under it
+    /// (`Shape::lies_on_skin`, #549's critic): none of them is its root's.
+    fn jaw_span(&self, root: &Root) -> (f32, f32, f32) {
+        let front = JAW_FRONT.clamp(-1.0, 1.0).acos();
+        let back = std::f32::consts::FRAC_PI_2;
+        // As an angle at the middle of the jaw, the run's own length.
+        let middle = 0.5 * (front + back);
+        let on = self.skin(self.regions.jawline(middle.cos()), middle);
+        let reach = (on.x * on.x + on.z * on.z).sqrt().max(0.02);
+        let turn = JAW_RUN * self.stretch / reach;
+        let place = (self.even(root, ROLE_SALT) / JAW_ROW).clamp(0.0, 1.0);
+        let (side, along) = if place < 0.5 {
+            (1.0, place * 2.0)
+        } else {
+            (-1.0, place * 2.0 - 1.0)
+        };
+        // Where the card ends, toward the chin: from the front of the row to
+        // where a card ending there starts at the angle, spilled past both
+        // and folded back in.
+        let last = (back - turn).max(front);
+        let span = last - front;
+        let spilled = along * span * (1.0 + 2.0 * JAW_SPILL) - JAW_SPILL * span;
+        let folded = if spilled > span {
+            span - (spilled - span) * JAW_FOLD
+        } else if spilled < 0.0 {
+            -spilled * JAW_FOLD
+        } else {
+            spilled
+        };
+        let end = front + folded.clamp(0.0, span);
+        (side, end + turn, end)
     }
 
     /// A strip card's signed azimuth, its top and its bottom, in head-local
@@ -625,12 +704,15 @@ impl Shape for Flank {
     }
 
     fn width(&self, root: &Root) -> (f32, f32) {
-        let full = match self.role(root) {
-            Role::Comb => self.width,
-            Role::Jaw => JAW_WIDTH * self.coarse,
-            Role::Strip => STRIP_WIDTH * self.coarse,
+        let (full, share) = match self.role(root) {
+            Role::Comb => (self.width, self.share(root)),
+            // Its root's mask is not where it lies (see `jaw_span`), so not
+            // what sizes it either: a jaw card is the row's, at the row's
+            // width (#549).
+            Role::Jaw => (JAW_WIDTH * self.coarse, 1.0),
+            Role::Strip => (STRIP_WIDTH * self.coarse, self.share(root)),
         };
-        let base = full * 0.5 * self.share(root);
+        let base = full * 0.5 * share;
         (base, base * self.taper.clamp(0.0, 1.0))
     }
 
@@ -659,6 +741,19 @@ impl Shape for Flank {
             seat: Some(seat),
             ..self.clone()
         }))
+    }
+
+    fn lies_on_skin(&self, root: &Root) -> bool {
+        // A jaw card lies along the jaw wherever its root is (see
+        // `jaw_span`), so it is bound like the skin under it, as the chin's
+        // border row beside it opens with the jaw (#549's critic). Bound like
+        // its root and handed to the head as it went, the two rows came apart
+        // where they overlap when the jaw opened: over 12 hair seeds at full
+        // flanks 0.5 with the jaw opened as the throat guard opens it, 79
+        // vertices a head drifted more than 6 mm from the skin under them at
+        // rest, where 0.26.1 had 51; bound like its root all the way, 62; bound
+        // like the skin under it, 44.
+        self.role(root) == Role::Jaw
     }
 }
 
