@@ -38,13 +38,17 @@
 //! the solid - so it moves with the mandible, and its underside slopes up to the
 //! back of the patch so nothing swings into the throat.
 
-use glam::Vec3;
+use glam::{Mat4, Vec3};
 use serde::{Deserialize, Serialize};
 
-use super::super::clump::{LIFT, Root, Shape};
+use super::super::clump::loft::{Binding, loft_bound};
+use super::super::clump::scatter::Seat;
+use super::super::clump::{Bed, LIFT, Root, Shape};
 use super::super::follicle::{Follicle, Follicles, chin::Pad};
 use super::super::shell::face::{Sculpt, Sculpted};
 use super::{Cut, SCULPTED_PAINT, Style, clumps_for};
+use crate::anim::Pose;
+use crate::mesh::PolyMesh;
 use crate::plan::scaled;
 
 /// The base styles of the chin.
@@ -337,15 +341,43 @@ const LEAST_WORTH: f32 = 0.08;
 /// chin's own curvature**.
 const ENDS: f32 = 0.16;
 
-impl Style for ChinStyle {
-    fn grows(&self) -> bool {
-        !matches!(self, Self::None)
-    }
+/// How far inside the body a vertex has to be before it is in it, in metres.
+///
+/// Two millimetres, which is over the millimetre the surface's own
+/// containment answer is trustworthy to (`clump`'s own root test straddles
+/// at one) and well under anything a person would call hair in a neck. The
+/// throat guard reads hair with it, and so does [`Beard::clear_of_chest`].
+///
+/// Provenance: **measured**, the containment test's own resolution.
+const DEEP: f32 = 0.002;
 
-    fn shape(&self, cut: &Cut, _follicle: Follicle, head: &Follicles) -> Option<Box<dyn Shape>> {
-        if let Self::Sculpted { length } = self {
-            return Some(Box::new(Sculpted(Sculpt::Chin { length: *length })));
-        }
+/// How much longer than it is drawn a hang has to stay clear of the body, in
+/// metres (#543).
+///
+/// A hang is shortened when, drawn this much longer, some of its lower half
+/// would be inside the body, and then to the longest reach at which, drawn
+/// this much longer, none of it is: one reading for whether and for how far,
+/// so a longer cut never draws a shorter hang. A hang that only just touches
+/// the body ends on its surface, where containment answers by a coin (see
+/// [`DEEP`]); held this far short of touching, it ends clear.
+///
+/// Provenance: **derived** from [`DEEP`].
+const CLEAR: f32 = DEEP;
+
+/// The shortest reach a hang is sized down to, in metres (#543).
+///
+/// [`REACH`]'s full beard, which ends at the throat's own hollow: a hang that
+/// still meets the body that short is meeting the throat or the chin, not a
+/// chest in the way of its end, and shortening it further would only grow a
+/// stub. It is left as it is, which is the throat guard's business.
+///
+/// Provenance: **derived** from [`REACH`].
+const FLOOR: f32 = REACH[1];
+
+impl ChinStyle {
+    /// The carded beard this style grows at `cut` on `head`, or `None` for a
+    /// sculpted chin or none: [`Style::shape`]'s, unboxed.
+    fn beard(&self, cut: &Cut, head: &Follicles) -> Option<Beard> {
         let slot = self.slot()?;
         let pad = head.pad();
         let length = 0.35 + 0.9 * cut.length.clamp(0.0, 1.0);
@@ -358,7 +390,7 @@ impl Style for ChinStyle {
             Self::Braided { twist } => TWIST[0] + (TWIST[1] - TWIST[0]) * twist.clamp(0.0, 1.0),
             _ => 0.0,
         };
-        Some(Box::new(Beard {
+        Some(Beard {
             pad,
             reach: REACH[slot] * length,
             width: WIDTH[slot] * coarse * if slot == 1 { WIDEN } else { 1.0 },
@@ -378,7 +410,21 @@ impl Style for ChinStyle {
                 _ => 0.0,
             },
             coarse,
-        }))
+            seat: None,
+        })
+    }
+}
+
+impl Style for ChinStyle {
+    fn grows(&self) -> bool {
+        !matches!(self, Self::None)
+    }
+
+    fn shape(&self, cut: &Cut, _follicle: Follicle, head: &Follicles) -> Option<Box<dyn Shape>> {
+        if let Self::Sculpted { length } = self {
+            return Some(Box::new(Sculpted(Sculpt::Chin { length: *length })));
+        }
+        Some(Box::new(self.beard(cut, head)?))
     }
 
     fn clumps(&self, cut: &Cut, follicle: Follicle) -> usize {
@@ -441,6 +487,10 @@ struct Beard {
     turn: f32,
     /// The cut's own coarseness, which a strand's width scales by.
     coarse: f32,
+    /// The seat of the one clump this beard is being asked about, if it was
+    /// grown through `Growth::grow`: where its strand comes from (#532).
+    /// `None` on the style itself, which draws from the root.
+    seat: Option<Seat>,
 }
 
 impl Beard {
@@ -517,8 +567,12 @@ impl Beard {
 
     /// Which of a rope's three strands this clump is dealt to, as the angle
     /// round the axis it starts at.
-    fn strand(root: &Root) -> f32 {
-        (super::salt(root, STRAND_SALT) * 3.0).floor().min(2.0) * std::f32::consts::TAU / 3.0
+    fn strand(&self, root: &Root) -> f32 {
+        let salt = match self.seat {
+            Some(seat) => seat.salt(STRAND_SALT),
+            None => super::salt(root, STRAND_SALT),
+        };
+        (salt * 3.0).floor().min(2.0) * std::f32::consts::TAU / 3.0
     }
 
     /// How much of a rope the clump is a share of the way along it, `0` to `1`:
@@ -627,7 +681,7 @@ impl Beard {
         at.x += (hang.x - at.x) * closed;
         at.z += (hang.z - at.z) * closed;
         let phase = if self.rope {
-            Self::strand(root) - self.turn * self.wound(root, along)
+            self.strand(root) - self.turn * self.wound(root, along)
         } else {
             0.0
         };
@@ -653,6 +707,159 @@ impl Beard {
             at.z = hang.z + from.x * sin + from.z * cos;
         }
         (at, rope, phase)
+    }
+
+    /// The reach, at most this beard's own, at which the cards grown from
+    /// `roots` end clear of the chest at rest and with the jaw open by Talk's
+    /// own angle - or `None` where they already do, which is every body whose
+    /// chest is not in their way (#543).
+    ///
+    /// **[`REACH`] is in metres because a beard hangs against the chest, and
+    /// on a short neck the chest is nearer.** The hang is aimed and sized off
+    /// the chin, so on a body whose neck is short the lower half of a long
+    /// braid fell where the chest stands: measured on rolled seed 9, whose
+    /// head spans 126 mm below its joint, 81 of the full braid's vertices were
+    /// inside the chest, 24.9 mm deep at most. The owner's decision (2026-12-09) is to size a
+    /// long hang to what clears the chest on such a body, keep every other
+    /// body's as it is, and take a shorter braid at the top of the cut's
+    /// length as the cost. Laying the lower part over the chest was not
+    /// chosen: a beard bound to the jaw would swing into it.
+    ///
+    /// **Measured on the cards themselves, as the throat guard measures
+    /// them.** The region's own cards are lofted from its own roots, bound as
+    /// the region binds them, and posed at rest and talking. Only the hang's
+    /// lower half is asked about, below the chin's underside by [`FALLEN`] of
+    /// the reach, where it has left the chin and falls clear of the throat:
+    /// one rope on a braid, the ends of its spread on a full beard. Above that
+    /// it is still closing on its line, which is what keeps it off the throat
+    /// (see [`Self::leaves`]), and the few vertices a rolled body's throat
+    /// holds there, a few millimetres to 17 under the chin, would not move
+    /// for any length.
+    ///
+    /// **One reading decides whether and how far.** A hang is clear when,
+    /// drawn [`CLEAR`] longer, none of its lower half is inside the posed body
+    /// at all. A body on which the cut's own hang is clear keeps it exactly,
+    /// not to within a tolerance: the answer is `None` and the style is grown
+    /// as it always was. Otherwise the reach is the longest that reads clear,
+    /// found by halving to a third of a millimetre, and the whole hang is
+    /// drawn at it, as a shorter cut draws it, the rope gathering a little
+    /// sooner, rather than the same hang cut off. So a body wears the shorter
+    /// of the cut's hang and its own limit, and a longer cut never draws a
+    /// shorter one: the first cut of this shortened only what the guard's
+    /// coarser reading called buried and sized by containment, and on seed 9
+    /// a cut of 0.5 drew 7 mm less braid than one of 0.475. A hang the
+    /// guard's own reading ([`DEEP`]) still finds buried at [`FLOOR`] is not
+    /// meeting a chest, and is left alone; where nothing above the floor reads
+    /// clear, the answer is the floor, which that reading clears.
+    ///
+    /// The halving takes a shorter hang, which lies higher on the body, to
+    /// read clear wherever a longer one does. That is not exact: the half
+    /// asked about rises as the reach shortens, and a vertex within a
+    /// millimetre of the skin reads inside or out by a coin. The answer is
+    /// always a reach that read clear, or the floor.
+    fn clear_of_chest(&self, bed: &Bed, roots: &[(Root, Seat)]) -> Option<f32> {
+        // Halvings of the reach: 2^-8 of the 87.5 mm a braid at the cut's
+        // full length reaches past the floor is a third of a millimetre.
+        const HALVINGS: usize = 8;
+        if self.reach <= FLOOR
+            || roots.is_empty()
+            || bed.weights.vertices.len() != bed.body.positions.len()
+        {
+            return None;
+        }
+        let rig = bed.rig;
+        let head = bed.follicles.head;
+        let to_body = Mat4::from_translation(rig.joints[head].position);
+        let mut skinned = bed.body.clone();
+        skinned.skin.clone_from(&bed.weights.vertices);
+        // At rest, and with the jaw open by Talk's own angle: the widest
+        // Talk drives it (#539), and the pose the throat guard reads.
+        let mut poses = vec![Pose::rest(rig)];
+        if let Some(pivot) = crate::rig::skin::jaw_pivot(rig) {
+            let mut open = Pose::rest(rig);
+            // Through the crate's own sine, so the answer is the same bits on
+            // every target (`crate::det`).
+            open.rotations[pivot] = crate::det::Rot::x(crate::face::TalkConfig::default().open);
+            poses.push(open);
+        }
+        let posed: Vec<_> = poses
+            .iter()
+            .map(|pose| {
+                let posed = pose.forward(rig);
+                let body = posed.deform_mesh(rig, &skinned);
+                (posed, body)
+            })
+            .collect();
+        let buried = |body: &PolyMesh, at: Vec3| {
+            body.contains(at)
+                && [
+                    Vec3::X,
+                    Vec3::NEG_X,
+                    Vec3::Y,
+                    Vec3::NEG_Y,
+                    Vec3::Z,
+                    Vec3::NEG_Z,
+                ]
+                .into_iter()
+                .all(|step| body.contains(at + step * DEEP))
+        };
+        // Whether the cards at `reach` meet the body: by the guard's own
+        // reading, or by containment alone where `strict`.
+        let meets = |reach: f32, strict: bool| {
+            let beard = Self { reach, ..*self };
+            let mut cards = PolyMesh::default();
+            for (root, seat) in roots {
+                loft_bound(
+                    &mut cards,
+                    root,
+                    &Self {
+                        seat: Some(*seat),
+                        ..beard
+                    },
+                    &Binding::Over(head as u16),
+                    seat.lane(),
+                    Vec3::ONE,
+                    Vec3::ONE,
+                );
+            }
+            // Only the lower half of the hang, where it has left the chin (see
+            // [`FALLEN`]): above it the hang is still closing on its line,
+            // which is what keeps it off the throat, and no length moves what
+            // is near the throat there.
+            let bottom = self.pad.under - FALLEN * reach;
+            let low: Vec<bool> = cards.positions.iter().map(|at| at.y < bottom).collect();
+            let cards = cards.transformed(to_body);
+            posed.iter().any(|(posed, body)| {
+                posed
+                    .deform_mesh(rig, &cards)
+                    .positions
+                    .iter()
+                    .zip(&low)
+                    .any(|(&at, &low)| {
+                        low && if strict {
+                            body.contains(at)
+                        } else {
+                            buried(body, at)
+                        }
+                    })
+            })
+        };
+        // Clear at `reach`: drawn CLEAR longer, none of the lower half is
+        // inside the body at all. The one reading for whether and for how far.
+        let clear = |reach: f32| !meets(reach + CLEAR, true);
+        if clear(self.reach) || meets(FLOOR, false) {
+            return None;
+        }
+        let (mut fits, mut meets_it) = (FLOOR, self.reach);
+        for _ in 0..HALVINGS {
+            let middle = 0.5 * (fits + meets_it);
+            if clear(middle) {
+                fits = middle;
+            } else {
+                meets_it = middle;
+            }
+        }
+        Some(fits)
     }
 }
 
@@ -701,7 +908,7 @@ impl Shape for Beard {
         // from there, so the angle never jumps.
         use std::f32::consts::{FRAC_PI_2, PI};
         let (_, rope, phase) = self.placed(root, along);
-        let start = Self::strand(root);
+        let start = self.strand(root);
         let leaving = leaving.x.atan2(leaving.z);
         let departure = (start + FRAC_PI_2 - leaving + FRAC_PI_2).rem_euclid(PI) - FRAC_PI_2;
         let angle = leaving + departure * rope + (phase - start);
@@ -735,6 +942,18 @@ impl Shape for Beard {
             .cross(Vec3::Y)
             .normalize_or(heading.cross(Vec3::X).normalize_or(Vec3::X))
     }
+
+    fn seated(&self, seat: Seat) -> Option<Box<dyn Shape + '_>> {
+        Some(Box::new(Self {
+            seat: Some(seat),
+            ..*self
+        }))
+    }
+
+    fn fitted(&self, bed: &Bed, roots: &[(Root, Seat)]) -> Option<Box<dyn Shape + '_>> {
+        let reach = self.clear_of_chest(bed, roots)?;
+        Some(Box::new(Self { reach, ..*self }))
+    }
 }
 
 #[cfg(test)]
@@ -743,13 +962,6 @@ mod tests {
     use crate::face::{Canon, Skull};
     use crate::hair::follicle::FollicleParams;
     use crate::{Archetype, Avatar, AvatarRecord};
-
-    /// How far inside the body a vertex has to be before it is in it, in metres.
-    ///
-    /// Two millimetres, which is over the millimetre the surface's own
-    /// containment answer is trustworthy to (`clump`'s own root test straddles
-    /// at one) and well under anything a person would call hair in a neck.
-    const DEEP: f32 = 0.002;
 
     /// The regions of one built head, which a style is fitted against.
     fn head() -> Follicles {
@@ -841,13 +1053,35 @@ mod tests {
         use glam::Quat;
 
         // The default body, and the masculine end (#539), whose larynx stands
-        // 6.2 mm on the larynx line where the default's stands 3.1.
-        let wearers = [("the default body", None), ("femininity -1", Some(-1.0))];
-        for ((wearer, femininity), style) in wearers
+        // 6.2 mm on the larynx line where the default's stands 3.1. And three
+        // rolled bodies whose chest stands where a long braid's hang would
+        // end (#543): seed 9's head spans 125.9 mm below its joint and its
+        // full braid had 81 vertices in the chest, 24.9 mm deep at most, and
+        // seed 78's 17; seed 11, 141.9 mm, buried one on an earlier draw of
+        // its seats and clears by 4.2 mm on this one. Each carries all three
+        // styles clear. Seeds 26 and 48 are left out: a full beard on 26 and
+        // a braid on 48 each keep one vertex a little under the chin, where
+        // no length reaches, a defect of the throat's rather than of the
+        // hang's length (#552). Over rolled seeds 0 to 99 this reading finds
+        // one to three such vertices on 8 braids and 11 full beards, at rest
+        // or talking, a class the seats before #532 showed too, on other
+        // bodies; and the most extreme slider bodies bury whole beards, the
+        // chin against the chest (#553).
+        let wearers = [
+            ("the default body", None, None),
+            ("femininity -1", Some(-1.0), None),
+            ("rolled seed 9", None, Some(9)),
+            ("rolled seed 11", None, Some(11)),
+            ("rolled seed 78", None, Some(78)),
+        ];
+        for ((wearer, femininity, seed), style) in wearers
             .into_iter()
             .flat_map(|wearer| every_style().map(|style| (wearer, style)))
         {
             let mut record = AvatarRecord::new("Throat", Archetype::default());
+            if let Some(seed) = seed {
+                record.reroll(seed);
+            }
             if let Some(femininity) = femininity {
                 record.composites.femininity = femininity;
                 record.composites.sanitize();
@@ -965,6 +1199,150 @@ mod tests {
                 );
             }
         }
+    }
+
+    /// A built body and the regions its chin is fitted against (#543).
+    struct Wearer {
+        seed: i64,
+        avatar: Avatar,
+        follicles: Follicles,
+    }
+
+    impl Wearer {
+        fn of(record: &AvatarRecord) -> Self {
+            let avatar = Avatar::build_for_shape(record).expect("a biped builds");
+            let skull = Skull::measure(&avatar.parts.body, &avatar.rig).expect("a head measures");
+            let canon = Canon::measure(&avatar.rig, &skull, &record.eyes);
+            let follicles = Follicles::of(&avatar.rig, &skull, &canon, &record.hair.regions);
+            Self {
+                seed: record.seed,
+                avatar,
+                follicles,
+            }
+        }
+
+        /// What the fit answers for `style` at `cut` worn alone on this body,
+        /// and the reach the cut asks for: seated as `Growth::grow` seats it.
+        fn fit(&self, style: ChinStyle, cut: Cut) -> (Option<f32>, f32) {
+            use rand::SeedableRng;
+            let hair = crate::hair::HairRecord {
+                chin: crate::hair::Tress {
+                    style,
+                    cut,
+                    ..Default::default()
+                },
+                ..crate::hair::HairRecord::bald()
+            };
+            let sown = hair
+                .sowing(Follicle::Chin, &self.follicles)
+                .expect("a grown style sows");
+            let bed = Bed {
+                body: &self.avatar.parts.body,
+                rig: &self.avatar.rig,
+                weights: &self.avatar.parts.weights,
+                follicles: &self.follicles,
+            };
+            // Worn alone, the chin is the one region sown, so its key is the
+            // record's stream's first draw.
+            let seats = crate::hair::clump::scatter::seats(
+                &bed,
+                Follicle::Chin,
+                sown.shape.seating(),
+                sown.clumps,
+                &mut rand_pcg::Pcg64Mcg::seed_from_u64(self.seed as u64),
+            );
+            let beard = style.beard(&cut, &self.follicles).expect("a carded style");
+            (beard.clear_of_chest(&bed, &seats), beard.reach)
+        }
+    }
+
+    /// The throat guard's cut at `length`: droop, density and thickness 1.
+    fn long(length: f32) -> Cut {
+        Cut {
+            length,
+            droop: 1.0,
+            density: 1.0,
+            thickness: 1.0,
+        }
+    }
+
+    #[test]
+    fn a_body_whose_chest_is_not_in_its_way_keeps_its_beard() {
+        // **The owner's decision on #543: every other body keeps its beard as
+        // it is.** On a body whose chest the hang does not meet the fit
+        // answers `None`, and `Growth::grow` grows the very style it was
+        // handed, to the byte. Read on the default body and the masculine end,
+        // every style at a middling cut and at the full one.
+        for (wearer, femininity) in [("the default body", None), ("femininity -1", Some(-1.0))] {
+            let mut record = AvatarRecord::new("Fit", Archetype::default());
+            if let Some(femininity) = femininity {
+                record.composites.femininity = femininity;
+                record.composites.sanitize();
+            }
+            let body = Wearer::of(&record);
+            for style in every_style() {
+                for length in [0.5, 1.0] {
+                    let (fit, asked) = body.fit(style, long(length));
+                    assert!(
+                        fit.is_none(),
+                        "a {style:?} cut at {length} on {wearer} is drawn at {:.1} mm where \
+                         the cut asks {:.1}",
+                        fit.unwrap_or(asked) * 1000.0,
+                        asked * 1000.0
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn a_longer_cut_never_draws_a_shorter_hang() {
+        // **#543's critic.** The first cut of the fit shortened a hang only
+        // where the throat guard's reading found some of it buried, and sized
+        // it by containment alone, the stricter reading: on rolled seed 9 a
+        // braid cut at 0.475 was drawn unfitted at 101.1 mm with four of its
+        // vertices a millimetre inside the chest, and one cut at 0.5 was
+        // fitted to 94.1. One reading now decides both, so a body wears the
+        // shorter of the cut's hang and its own limit, and drawing the length
+        // up never takes braid away.
+        let mut record = AvatarRecord::new("Fit", Archetype::default());
+        record.reroll(9);
+        let body = Wearer::of(&record);
+        let style = ChinStyle::Braided { twist: 0.6 };
+        let (mut longest, mut fitted) = (0.0f32, 0usize);
+        let mut drawn = Vec::new();
+        for step in 0..=12 {
+            let length = 0.4 + 0.05 * step as f32;
+            let (fit, asked) = body.fit(style, long(length));
+            let reach = fit.unwrap_or(asked);
+            drawn.push(format!(
+                "{length:.2} {:.1}/{:.1}",
+                reach * 1000.0,
+                asked * 1000.0
+            ));
+            fitted += usize::from(fit.is_some());
+            // Within the halving's own resolution, a third of a millimetre.
+            assert!(
+                reach + 4e-4 >= longest,
+                "seed 9's braid cut at {length:.2} is drawn at {:.1} mm, where a shorter cut \
+                 drew {:.1}: {}",
+                reach * 1000.0,
+                longest * 1000.0,
+                drawn.join(", ")
+            );
+            longest = longest.max(reach);
+        }
+        println!(
+            "seed 9's braid by cut, drawn/asked mm: {}",
+            drawn.join(", ")
+        );
+        // And the fit is what this reads: seed 9's chest stops every cut past
+        // about 0.45.
+        assert!(
+            fitted >= 8,
+            "the fit shortened seed 9's braid on {fitted} of 13 cuts: {}",
+            drawn.join(", ")
+        );
     }
 
     #[test]

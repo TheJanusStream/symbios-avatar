@@ -960,19 +960,28 @@ fn the_underside_of_the_jaw_does_not_bulge() {
     // construction retired. Seed 15 reads 0.000 proud and 0.328 behind, and
     // the other sixteen 0.332 (seed 9) to 0.444 (seed 7).
     //
-    // **The floor gives way to fat, provisionally** (#526). Fat now reaches
-    // the underside of the chin (`face::skull`'s `SUBMENTAL_PAD`): a double
-    // chin, by design, and it fills the corner as the paragraph above says a
-    // double chin does, in proportion to the body's padding
-    // (`HeadTraits::padding`). Of the seventeen, the six that carry a padding
-    // past 0.1 lose 0.30 to 0.40 of the chord per unit of it (seeds 4 and 6
-    // carry next to none): seed 9, at 0.38, from 0.332 to 0.190, where the
-    // corner has opened into the straight run under a fat chin; seed 10 from
-    // 0.377 to 0.246, seed 16 from 0.398 to 0.263, seed 12 from 0.372 to
-    // 0.282 and seed 5 from 0.345 to 0.302. So the floor stands 0.45 lower per
-    // unit of padding, and on every body no fatter than the default it is
-    // 0.30 as it was. Fitted to the tree, not yet to an agreed shape: once the
-    // owner has judged the fat under the chin by render, it is fitted again.
+    // **The floor gives way to fat** (#526). Fat now reaches the underside of
+    // the chin (`face::skull`'s `SUBMENTAL_PAD`): a double chin, by design, and
+    // it fills the corner as the paragraph above says a double chin does, in
+    // proportion to the body's padding (`HeadTraits::padding`). Of the
+    // seventeen, the six that carry a padding past 0.1 lost 0.30 to 0.40 of the
+    // chord per unit of it at #526 (seeds 4 and 6 carry next to none): seed 9,
+    // at 0.38, from 0.332 to 0.190, where the corner has opened into the
+    // straight run under a fat chin; seed 10 from 0.377 to 0.246, seed 16 from
+    // 0.398 to 0.263, seed 12 from 0.372 to 0.282 and seed 5 from 0.345 to
+    // 0.302. So the floor stands 0.45 lower per unit of padding, the steepest
+    // of those losses and 0.05 more, and on every body no fatter than the
+    // default it is 0.30 as it was.
+    //
+    // **Confirmed on the agreed shape** (#546, on 0.26.0), over these
+    // seventeen and over rolled seeds 0 to 80. The least margin anywhere is the
+    // unpadded floor's own, seed 46 at 0.309, and the slope's least are seed 76
+    // (0.286 at a padding of 0.06, 0.013 over its floor), seed 67 (0.279 at
+    // 0.09, 0.020) and seed 9 (0.187 at 0.38, 0.058). A shallower slope buys
+    // nothing where the margin binds (at 0.37 seed 76 keeps 0.008), and one
+    // under the steepest loss would fail a body that starts at the shelf's
+    // least, 0.309, once its padding passed 0.009 / (0.40 - slope): 0.3 at a
+    // slope of 0.37.
     let mut population = Vec::new();
     for seed in 0..=SEEDS {
         let mut record = AvatarRecord::new("Jaw", Archetype::default());
@@ -1037,16 +1046,18 @@ fn the_underside_of_the_jaw_does_not_bulge() {
     assert!(!population.is_empty(), "no seed built a jaw to measure");
     let report = population
         .iter()
-        .map(|(seed, proud, behind, _)| format!("{seed}: {proud:.3}/{behind:.3}"))
+        .map(|(seed, proud, behind, padding)| {
+            format!("{seed}: {proud:.3}/{behind:.3} ({padding:.2})")
+        })
         .collect::<Vec<_>>()
         .join("  ");
-    println!("the jaw's bulge/hollow, per seed: {report}");
+    println!("the jaw's bulge/hollow (padding), per seed: {report}");
     for (seed, proud, behind, padding) in &population {
         assert!(
             *proud < 0.010,
             "seed {seed}: the underside of the jaw stands {proud:.3} of its own \
              chin-to-throat chord forward of that chord, where the shelf under the chin \
-             stands behind it at every step: a lump. All seventeen, bulge/hollow: {report}"
+             stands behind it at every step: a lump. All seventeen, bulge/hollow (padding): {report}"
         );
         let floor = 0.30 - 0.45 * padding;
         assert!(
@@ -1054,7 +1065,7 @@ fn the_underside_of_the_jaw_does_not_bulge() {
             "seed {seed}: the run under the jaw reaches only {behind:.3} of its own \
              chin-to-throat chord behind that chord, under its floor of {floor:.3} ({padding:.2} \
              of padding), where the shelf and the corner under the chin reach 0.33 or more \
-             and the ramp before them 0.25 at most. All seventeen, bulge/hollow: {report}"
+             and the ramp before them 0.25 at most. All seventeen, bulge/hollow (padding): {report}"
         );
     }
 }

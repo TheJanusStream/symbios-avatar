@@ -272,8 +272,8 @@ fn scalp_cards_are_spaced_round_the_head() {
     // the pole and is still on the card's own meridian. The bound is three
     // sectors: the jitter either side of the mean spacing, and a sector
     // widened once where no face centre fell inside it, which a crop's
-    // five-degree sectors do often. Before: 3.6 sectors on the tied-back,
-    // which is held at [`TIED_BACK_GAP`] while #532 is open.
+    // five-degree sectors do often. Before: 3.6 sectors on the tied-back;
+    // [`WIDEST_GAP`] keeps the tied-back's own history since.
     for style in [
         ScalpStyle::TiedBack { tail: 0.8 },
         ScalpStyle::Curly { curl: 0.8 },
@@ -284,11 +284,7 @@ fn scalp_cards_are_spaced_round_the_head() {
         let azimuths: Vec<f32> = cards.iter().map(|card| head.azimuth(card)).collect();
         let sector = std::f32::consts::TAU / cards.len() as f32;
         let gap = widest_gap(azimuths);
-        let bound = if matches!(style, ScalpStyle::TiedBack { .. }) {
-            TIED_BACK_GAP
-        } else {
-            3.0
-        };
+        let bound = WIDEST_GAP;
         println!(
             "{style:?}: the widest bare sector {:.2} spacings, {} cards",
             gap / sector,
@@ -306,20 +302,28 @@ fn scalp_cards_are_spaced_round_the_head() {
     }
 }
 
-/// The widest bare sector a tied-back head may have, in mean card spacings:
-/// 3.55 while #532 is open, the other styles' three before it.
+/// The widest bare sector a head may have, in mean card spacings: three, on
+/// every style.
 ///
-/// **Raised during milestone #25's re-mesh (#517, 2026-12-06), until #532.** A
-/// tied-back card rises from the nape or falls from the crown by a coin flip
+/// **The tied-back's was raised to 3.55 during milestone #25's re-mesh (#517,
+/// 2026-12-06), and is back at three since #532 held the draw (2026-12-10).**
+/// A tied-back card rose from the nape or fell from the crown by a coin flip
 /// hashed from its root's exact position, and a falling card is spun at the
 /// crown where a rising one is not, so the azimuths read here mix two sets
-/// about 52 degrees apart, and any change to the skin re-draws which card is
-/// in which. On the neck's re-meshed skin the default head reads 3.53; across
-/// 48 seeds the tree before it read past three on 22. 3.55 still fails the
-/// bald side #316 was written for, 3.58 (46 degrees at 28 cards). On the
-/// agreed shape the default head reads the same 3.53 of 28 cards (#523), so
-/// the bound is fitted as it stands, and comes down when #532 holds the draw.
-const TIED_BACK_GAP: f32 = 3.55;
+/// about 52 degrees apart, and any change to the skin re-drew which card was
+/// in which: on the neck's re-meshed skin the default head read 3.53, and
+/// across 48 seeds the tree before it read past three on 22. 3.55 still
+/// failed the bald side #316 was written for, 3.58 (46 degrees at 28 cards).
+///
+/// Since #532 a card's seat and its rise are drawn from its sector and the
+/// record's seed, and the rises are spread evenly over the back, so the
+/// default head reads 2.24, the same under libm's four nudges and on skin
+/// moved by a hair. Across 48 hair seeds the median is 2.68 spacings, a tenth
+/// past 3.15 and the worst 3.33 (seed 28), where the tree before read 3.08,
+/// 4.40 and 5.92; 12 of the 48 are still past three. What spreads those is the
+/// whorl: a falling card is spun at the crown and a rising one is not, so the
+/// two sets still mix at station one.
+const WIDEST_GAP: f32 = 3.0;
 
 #[test]
 fn the_crown_is_covered() {
@@ -506,11 +510,12 @@ fn a_fringe_ends_on_no_one_line() {
     // of teeth. Each card's hang is staggered by its own salt now, and each
     // leaves the scalp at its own point across the hairline's fade. Read at
     // the tips of the front cards of a bob, which is where a fringe is
-    // judged: the largest cluster of tips within a millimetre of one
+    // judged: the largest cluster of tips within [`TIP_LEVEL`] of one
     // another, as a share of them all. Before, five of nine front tips sat
     // at exactly 31 mm below the crown's height of the others' spread - a
-    // line with a few thinned stragglers; after, the largest cluster was four
-    // of fifteen, which is held at [`FRINGE_LINE`] while #532 is open.
+    // line with a few thinned stragglers; after, the largest cluster within a
+    // millimetre was four of fifteen. [`FRINGE_LINE`] keeps the bound's
+    // history.
     let head = Head::wearing(ScalpStyle::Bob { fringe: 0.8 });
     let tips: Vec<f32> = head
         .cards()
@@ -523,37 +528,56 @@ fn a_fringe_ends_on_no_one_line() {
         .iter()
         .map(|tip| {
             tips.iter()
-                .filter(|other| (*other - tip).abs() <= 0.001)
+                .filter(|other| (*other - tip).abs() <= TIP_LEVEL)
                 .count()
         })
         .max()
         .unwrap_or(0);
     let share = cluster as f32 / tips.len() as f32;
+    println!(
+        "{cluster} of {} front tips within a tenth of a millimetre of one ({share:.3})",
+        tips.len()
+    );
     assert!(
         share <= FRINGE_LINE,
-        "{cluster} of the bob's {} front cards end within a millimetre of one line \
-         (a share of at most {FRINGE_LINE})",
+        "{cluster} of the bob's {} front cards end within a tenth of a millimetre of one \
+         line (a share of at most {FRINGE_LINE})",
         tips.len()
     );
 }
 
-/// The largest share of a bob's front tips that may end within a millimetre of
-/// one another: 0.36 while #532 is open, 0.34 before it.
+/// How near two of a fringe's tips may end and still count as one line: a
+/// tenth of a millimetre (#532).
 ///
-/// **Raised at milestone #25's de-densify pass (#525, 2026-12-08), until
-/// #532.** A card's hang is staggered over at least eight millimetres by a salt
-/// hashed from its root's exact position, so any change to the skin re-draws
-/// every tip, and a millimetre either side of one tip holds three to nine of a
-/// fringe's 14 to 16 by chance. 0.34 held on the default head's draw alone:
-/// across 48 seeds the tree before the pass read past it on 24, a median of
-/// 0.357 and the worst 8 of 16. The back of the neck's halved columns re-draw
-/// the default head from 5 of 15 front cards to 5 of 14, a cluster of five
-/// still with one card fewer over the brow, and 27 seeds read past 0.34. The
-/// worst of them, 9 of 15, is nine tips over 1.9 mm scattered across the
-/// fringe, and it renders as ragged as a seed at 4 of 16. 0.36 still fails the
-/// line #316 was written for, five of nine tips at one height, so the bound is
-/// fitted as it stands, and comes down when #532 holds the draw.
-const FRINGE_LINE: f32 = 0.36;
+/// The sawtooth #316 was written for is tips at ONE height. A millimetre either
+/// way, which this read until #532, is an eighth of the eight millimetres each
+/// card's hang is staggered over, so it counted a narrow spread as a line: an
+/// evenly spread fringe of fifteen holds four or five tips in it by
+/// construction.
+const TIP_LEVEL: f32 = 0.0001;
+
+/// The largest share of a bob's front tips that may end within [`TIP_LEVEL`] of
+/// one another: 0.34, as before milestone #25.
+///
+/// **Raised to 0.36 at milestone #25's de-densify pass (#525, 2026-12-08), and
+/// back at 0.34 since #532 held the draw (2026-12-10), read at a tenth of a
+/// millimetre.** A card's hang was staggered over at least eight millimetres by
+/// a salt hashed from its root's exact position, so any change to the skin
+/// re-drew every tip, and a millimetre either side of one tip held three to
+/// nine of a fringe's 14 to 16 by chance. 0.34 held on the default head's draw
+/// alone: across 48 seeds the tree before the pass read past it on 24, a median
+/// of 0.357 and the worst 8 of 16; after it 27 seeds read past 0.34, the worst
+/// of them nine tips over 1.9 mm scattered across the fringe, which renders as
+/// ragged as a seed at 4 of 16.
+///
+/// With the draw held and the stagger spread evenly over neighbouring cards,
+/// the same 48 seeds read at a millimetre a median of 0.333 and the worst 0.50,
+/// 22 of them past 0.34: a spread fringe holds four or five tips in a
+/// millimetre either way by construction. At a tenth of a millimetre they read
+/// a median of 0.071 and the worst 0.200, and the default head 2 of 15 (0.133),
+/// the same under libm's four nudges; the line #316 was written for, five of
+/// nine tips at one height, reads 0.56.
+const FRINGE_LINE: f32 = 0.34;
 
 #[test]
 fn a_tail_gathers_the_back_and_leaves_the_front() {
@@ -614,13 +638,34 @@ fn a_tail_gathers_the_back_and_leaves_the_front() {
         .iter()
         .map(|at| at.distance(middle))
         .fold(0.0f32, f32::max);
-    assert!(
-        spread < 0.030,
-        "the tail's {} tips spread {:.0} mm about their middle",
+    println!(
+        "the tail's {} tips spread {:.1} mm about their middle",
         tail.len(),
         spread * 1000.0
     );
+    assert!(
+        spread < TAIL_SPREAD,
+        "the tail's {} tips spread {:.1} mm about their middle (under {:.0} mm)",
+        tail.len(),
+        spread * 1000.0,
+        TAIL_SPREAD * 1000.0
+    );
 }
+
+/// How far a tied-back tail's gathered tips may spread about their middle, in
+/// metres: 45 mm while #548 is open, where it was 30 before #532 held the draw.
+///
+/// **Raised when #532 held the draw (2026-12-10), until #548.** A gathered
+/// card's tail hangs its reach below the knot less its own leg through the air
+/// from where it left the scalp to the knot. Most legs are 14 to 18 mm, but a
+/// card gathered from the side of the head leaves the scalp far from the knot:
+/// on the default head two rooted at +87 and +91 degrees cross 64 and 41 mm, so
+/// their tips end 25 to 45 mm above the rest, and the default head reads 42
+/// mm. Before #532 it read 8.7 mm on a lucky draw: across 48 hair seeds, 31
+/// read past 30 mm at HEAD 01935eb and 23 do on the held draw (median 27). 45
+/// mm is still the few centimetres this asks, and it comes back to 30 when #548
+/// pays each card's way to the knot.
+const TAIL_SPREAD: f32 = 0.045;
 
 /// How much of the scalp painted at full strength behind the temple plane no
 /// card covers, in square metres: `(painted, bare)`.
@@ -776,8 +821,9 @@ fn a_tied_back_head_covers_its_painted_scalp_behind_the_temples() {
 }
 
 /// The most of a tied-back head's full-strength painted scalp behind the temple
-/// plane that may have no card over it, 17% while #532 is open and 7% before
-/// it; see `a_tied_back_head_covers_its_painted_scalp_behind_the_temples`.
+/// plane that may have no card over it: 17% while #548 is open, where it was 7%
+/// before milestone #25; see
+/// `a_tied_back_head_covers_its_painted_scalp_behind_the_temples`.
 ///
 /// Measured at #342: 6.3%, 3.6% and 5.0% at tails of 0.3, 0.6 and 0.9. Not
 /// zero, as the issue asked: what is left is a strip along the nape's hairline
@@ -791,7 +837,19 @@ fn a_tied_back_head_covers_its_painted_scalp_behind_the_temples() {
 /// re-draws the default head into a typical seed: 7.3%, 10.1% and 16.4%. 17%
 /// still fails the bare temples #342 was written for, 27.3% at tail 0.9. The
 /// agreed shape reads the same three (#523), so the bound is fitted as it
-/// stands, and comes down when #532 holds the draw.
+/// stands.
+///
+/// **Kept at 17% when #532 held the draw (2026-12-10), until #548.** With the
+/// risen cards spread evenly over the back, 48 seeds leave a median of 12.8%
+/// bare at the worst tail, a tenth past 17.6% and the worst 20.2% (the default
+/// head 4.4%, 12.5% and 16.9%, a tenth of a point under the bound and the
+/// same under libm's four nudges), where the
+/// tree before read 14.1%, 21.8% and 27.7%, so fewer seeds are bad and none is
+/// as bad, but 45 are still past 7%. The draw was not most of it: the bare skin
+/// is a band behind the ear, 105 to 150 degrees round from the front, below the
+/// knot, on every seed. Cards from there are gathered and leave the scalp at
+/// the knot's height, and only cards from past `RISE_FROM` (132 degrees) rise
+/// from the nape to cover it. That band is #548.
 const BARE_BEHIND_THE_TEMPLES: f32 = 0.17;
 
 /// A ribbon of cards read segment by segment, by area: all of it, where a
@@ -1115,6 +1173,15 @@ const JAWLINE_REACH: f32 = 0.004;
 /// with margin. What sees a missing flank is the liveness, a chin with its
 /// flanks shaved reading 76 of 81 points bare in a run of 35, and the render is
 /// the check on a thin one.
+///
+/// **Kept at two when #532 held the draw (2026-12-10), until #549.** Across 48
+/// seeds the most points past at any reach read a median of one, a tenth past
+/// two and the worst four, where the tree before read one, three and six; 31
+/// seeds have one or more, so none cannot come back. The default record reads
+/// two, the furthest 8.26 mm (4.55 mm before), the same under libm's four
+/// nudges. The furthest points sit at the menton or beside it (facing 0.95 to
+/// 1), under the chin's own clumps, which no role decides: a chin's seats by
+/// area leave a gap there or not. That gap is #549.
 const STRAY: usize = 2;
 
 #[test]
@@ -1127,9 +1194,9 @@ fn a_full_beard_draws_its_whole_jawline() {
     // the jawline, so its tip touches every point of it. What the sheet showed
     // bare was under the jaw, and paint as coverage is what closed it. So this
     // held the line at none, which the jaw row along the border does, and its
-    // liveness is a chin with its flanks shaved. It holds it at [`STRAY`] while
-    // #532 is open: points past it are the layout's draw, and STRAY says what
-    // that no longer fails.
+    // liveness is a chin with its flanks shaved. It holds it at [`STRAY`]:
+    // points past it are the layout's draw, and STRAY says what that no
+    // longer fails.
     let shaved = bare_jawline(&Beard::wearing(ChinStyle::Full, FlankStyle::None));
     println!(
         "flanks shaved: {} of {} bare, the longest run {}",

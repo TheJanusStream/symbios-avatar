@@ -12,9 +12,22 @@
 //! millimetres of real surface is what "how thick is this hair" means; scattering
 //! per vertex instead would follow `refine_face`'s schedule, putting a thousand
 //! roots on a chin and a dozen on a crown.
+//!
+//! **Each seat draws from a stream of its own, keyed by the region and the
+//! seat's index** (#532). One stream shared by every seat, and by every region
+//! after it, made each draw depend on how many draws the seats before it had
+//! taken - a rejection more or less where the mesh changed - so any change to
+//! the skin a region is seated on re-drew every seat after it, and every
+//! region after that. A region now takes exactly one number from the shared
+//! stream, its key, whatever the mesh, and a seat's own draws come from its
+//! [`Seat`]. Seated by meridians, a change to one sector of the skin moves
+//! the seats in that sector and no others. Seated by area, each stratum's
+//! share of the region is read off the mask's whole claim, so a change to the
+//! skin that moves the mask's claim on a face can still shift a stratum's
+//! seat (#550), though it re-draws none of its card's numbers.
 
 use glam::Vec3;
-use rand::Rng;
+use rand::{Rng, SeedableRng};
 use rand_pcg::Pcg64Mcg;
 
 use super::super::follicle::{Follicle, Follicles};
@@ -88,7 +101,10 @@ const RETRIES: usize = 4;
 /// stopping, and both layers thin together.
 ///
 /// Deterministic in `stream`, which the caller draws from a record's seed, so
-/// the same body grows the same hair every time it is built.
+/// the same body grows the same hair every time it is built. It takes exactly
+/// one number from `stream`, whatever the mesh and the count, and draws each
+/// root from a stream of its own keyed by that number and the root's stratum
+/// (#532): see the module header.
 #[must_use]
 pub fn scatter(
     mesh: &PolyMesh,
@@ -99,6 +115,22 @@ pub fn scatter(
     count: usize,
     stream: &mut Pcg64Mcg,
 ) -> Vec<Root> {
+    let region = stream.random::<u64>();
+    unseated(scatter_seats(
+        mesh, rig, weights, follicles, follicle, count, region,
+    ))
+}
+
+/// [`scatter`], with each root's [`Seat`], from the region's key.
+fn scatter_seats(
+    mesh: &PolyMesh,
+    rig: &Rig,
+    weights: &SkinWeights,
+    follicles: &Follicles,
+    follicle: Follicle,
+    count: usize,
+    region: u64,
+) -> Vec<(Root, Seat)> {
     if count == 0 {
         return Vec::new();
     }
@@ -154,6 +186,8 @@ pub fn scatter(
     let step = total / count as f32;
     let mut roots = Vec::with_capacity(count);
     for index in 0..count {
+        let seat = Seat::new(region, index, count);
+        let stream = &mut seat.stream();
         let jitter = stream.random_range(-0.5..0.5) * JITTER;
         let wanted = step * (index as f32 + 0.5 + jitter);
         let wanted = wanted.clamp(0.0, total - f32::EPSILON);
@@ -167,24 +201,27 @@ pub fn scatter(
         // to its own weight makes the density follow the mask WITHIN a face as
         // well as between faces, which is what makes a soft edge thin out
         // smoothly rather than in steps of one face.
-        let mut seat = inside(mesh, &normals, weights, face, stream);
-        let mut weight = follicles.weight_on(follicle, seat.0 - origin, seat.1);
+        let mut drawn = inside(mesh, &normals, weights, face, stream);
+        let mut weight = follicles.weight_on(follicle, drawn.0 - origin, drawn.1);
         for _ in 0..RETRIES {
             if weight > stream.random_range(0.0..1.0) {
                 break;
             }
-            seat = inside(mesh, &normals, weights, face, stream);
-            weight = follicles.weight_on(follicle, seat.0 - origin, seat.1);
+            drawn = inside(mesh, &normals, weights, face, stream);
+            weight = follicles.weight_on(follicle, drawn.0 - origin, drawn.1);
         }
         if weight <= f32::EPSILON {
             continue;
         }
-        roots.push(Root {
-            at: seat.0 - origin,
-            out: seat.1,
-            weight,
-            skin: seat.2,
-        });
+        roots.push((
+            Root {
+                at: drawn.0 - origin,
+                out: drawn.1,
+                weight,
+                skin: drawn.2,
+            },
+            seat,
+        ));
     }
     roots
 }
@@ -195,7 +232,8 @@ pub fn scatter(
 /// [`super::Growth::grow`] and by `tests/budget.rs`, which advances the root
 /// stream past regions it is not costing: both have to draw exactly what the
 /// other draws or the cheap costing and the dear one disagree, which is what
-/// `the_cheap_way_to_cost_a_region_agrees_with_the_dear_one` is for.
+/// `the_cheap_way_to_cost_a_region_agrees_with_the_dear_one` is for. Either
+/// way it takes exactly one number from `stream` (#532).
 #[must_use]
 pub fn roots(
     bed: &Bed,
@@ -204,16 +242,189 @@ pub fn roots(
     count: usize,
     stream: &mut Pcg64Mcg,
 ) -> Vec<Root> {
+    unseated(seats(bed, follicle, seating, count, stream))
+}
+
+/// [`roots`], each with the [`Seat`] its card is keyed by (#532).
+///
+/// What [`super::Growth::grow`] seats a region with: the roots are exactly
+/// [`roots`]'s, and the seats travel beside them to the style through
+/// [`super::Shape::seated`], so a card's stagger and role come from its seat
+/// rather than from the bits of its root's position.
+pub(in crate::hair) fn seats(
+    bed: &Bed,
+    follicle: Follicle,
+    seating: Seating,
+    count: usize,
+    stream: &mut Pcg64Mcg,
+) -> Vec<(Root, Seat)> {
     let Bed {
         body,
         rig,
         weights,
         follicles,
     } = *bed;
+    let region = stream.random::<u64>();
     match seating {
-        Seating::Surface => scatter(body, rig, weights, follicles, follicle, count, stream),
-        Seating::Meridians => meridians(body, rig, weights, follicles, follicle, count, stream),
+        Seating::Surface => scatter_seats(body, rig, weights, follicles, follicle, count, region),
+        Seating::Meridians => {
+            meridian_seats(body, rig, weights, follicles, follicle, count, region)
+        }
     }
+}
+
+/// The roots alone, their seats dropped.
+fn unseated(seated: Vec<(Root, Seat)>) -> Vec<Root> {
+    seated.into_iter().map(|(root, _)| root).collect()
+}
+
+/// What keys one seated card apart from where its root landed: its region's
+/// key, drawn once from the record's stream, and its stratum or sector (#532).
+///
+/// **Why a card is not keyed by its root.** A style gives each card numbers
+/// of its own - a stagger, a share of roles, a tone - and they were hashed
+/// from the exact bits of the root's position, on the premise that a root's
+/// position is fixed by the record's seed. It is fixed only while the skin is:
+/// a root moved by one ulp drew new numbers for every lane, so any change to
+/// the skin re-drew every card, and a guard read on one record reported which
+/// build drew the luckiest layout. A seat is a pair of integers, which no
+/// change to the skin can move.
+///
+/// Plumbing between the seating and a style, through
+/// [`super::Shape::seated`]: opaque outside the crate, and hidden because
+/// nothing outside it has a use for one.
+#[doc(hidden)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Seat {
+    /// The region's key, one draw from the record's stream.
+    region: u64,
+    /// Which stratum or sector of the region this is, from `0`.
+    index: u32,
+    /// How many the region was cut into.
+    count: u32,
+}
+
+/// The golden ratio's fractional part, the step of [`Sequence::Golden`]: the
+/// irrational whose multiples spread most evenly over the unit interval.
+///
+/// Provenance: **derived** (the three-gap theorem: `n` of its multiples cut
+/// the circle into gaps of at most three lengths, the largest under `2.62 / n`).
+const GOLDEN: f64 = 0.618_033_988_749_894_9;
+
+/// Which even sequence a lane of [`Seat::even`] is read from (#532).
+///
+/// **Two lanes read on the same seats need two sequences.** Two lanes that
+/// step by one ratio differ by a constant, offset or not, so one is a function
+/// of the other: the tied-back's rise and stagger were both golden, the two
+/// differed by one of two constants either side of the seam, and whether a
+/// card rose was decided by its stagger. On a back of 28 seats that left the
+/// risers' staggers in one band of 0.4, so no riser started low or high in its
+/// stagger, and the fallen tails ended in the band left over. The two below
+/// are spread together: over the seats, a lane of one takes its values
+/// independently of a lane of the other.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(in crate::hair) enum Sequence {
+    /// The seat's step times [`GOLDEN`].
+    Golden,
+    /// The base-2 van der Corput sequence: the seat's step with its bits
+    /// mirrored about the binary point. Any run of consecutive steps is
+    /// spread nearly as evenly as [`Sequence::Golden`] spreads it, and the
+    /// two together are a hybrid sequence, even over the square.
+    Binary,
+}
+
+impl Sequence {
+    /// The `step`-th term, in `[0, 1)`.
+    fn term(self, step: u32) -> f64 {
+        match self {
+            Self::Golden => f64::from(step) * GOLDEN,
+            // Exact: thirty-two bits divided by a power of two.
+            Self::Binary => f64::from(step.reverse_bits()) / 4_294_967_296.0,
+        }
+    }
+}
+
+/// A lane apart from every salt lane, for [`Seat::even`]'s offsets.
+const EVEN_LANE: u64 = 0x5EED_0E7E;
+
+/// A lane apart from every salt lane, for [`Seat::lane`].
+const MASK_LANE: u64 = 0x5EED_1A9E;
+
+impl Seat {
+    /// The seat at `index` of `count` in the region keyed by `region`.
+    pub(in crate::hair) fn new(region: u64, index: usize, count: usize) -> Self {
+        Self {
+            region,
+            index: index as u32,
+            count: count as u32,
+        }
+    }
+
+    /// This seat's own key.
+    fn key(self) -> u64 {
+        mix(self.region, u64::from(self.index))
+    }
+
+    /// The stream this seat's root is drawn from: its own, so how many draws
+    /// another seat took cannot move it.
+    fn stream(self) -> Pcg64Mcg {
+        Pcg64Mcg::seed_from_u64(self.key())
+    }
+
+    /// A number in `[0, 1)` that is this card's own, one per `lane`, and
+    /// unrelated to its neighbours': a tone, an edge.
+    pub(in crate::hair) fn salt(self, lane: u32) -> f32 {
+        unit(mix(self.key(), u64::from(lane)))
+    }
+
+    /// A number in `[0, 1)` per `lane` that is spread EVENLY over the region's
+    /// seats in their order: the seat's place in `sequence`, offset per region
+    /// and lane (#532). Two lanes a style reads on the same seats take two
+    /// sequences (see [`Sequence`]).
+    ///
+    /// **For a share of roles or a stagger, where a coin per card is the
+    /// defect.** Given a role by `salt < share`, each card flips its own coin,
+    /// and on a few cards that is a run of one role as often as not: the
+    /// back of a tied-back head has seven or eight cards, and which of them
+    /// rose from the nape was a bare patch behind the temples on most seeds.
+    /// Over consecutive seats this sequence takes the role in proportion to
+    /// `share` within a card or two over any run, so the roles alternate as
+    /// evenly as the share allows, and tips staggered by it end at heights
+    /// spread across the stagger rather than bunched.
+    ///
+    /// The sequence starts again where the region's seats wrap round; `turn`
+    /// rotates where that seam falls, as a share of the way round the seats,
+    /// so a style can put it where the lane matters least.
+    pub(in crate::hair) fn even(self, lane: u32, turn: f32, sequence: Sequence) -> f32 {
+        let count = self.count.max(1);
+        let shift = (turn.rem_euclid(1.0) * count as f32).round() as u32;
+        let step = (self.index + shift) % count;
+        let offset = f64::from(unit(mix(self.region ^ EVEN_LANE, u64::from(lane))));
+        (offset + sequence.term(step)).fract() as f32
+    }
+
+    /// Which lane of the strand mask this card is cut from (#340): the
+    /// seat's, where it was the root's position's (`mask::lane_of`).
+    pub(in crate::hair) fn lane(self) -> u32 {
+        (mix(self.key(), MASK_LANE) % u64::from(super::super::mask::LANES)) as u32
+    }
+}
+
+/// Two numbers mixed into one, every bit of each reaching every bit of the
+/// result: `SplitMix64`'s finaliser over the pair.
+fn mix(one: u64, two: u64) -> u64 {
+    let mut z = one
+        ^ two
+            .wrapping_add(0x9E37_79B9_7F4A_7C15)
+            .wrapping_mul(0xD1B5_4A32_D192_ED03);
+    z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
+    z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
+    z ^ (z >> 31)
+}
+
+/// The top 24 bits of `bits` as a number in `[0, 1)`.
+fn unit(bits: u64) -> f32 {
+    (bits >> 40) as f32 / (1u64 << 24) as f32
 }
 
 /// How many more draws a sector gets than a face does, to land inside itself.
@@ -246,6 +457,11 @@ const SECTOR_TRIES: usize = 4;
 /// style measures it about; a sector that claims no face at all is widened
 /// until it does rather than dropped, because a style that roots by meridian
 /// has already said it wants the whole circumference covered.
+///
+/// Sectors run from the back of the head round, and like [`scatter`] this
+/// takes exactly one number from `stream` and seats each sector from a stream
+/// of its own (#532), so a change to the skin in one sector re-seats that
+/// sector alone.
 #[must_use]
 pub fn meridians(
     mesh: &PolyMesh,
@@ -256,6 +472,22 @@ pub fn meridians(
     count: usize,
     stream: &mut Pcg64Mcg,
 ) -> Vec<Root> {
+    let region = stream.random::<u64>();
+    unseated(meridian_seats(
+        mesh, rig, weights, follicles, follicle, count, region,
+    ))
+}
+
+/// [`meridians`], with each root's [`Seat`], from the region's key.
+fn meridian_seats(
+    mesh: &PolyMesh,
+    rig: &Rig,
+    weights: &SkinWeights,
+    follicles: &Follicles,
+    follicle: Follicle,
+    count: usize,
+    region: u64,
+) -> Vec<(Root, Seat)> {
     if count == 0 {
         return Vec::new();
     }
@@ -300,6 +532,8 @@ pub fn meridians(
     let sector = std::f32::consts::TAU / count as f32;
     let mut roots = Vec::with_capacity(count);
     for index in 0..count {
+        let seat = Seat::new(region, index, count);
+        let stream = &mut seat.stream();
         let jitter = stream.random_range(-0.5..0.5) * JITTER;
         let azimuth = sector * (index as f32 + 0.5 + jitter) - std::f32::consts::PI;
         // The sector's own half-width first, doubled until something is in it.
@@ -328,9 +562,10 @@ pub fn meridians(
         // degrees of one another, with a forty-degree gap beside them.
         let reach = reach * 0.5;
         let total: f32 = within.iter().map(|(_, claim, _)| claim).sum();
-        let mut seat = None;
+        let mut landed = None;
         let mut weight = 0.0;
-        for attempt in 0..RETRIES * SECTOR_TRIES {
+        let mut fallback: Option<((Vec3, Vec3, VertexSkin), f32, bool)> = None;
+        for _ in 0..RETRIES * SECTOR_TRIES {
             let mut want = stream.random_range(0.0..1.0) * total;
             let mut face = within[within.len() - 1].2;
             for (_, claim, candidate) in &within {
@@ -346,26 +581,43 @@ pub fn meridians(
                 .rem_euclid(std::f32::consts::TAU)
                 - std::f32::consts::PI;
             let here = follicles.weight_on(follicle, local, drawn.1);
-            // Every draw is kept as the fallback; the last attempt takes
-            // whatever it drew rather than dropping the sector.
-            let last = attempt + 1 == RETRIES * SECTOR_TRIES;
+            let near = apart.abs() <= reach;
             if here > f32::EPSILON
-                && (last || (apart.abs() <= reach && here > stream.random_range(0.0..1.0)))
+                && fallback.is_none_or(|(_, best, was)| (near, here) > (was, best))
             {
-                seat = Some(drawn);
+                fallback = Some((drawn, here, near));
+            }
+            if here > f32::EPSILON && near && here > stream.random_range(0.0..1.0) {
+                landed = Some(drawn);
                 weight = here;
                 break;
             }
         }
-        let Some(seat) = seat else {
+        // **Every draw that landed on hair is kept as the fallback, the best
+        // of them taken when none was accepted** (#532): in the sector before
+        // out of it, then where the mask is strongest. Only the last draw was
+        // kept, and where the mask is thin - over the ear, where the scalp
+        // narrows to its hairline - the last draw often landed on none, and
+        // the sector was dropped: two neighbours dropped over the ear were a
+        // gap of three sectors on a crop.
+        if landed.is_none()
+            && let Some((drawn, here, _)) = fallback
+        {
+            landed = Some(drawn);
+            weight = here;
+        }
+        let Some(landed) = landed else {
             continue;
         };
-        roots.push(Root {
-            at: seat.0 - origin,
-            out: seat.1,
-            weight,
-            skin: seat.2,
-        });
+        roots.push((
+            Root {
+                at: landed.0 - origin,
+                out: landed.1,
+                weight,
+                skin: landed.2,
+            },
+            seat,
+        ));
     }
     roots
 }

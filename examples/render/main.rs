@@ -39,6 +39,7 @@
 //!                                                       # cap, slick, bell, bun, crest, afro, braids
 //! cargo run --release --example render -- --moustache handlebar 0.9 # chevron, handlebar, pencil, sculpted
 //! cargo run --release --example render -- --chin braided 0.8 # goatee, full, braided, sculpted
+//! cargo run --release --example render -- --chin braided 0.6 --chin-cut 1,1,1,1 # the chin's length,thickness,density,droop
 //! cargo run --release --example render -- --flanks full 0.7 # sideburns, full, sculpted
 //! cargo run --release --example render -- --close hand --fist  # every finger curled
 //! cargo run --release --example render -- --gaze 40  # look this many degrees to one side
@@ -65,6 +66,7 @@
 //! cargo run --release --example render -- --linear     # matrix skinning, to compare
 //! cargo run --release --example render -- --skin 0.9,-1,0.4,0  # melanin,undertone,blush,freckles
 //! cargo run --release --example render -- --eyes 0.1,0.15,0.19,0.24,0.38,0.46,0.24,0.38,0.46  # ring,inner,outer rgb
+//! cargo run --release --example render -- --scalp tied 0.8 --hair-seed 7 --nape # the hair re-drawn, the body kept (#532)
 //! cargo run --release --example render -- --hair 1 0.5 1 0.5   # scalp length,thickness,density,droop
 //! cargo run --release --example render -- --hair 0 0 0 0 0     # a fifth zero shaves every region
 //! cargo run --release --example render -- --face 1,0.5,1,1,0.5,0.5 # nose,noseWidth,brow,mouth,mouthWidth,ears
@@ -949,6 +951,15 @@ fn run() {
         record.sanitize();
     }
 
+    // **The hair's own draw, and nothing else** (#532): `--seed` re-rolls the
+    // whole body, and a defect of where the cards are seated has to be judged
+    // across draws on one body. The record's seed draws the hair's seats and
+    // roles (and a beast's fur, a winged body's cards), so setting it after
+    // the record is made re-draws those and leaves the body as it was.
+    if let Some(seed) = value("--hair-seed").and_then(|s| s.parse::<i64>().ok()) {
+        record.seed = seed;
+    }
+
     // The record carries its own hair; the flag only replaces the axes it names.
     let axis = |at: usize, fallback: f32| overridden.get(at).copied().unwrap_or(fallback);
     let config = AvatarConfig {
@@ -1006,6 +1017,25 @@ fn run() {
                     hair.flanks.roots = hair.scalp.roots;
                     hair.flanks.tips = hair.scalp.roots;
                 }
+            }
+            // The chin's own cut, in the order `Cut` declares it (#543): the
+            // record's default cut is not the long, full braid the throat
+            // guard grows, and a defect of a beard's length shows at the top
+            // of its length only.
+            let chin_cut: Vec<f32> = value("--chin-cut")
+                .map(|spec| {
+                    spec.split(',')
+                        .filter_map(|a| a.trim().parse().ok())
+                        .collect()
+                })
+                .unwrap_or_default();
+            if let [length, thickness, density, droop] = chin_cut[..] {
+                hair.chin.cut = symbios_avatar::hair::Cut {
+                    length,
+                    thickness,
+                    density,
+                    droop,
+                };
             }
             if let Some(style) = chin {
                 hair.chin.style = style;

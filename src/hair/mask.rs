@@ -176,6 +176,11 @@ pub fn strand_mask() -> &'static StrandMask {
 /// the chin and the flanks loft through the same function with no salt of their
 /// own, and every region's cards need a lane. And the stream has moved on by the
 /// time a card is lofted, while a lane has to be a function of the card.
+///
+/// **A head's cards take theirs from their seat instead** (#532): hashed from
+/// the root's exact bits, a lane re-drew whenever a change to the skin moved
+/// the root by one ulp. What still cuts by this is what has no seat - a
+/// beast's fur and mane, a wing's feathers, a shell or a sculpted solid.
 #[must_use]
 pub fn lane_of(at: Vec3) -> u32 {
     hash(&[LANE_SALT, at.x.to_bits(), at.y.to_bits(), at.z.to_bits()]) % LANES

@@ -24,6 +24,9 @@
 use glam::Vec3;
 use serde::{Deserialize, Serialize};
 
+use std::sync::Arc;
+
+use super::super::clump::scatter::{Seat, Sequence};
 use super::super::clump::{LIFT, Root, Shape};
 use super::super::follicle::{Follicle, Follicles, flanks::Line};
 use super::super::shell::face::{Sculpt, Sculpted};
@@ -300,7 +303,8 @@ impl Style for FlankStyle {
         };
         Some(Box::new(Flank {
             line: head.beard_line(),
-            regions: head.clone(),
+            regions: Arc::new(head.clone()),
+            seat: None,
             reach: REACH[slot] * length,
             width: WIDTH[slot] * coarse,
             taper: TAPER[slot],
@@ -356,8 +360,13 @@ struct Flank {
     ///
     /// Cloned for the reason the scalp's is: a [`Shape`] outlives the call that
     /// built it, and the mandible's border is a function of azimuth rather than
-    /// a number that could be carried instead.
-    regions: Follicles,
+    /// a number that could be carried instead. Shared, as the scalp's is, so a
+    /// seated card's copy costs a count (#532).
+    regions: Arc<Follicles>,
+    /// The seat of the one card this clump is being asked about, if it was
+    /// grown through `Growth::grow`: where its role and its stagger come from
+    /// (#532). `None` on the style itself, which draws from the root.
+    seat: Option<Seat>,
     /// How far one clump combs down at full length, in metres.
     reach: f32,
     /// How wide one is at the root, in metres.
@@ -395,6 +404,26 @@ enum Role {
 }
 
 impl Flank {
+    /// A number in `0..1` that is this card's own, by lane: from its seat
+    /// (#532), or without one from its root's position, as it always was.
+    fn salt(&self, root: &Root, lane: u32) -> f32 {
+        match self.seat {
+            Some(seat) => seat.salt(lane),
+            None => super::salt(root, lane),
+        }
+    }
+
+    /// A number in `0..1` for `lane` spread evenly over the region's seats in
+    /// their order rather than drawn card by card (`Seat::even`, #532), or
+    /// without a seat [`Self::salt`]. The jaw row's is the one lane the flanks
+    /// read so, and it takes the golden sequence.
+    fn even(&self, root: &Root, lane: u32) -> f32 {
+        match self.seat {
+            Some(seat) => seat.even(lane, 0.0, Sequence::Golden),
+            None => self.salt(root, lane),
+        }
+    }
+
     /// What this root grows.
     fn role(&self, root: &Root) -> Role {
         if self.strip {
@@ -403,7 +432,7 @@ impl Flank {
         if !self.connect {
             return Role::Comb;
         }
-        if super::salt(root, ROLE_SALT) < JAW_ROW {
+        if self.even(root, ROLE_SALT) < JAW_ROW {
             Role::Jaw
         } else {
             Role::Comb
@@ -472,9 +501,8 @@ impl Flank {
         let facing = azimuth.cos();
         // A fade under the line, where the mask is whole: started ON the line,
         // a strip's top stood where its own region's weight is nothing.
-        let top = self.line.top(facing)
-            - self.line.fade
-            - STRIP_STAGGER * super::salt(root, STAGGER_SALT);
+        let top =
+            self.line.top(facing) - self.line.fade - STRIP_STAGGER * self.salt(root, STAGGER_SALT);
         (azimuth, top, self.floor_at(facing))
     }
 
@@ -624,6 +652,13 @@ impl Shape for Flank {
                 self.normal(height, azimuth).cross(tangent)
             }
         }
+    }
+
+    fn seated(&self, seat: Seat) -> Option<Box<dyn Shape + '_>> {
+        Some(Box::new(Self {
+            seat: Some(seat),
+            ..self.clone()
+        }))
     }
 }
 

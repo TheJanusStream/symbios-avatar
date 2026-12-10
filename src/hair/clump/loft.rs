@@ -117,7 +117,8 @@ pub(in crate::hair) fn loft(
         Some(head) => Binding::Over(head),
         None => Binding::Rooted,
     };
-    loft_bound(into, root, shape, &binding, roots_colour, tips_colour)
+    let lane = mask::lane_of(root.at);
+    loft_bound(into, root, shape, &binding, lane, roots_colour, tips_colour)
 }
 
 /// How a clump's vertices are bound to the rig.
@@ -133,12 +134,18 @@ pub(in crate::hair) enum Binding<'a> {
     Under(&'a dyn Fn(Vec3) -> VertexSkin),
 }
 
-/// [`loft`], bound as `binding` says.
+/// [`loft`], bound as `binding` says and cut from lane `lane` of the strand
+/// mask.
+///
+/// The lane is handed in (#532): a head's cards take theirs from their seat
+/// (`scatter::Seat::lane`), which no change to the skin moves, and a beast's
+/// fur from its root's position, as every card once did.
 pub(in crate::hair) fn loft_bound(
     into: &mut PolyMesh,
     root: &Root,
     shape: &dyn Shape,
     binding: &Binding,
+    lane: u32,
     roots_colour: Vec3,
     tips_colour: Vec3,
 ) -> usize {
@@ -171,10 +178,10 @@ pub(in crate::hair) fn loft_bound(
     // its spine turned, and re-squaring costs a dot product. It also cannot drift,
     // which a transported frame can over a curl.
     let first = into.positions.len() as u32;
-    // **One lane of the strand mask for the whole card, picked by a hash of its
-    // root** (#340): cards side by side end in different locks, and a card that
+    // **One lane of the strand mask for the whole card, picked by a hash**
+    // (#340): cards side by side end in different locks, and a card that
     // changed lane along its length would tear its own silhouette in two.
-    let (lane_from, lane_to) = StrandMask::lane_span(mask::lane_of(root.at));
+    let (lane_from, lane_to) = StrandMask::lane_span(lane);
     // Whether this card is seamed where it turns over, which way round the
     // last station faced, and whether the card has turned over an odd number
     // of times (see [`Shape::seamed`]).

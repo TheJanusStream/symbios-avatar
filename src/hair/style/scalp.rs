@@ -44,6 +44,9 @@
 use glam::{Quat, Vec3};
 use serde::{Deserialize, Serialize};
 
+use std::sync::Arc;
+
+use super::super::clump::scatter::{Seat, Sequence};
 use super::super::clump::{LIFT, Lump, Root, Seating, Shape};
 use super::super::follicle::{Follicle, Follicles};
 use super::super::shell::Cap;
@@ -464,7 +467,8 @@ impl Style for ScalpStyle {
             _ => 0.0,
         };
         Some(Box::new(Sheet {
-            regions: head.clone(),
+            regions: Arc::new(head.clone()),
+            seat: None,
             reach: REACH[slot] * length,
             fringe,
             behind,
@@ -954,7 +958,7 @@ const RISE_STEPS: usize = 16;
 const RISE_SEARCH: f32 = 0.002;
 
 /// How far above the nape's hairline a rising card may start, the most, in
-/// metres: its own salt picks where in that.
+/// metres: its own stagger picks where in that.
 ///
 /// Provenance: **tuned by render**.
 const RISE_STAGGER: f32 = 0.012;
@@ -968,6 +972,54 @@ const RISE_ROOT: f32 = 0.4;
 ///
 /// Provenance: **tuned by render**.
 const RISE_FEATHER: f32 = 0.015;
+
+/// Where the even sequence a card's rise is drawn from starts again, as a
+/// share of the way round the head from the back (#532).
+///
+/// **Half way: at the front, where no card rises.** The sectors are counted
+/// from the back of the head round, so a sequence started there would put its
+/// seam down the middle of the cards that rise, two neighbours there taking
+/// unrelated numbers.
+///
+/// Provenance: **derived** from where the rising cards are.
+const RISE_SEAM: f32 = 0.5;
+
+/// The salt lane a card's stagger is drawn from: its hang, and where a rising
+/// card starts.
+const STAGGER_LANE: u32 = 0;
+
+/// The salt lane a card's own edge of the scalp is drawn from.
+const EDGE_LANE: u32 = 1;
+
+/// The salt lane a card's tone is drawn from.
+const TONE_LANE: u32 = 2;
+
+/// The salt lane whether a card rises is drawn from.
+const RISE_LANE: u32 = 3;
+
+/// The even sequence whether a card rises is read from (#532).
+///
+/// **The golden one, which spaces the risers among the fallen most evenly.**
+/// Read off the binary sequence instead, the risers alternated with the fallen
+/// as evenly by count, but the widest bare sector a tied-back head leaves
+/// (`tests/hair.rs`) spread wider over 48 hair seeds, a standard deviation of
+/// 0.63 mean card spacings against 0.42 at the same mean, the worst seed 4.34
+/// against 3.33: a falling card is spun at the crown and a rising one is not,
+/// and how the two sets mix there follows the pattern of the rises.
+const RISE_SEQUENCE: Sequence = Sequence::Golden;
+
+/// The even sequence a card's stagger is read from, where its end is not a
+/// tail's (#532): a fringe's, and the front of a tied-back head.
+const STAGGER_SEQUENCE: Sequence = Sequence::Golden;
+
+/// The even sequence a tail's card reads its stagger from: not the rise's.
+///
+/// **Read off the rise's sequence, a tail's card had its stagger decided by
+/// whether it rose** (#532's critic): two lanes stepped by one ratio differ by
+/// a constant, so on a back of 28 seats the risers' staggers filled one band of
+/// 0.4, no riser started low or high in its [`RISE_STAGGER`], and the fallen
+/// cards' tails ended in the band left over. See [`Sequence`].
+const TAIL_STAGGER_SEQUENCE: Sequence = Sequence::Binary;
 
 /// How far the tail's cards are turned about the tail, the furthest of them,
 /// in radians (#342).
@@ -1098,13 +1150,19 @@ struct Sheet {
     /// The measured head this lock is draped over, and where hair may grow on it.
     ///
     /// Cloned rather than borrowed because a [`Shape`] outlives the call that
-    /// built it. The pipeline had already measured all of it.
+    /// built it. The pipeline had already measured all of it. Shared, so the
+    /// copy of the sheet each seated card is asked through costs a count and
+    /// not a head (#532).
     ///
     /// **The mask is in here because the card has to know where the hairline is**
     ///: the scalp is where a card LIES, and the hairline is where it stops
     /// lying and starts hanging. A style that guessed that from a height would
     /// hang a fringe off the middle of a forehead.
-    regions: Follicles,
+    regions: Arc<Follicles>,
+    /// The seat of the one card this sheet is being asked about, if it was
+    /// grown through `Growth::grow`: where its salts and its role come from
+    /// (#532). `None` on the style itself, which draws from the root.
+    seat: Option<Seat>,
     /// How far the lock hangs PAST the head at the back, in metres.
     reach: f32,
     /// What share of that it travels at the front.
@@ -1210,10 +1268,18 @@ impl Sheet {
     /// Whether this card rises to the knot from the nape rather than falling
     /// to it from the crown: see [`Self::risen`].
     ///
-    /// **Chosen by the card's own salt, in proportion to how much of its
-    /// meridian's scalp is under the knot**, and not by where its root sits:
-    /// a root is seated anywhere down its sector, so under a knot at the
-    /// middle of the head few roots were below it and the nape stayed bare.
+    /// **Chosen in proportion to how much of its meridian's scalp is under
+    /// the knot**, and not by where its root sits: a root is seated anywhere
+    /// down its sector, so under a knot at the middle of the head few roots
+    /// were below it and the nape stayed bare.
+    ///
+    /// **And spread evenly over the back, not flipped card by card** (#532).
+    /// A coin per card left runs of risen and of fallen cards among the seven
+    /// or eight at the back, and a run of three that fell left the scalp
+    /// between the knot and the nape bare beside it: past 7% behind the
+    /// temples at some tail on 46 of 48 seeds. Drawn from the seats' even
+    /// sequence ([`RISE_SEAM`], [`RISE_SEQUENCE`]), the risen cards alternate
+    /// with the fallen in the share the knot asks for.
     fn rises(&self, root: &Root) -> bool {
         let Some(knot) = self.knot else {
             return false;
@@ -1222,10 +1288,10 @@ impl Sheet {
         if from.abs() < RISE_FROM || !self.tailed(root) {
             return false;
         }
-        let low = self.nape(from, Self::edge(root), knot);
+        let low = self.nape(from, self.edge(root), knot);
         let (_, crown) = self.regions.skull().throat_and_crown();
         let under = ((knot.y - low) / (crown - low).max(f32::EPSILON)).clamp(0.0, 1.0);
-        Self::salt(root, 3) < under * RISE
+        self.even(root, RISE_LANE, RISE_SEAM, RISE_SEQUENCE) < under * RISE
     }
 
     /// How high the nape's hairline is under the knot down one meridian: where
@@ -1260,10 +1326,10 @@ impl Sheet {
         let back = std::f32::consts::PI * if from < 0.0 { -1.0 } else { 1.0 };
         let skull = self.regions.skull();
         // From where the mask gives out under the knot, each card a little
-        // above it by its own salt: cards that all start on the hairline
+        // above it by its own stagger: cards that all start on the hairline
         // draw it as a hem.
-        let low = self.nape(from, Self::edge(root), knot);
-        let low = (low + RISE_STAGGER * Self::salt(root, 0)).min(knot.y);
+        let low = self.nape(from, self.edge(root), knot);
+        let low = (low + RISE_STAGGER * self.stagger(root)).min(knot.y);
         let mut points: Vec<Vec3> = (0..=RISE_STEPS)
             .map(|step| {
                 let share = step as f32 / RISE_STEPS as f32;
@@ -1335,7 +1401,7 @@ impl Sheet {
         // from it, or lies to the hairline and stops; see [`Self::pulled`].
         if self.knot.is_some() {
             let from = Self::azimuth(root);
-            let spread = STAGGER_LEAST * (Self::salt(root, 0) - 0.5);
+            let spread = STAGGER_LEAST * (self.stagger(root) - 0.5);
             return if Self::pulled(from) >= 0.5 {
                 self.reach + spread
             } else {
@@ -1349,7 +1415,7 @@ impl Sheet {
         let hang = self.reach * share * (1.0 + (self.behind - 1.0) * back);
         // Staggered card by card, so the tips do not draw a contour.
         let spread = (hang * STAGGER).max(STAGGER_LEAST);
-        let reached = (hang + spread * (Self::salt(root, 0) - 0.5)).max(0.0);
+        let reached = (hang + spread * (self.stagger(root) - 0.5)).max(0.0);
         let Some(left) = walked.left else {
             return reached;
         };
@@ -1373,7 +1439,7 @@ impl Sheet {
         // went back to ending on one line without it.
         let forehead = (left.y - face.brow).max(0.0) * self.room;
         let spread = (forehead * STAGGER).max(STAGGER_LEAST);
-        let forehead = (forehead + spread * (Self::salt(root, 0) - 0.5)).max(0.0);
+        let forehead = (forehead + spread * (self.stagger(root) - 0.5)).max(0.0);
         reached - (reached - reached.min(forehead)) * over
     }
 
@@ -1498,28 +1564,58 @@ impl Sheet {
 
     /// A number in `0..1` that is this card's own, by lane.
     ///
-    /// **Hashed from the root, not drawn from the stream**: a [`Shape`] is
-    /// asked about a card many times over and has to answer the same each
-    /// time, and the scatter's stream has already moved on. Two cards a
-    /// millimetre apart get unrelated numbers, which is the point — stagger
-    /// that correlated with position would be a wave, not a feathering.
-    fn salt(root: &Root, lane: u32) -> f32 {
-        let mut hash = lane.wrapping_mul(0x9E37_79B9);
-        for part in [root.at.x, root.at.y, root.at.z] {
-            hash ^= part.to_bits();
-            hash = hash.wrapping_mul(0x85EB_CA6B);
-            hash ^= hash >> 13;
+    /// **Keyed, not drawn from the stream**: a [`Shape`] is asked about a card
+    /// many times over and has to answer the same each time, and the
+    /// scatter's stream has already moved on. Two neighbouring cards get
+    /// unrelated numbers, which is the point — stagger that correlated with
+    /// position would be a wave, not a feathering.
+    ///
+    /// **From the card's seat, not from its root's position** (#532). Hashed
+    /// from the root's exact bits, as it was, any change to the skin that
+    /// moved a root by one ulp re-drew every card. A sheet asked without a
+    /// seat falls back to the root, as it always answered.
+    fn salt(&self, root: &Root, lane: u32) -> f32 {
+        match self.seat {
+            Some(seat) => seat.salt(lane),
+            None => super::salt(root, lane),
         }
-        hash = hash.wrapping_mul(0xC2B2_AE35);
-        hash ^= hash >> 16;
-        (hash >> 8) as f32 / (1u32 << 24) as f32
+    }
+
+    /// A number in `0..1` for `lane` that is spread evenly over the cards
+    /// round the head rather than drawn card by card, read from `sequence`
+    /// with its seam `turn` of the way round from the back: see `Seat::even`
+    /// (#532). Without a seat, [`Self::salt`].
+    fn even(&self, root: &Root, lane: u32, turn: f32, sequence: Sequence) -> f32 {
+        match self.seat {
+            Some(seat) => seat.even(lane, turn, sequence),
+            None => self.salt(root, lane),
+        }
+    }
+
+    /// Where in its stagger this card ends: how far past the others its hang
+    /// reaches, and how high above the nape a rising card starts.
+    ///
+    /// **Spread evenly over neighbouring cards** (#532): tips staggered card
+    /// by card bunched by chance, a millimetre either side of one tip holding
+    /// three to nine of a fringe's fifteen. From the seats' even sequence the
+    /// fringe's tips end at heights spread across the stagger, its seam at the
+    /// back of the head, where the cards are longest and their stagger least
+    /// seen. A tail's cards read another sequence than their rise's
+    /// ([`TAIL_STAGGER_SEQUENCE`]).
+    fn stagger(&self, root: &Root) -> f32 {
+        let sequence = if self.tailed(root) {
+            TAIL_STAGGER_SEQUENCE
+        } else {
+            STAGGER_SEQUENCE
+        };
+        self.even(root, STAGGER_LANE, 0.0, sequence)
     }
 
     /// The mask weight below which THIS card has left the scalp.
     ///
     /// [`EDGE`] spread across the middle of the mask's fade, card by card.
-    fn edge(root: &Root) -> f32 {
-        EDGE + (Self::salt(root, 1) - 0.5) * EDGE_SPREAD
+    fn edge(&self, root: &Root) -> f32 {
+        EDGE + (self.salt(root, EDGE_LANE) - 0.5) * EDGE_SPREAD
     }
 
     /// Which way the envelope faces at one height and azimuth, unit length.
@@ -1653,7 +1749,7 @@ impl Sheet {
         // azimuth the lock has reached, which is the same claim measured in the
         // right place.
         let mut crest = top;
-        let edge = Self::edge(root);
+        let edge = self.edge(root);
         // How many stations of tail have hung from the knot, once the lock
         // has reached it.
         let mut tail: Option<usize> = None;
@@ -1935,7 +2031,7 @@ impl Shape for Sheet {
     fn shade_at(&self, root: &Root, along: f32) -> f32 {
         // A lane of its own, so the tone is correlated with neither the length
         // stagger (lane 0) nor where the card leaves the hairline (lane 1).
-        let tone = 1.0 + TONE * (2.0 * Self::salt(root, 2) - 1.0);
+        let tone = 1.0 + TONE * (2.0 * self.salt(root, TONE_LANE) - 1.0);
         // How far past the hairline this station hangs, eased the way the
         // volume and the coil are: lying on the scalp is lying under the cards
         // that cross it, and hanging free is the outside of the mass.
@@ -2138,6 +2234,13 @@ impl Shape for Sheet {
         // A ringlet turns over with its coil: see [`Shape::seamed`].
         SEAMED && self.curl > 0.0
     }
+
+    fn seated(&self, seat: Seat) -> Option<Box<dyn Shape + '_>> {
+        Some(Box::new(Self {
+            seat: Some(seat),
+            ..self.clone()
+        }))
+    }
 }
 
 #[cfg(test)]
@@ -2177,6 +2280,39 @@ mod tests {
             ScalpStyle::TiedBack { tail: 0.6 },
             ScalpStyle::Curly { curl: 0.6 },
         ]
+    }
+
+    #[test]
+    fn a_tail_s_card_does_not_read_its_stagger_off_its_rise() {
+        // **#532's critic.** Whether a tied-back card rises and where in its
+        // stagger it ends were both read off the seats' golden sequence, and
+        // two lanes stepped by one ratio differ by a constant: over a region a
+        // card's stagger less its rise took two values, one either side of the
+        // seam, so the rise decided the stagger. On a back of 28 seats the
+        // risers' staggers filled one band of 0.4: no riser started low or
+        // high in its 12 mm, and the fallen tails ended in the band left over.
+        // Read off two sequences, the difference takes a value per seat.
+        for count in [8usize, 20, 28, 40] {
+            for region in 0..16u64 {
+                let key = region.wrapping_mul(0x9E37_79B9_7F4A_7C15) ^ 0x5EED;
+                let mut apart: Vec<u32> = (0..count)
+                    .map(|index| {
+                        let seat = Seat::new(key, index, count);
+                        let rise = seat.even(RISE_LANE, RISE_SEAM, RISE_SEQUENCE);
+                        let stagger = seat.even(STAGGER_LANE, 0.0, TAIL_STAGGER_SEQUENCE);
+                        ((stagger - rise).rem_euclid(1.0) * 100_000.0).round() as u32
+                    })
+                    .collect();
+                apart.sort_unstable();
+                apart.dedup();
+                assert!(
+                    apart.len() * 2 > count,
+                    "on a region of {count} seats a card's stagger less its rise takes {} \
+                     values: the one is read off the other",
+                    apart.len()
+                );
+            }
+        }
     }
 
     #[test]

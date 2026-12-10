@@ -265,6 +265,39 @@ pub trait Shape {
     fn sculpt(&self) -> Option<crate::hair::shell::face::Sculpt> {
         None
     }
+
+    /// This style keyed to one seated card, if it keys its cards at all:
+    /// plumbing for [`Growth::grow`] (#532).
+    ///
+    /// **A card's own numbers come from its seat, not from its root's
+    /// position.** A style that staggers its cards or deals them roles
+    /// answers with a copy of itself that draws those from the seat - the
+    /// region's key and the card's stratum or sector - so a change to the
+    /// skin that moves a root by a hair does not re-draw the card. Asked
+    /// directly, without a seat, such a style falls back to its root's
+    /// position as before. The default is `None`: the style as it is, which
+    /// is right for every style that draws nothing per card.
+    #[doc(hidden)]
+    fn seated(&self, seat: scatter::Seat) -> Option<Box<dyn Shape + '_>> {
+        let _ = seat;
+        None
+    }
+
+    /// This style fitted to the body it is grown on, if it reads the body at
+    /// all: plumbing for [`Growth::grow`] (#543).
+    ///
+    /// **Asked once a region, with the whole [`Bed`] and the region's own
+    /// seated roots in hand**, before any card is drawn: a style whose
+    /// numbers have to answer to the body rather than to the head alone
+    /// answers with a copy of itself sized to it - a long beard shortened on
+    /// a body whose chest stands where its cards would end. The default is
+    /// `None`: the style as it is, which is right for every style that reads
+    /// nothing below the head.
+    #[doc(hidden)]
+    fn fitted(&self, bed: &Bed, roots: &[(Root, scatter::Seat)]) -> Option<Box<dyn Shape + '_>> {
+        let _ = (bed, roots);
+        None
+    }
 }
 
 /// A small closed solid a style asks for beside its clumps. See [`Shape::lump`].
@@ -583,13 +616,12 @@ pub fn grow_head(bed: &Bed, sowings: &[Sowing], seed: i64, ceiling: usize) -> Gr
 ///
 /// **Every region `far` does not name is grown from the very roots the near
 /// tier grew it from**, so its geometry is the near tier's to the bit - the
-/// owner's decision that a far tier carries the facial cards unchanged. The
-/// roots come off one stream in region order, so a stand-in cannot simply be
-/// sown in its region's place: a scalp shell roots no cards where a crop roots
-/// a hundred, and every region after it would draw from a different point of
-/// the stream. So the stream is advanced over the region exactly as the near
-/// tier's scatter advanced it, at the near tier's own tiered count, and the
-/// stand-in is grown aside from it.
+/// owner's decision that a far tier carries the facial cards unchanged. Each
+/// region's roots are keyed by one number its scatter draws off one stream,
+/// in region order (#532). So the stream is advanced over a stand-in's region
+/// exactly as the near tier's scatter advanced it, and the stand-in is grown
+/// aside from it, on a stream of its own: every region after it draws the
+/// key it drew in the near tier.
 ///
 /// **And a stand-in that would cost MORE triangles than the region it stands
 /// for is not used** (#350, the owner's rule that a far tier is never dearer
@@ -747,7 +779,9 @@ impl Growth {
     /// own shape decides what each becomes. `stream` is drawn from the record's
     /// own seed, so a body grows the same hair every time it is built.
     pub fn grow(&mut self, bed: &Bed, sowing: &Sowing, stream: &mut Pcg64Mcg) {
-        let roots = scatter::roots(
+        // The very roots `scatter::roots` seats, each with the seat its card
+        // is keyed by (#532).
+        let roots = scatter::seats(
             bed,
             sowing.follicle,
             sowing.shape.seating(),
@@ -768,12 +802,19 @@ impl Growth {
             Some(_) => loft::Binding::Under(&lookup),
             None => loft::Binding::Over(self.head as u16),
         };
-        for root in &roots {
+        // Sized to this body first, if the style answers to it (#543), and
+        // keyed to each card's seat from that.
+        let fitted = sowing.shape.fitted(bed, &roots);
+        let style = fitted.as_deref().unwrap_or(sowing.shape);
+        for (root, seat) in &roots {
+            let keyed = style.seated(*seat);
+            let shape = keyed.as_deref().unwrap_or(style);
             if loft::loft_bound(
                 &mut self.mesh,
                 root,
-                sowing.shape,
+                shape,
                 &binding,
+                seat.lane(),
                 sowing.roots,
                 sowing.tips,
             ) > 0
@@ -1426,6 +1467,161 @@ mod tests {
             "the same seed grew two different heads of hair"
         );
         assert_eq!(one.tris(), two.tris(), "and they cost different amounts");
+    }
+
+    #[test]
+    fn a_hair_s_breadth_of_skin_does_not_re_draw_the_cards() {
+        // **#532.** A card's stagger, its role and its strand-mask lane were
+        // hashed from the exact bits of its root's position, and every seat
+        // was drawn from one stream whose draws a rejection more or less
+        // anywhere before it shifted, so any change to the skin re-drew
+        // every card: a guard read on one record reported which build drew
+        // the luckiest layout. Here the whole body is moved a micrometre
+        // against its rig - a change nothing should care about - and every
+        // card of every keyed style must come back where it was: the same
+        // cards, cut from the same lanes, and within a quarter of a
+        // millimetre of where they were. Before, the tied
+        // tail's risers, the bob's fringe tips and the beard's jaw row all
+        // re-drew, millimetres apart.
+        let grounds = bed(0);
+        let mut hair = crate::hair::HairRecord::default();
+        hair.scalp.style = crate::hair::ScalpStyle::TiedBack { tail: 0.8 };
+        hair.brows.style = crate::hair::BrowStyle::Thick;
+        hair.moustache.style = crate::hair::MoustacheStyle::Handlebar { sweep: 0.9 };
+        hair.chin.style = crate::hair::ChinStyle::Braided { twist: 0.5 };
+        hair.flanks.style = crate::hair::FlankStyle::FullConnect { reach: 0.7 };
+        let grow = |body: &PolyMesh, hair: &crate::hair::HairRecord| {
+            let sown: Vec<_> = Follicle::ALL
+                .iter()
+                .filter_map(|follicle| {
+                    Some((*follicle, hair.sowing(*follicle, &grounds.follicles)?))
+                })
+                .collect();
+            let sowings: Vec<Sowing> = sown
+                .iter()
+                .map(|(follicle, sown)| Sowing {
+                    follicle: *follicle,
+                    count: sown.clumps,
+                    shape: sown.shape.as_ref(),
+                    roots: Vec3::from_array(sown.roots),
+                    tips: Vec3::from_array(sown.tips),
+                })
+                .collect();
+            let bed = Bed {
+                body,
+                ..grounds.bed()
+            };
+            grow_head(&bed, &sowings, 7, MAX_TRIANGLES)
+        };
+        let mut moved = grounds.body.clone();
+        for at in &mut moved.positions {
+            *at += Vec3::new(1e-6, -1e-6, 1e-6);
+        }
+        for scalp in [
+            crate::hair::ScalpStyle::TiedBack { tail: 0.8 },
+            crate::hair::ScalpStyle::Bob { fringe: 0.8 },
+        ] {
+            hair.scalp.style = scalp;
+            let (before, after) = (grow(&grounds.body, &hair), grow(&moved, &hair));
+            let clumps = |growth: &Growth| -> Vec<(Follicle, usize)> {
+                growth
+                    .grown
+                    .iter()
+                    .map(|grown| (grown.follicle, grown.clumps))
+                    .collect()
+            };
+            assert_eq!(
+                clumps(&before),
+                clumps(&after),
+                "{scalp:?}: the skin moved a micrometre and the hair grew other cards"
+            );
+            // Card by card, each matched to the card rooted nearest it, then
+            // read at its tip and by its lane: the sampler may spend a
+            // station more or less on a curve that moved a micrometre, and a
+            // seat on the very edge of its region may land or be dropped,
+            // which moves the cards after it in the mesh but re-draws none.
+            // Measured on this body: 4 of 225 cards rooted more than 0.05 mm
+            // from where they were (a surface seat whose stratum's face
+            // changed: a seat by area still shifts where the mask's own
+            // claim on a face moves), and the furthest tip of the rest 0.17
+            // mm. Before #532: every card's numbers re-drawn.
+            let mid =
+                |mesh: &PolyMesh, at: usize| (mesh.positions[at] + mesh.positions[at + 1]) * 0.5;
+            let (one, two) = (cards(&before.mesh), cards(&after.mesh));
+            let (mut unmatched, mut worst, mut lanes) = (0usize, 0.0f32, 0usize);
+            for a in &one {
+                let root = mid(&before.mesh, a.start);
+                let Some(b) = two
+                    .iter()
+                    .filter(|b| mid(&after.mesh, b.start).distance(root) < 5e-5)
+                    .min_by(|x, y| {
+                        mid(&after.mesh, x.start)
+                            .distance(root)
+                            .total_cmp(&mid(&after.mesh, y.start).distance(root))
+                    })
+                else {
+                    unmatched += 1;
+                    continue;
+                };
+                worst =
+                    worst.max(mid(&before.mesh, a.end - 2).distance(mid(&after.mesh, b.end - 2)));
+                if (before.mesh.uvs[a.start].x - after.mesh.uvs[b.start].x).abs() > 1e-5 {
+                    lanes += 1;
+                }
+            }
+            println!(
+                "{scalp:?}: {} cards, {unmatched} unmatched, the furthest tip moved {:.3} mm, \
+                 {lanes} changed lane",
+                one.len(),
+                worst * 1000.0
+            );
+            assert!(
+                unmatched * 50 <= one.len(),
+                "{scalp:?}: the skin moved a micrometre and {unmatched} of {} cards were rooted \
+                 elsewhere",
+                one.len()
+            );
+            assert!(
+                worst < 2.5e-4,
+                "{scalp:?}: the skin moved a micrometre and a card's tip moved {:.2} mm",
+                worst * 1000.0
+            );
+            assert_eq!(
+                lanes, 0,
+                "{scalp:?}: the skin moved a micrometre and {lanes} cards changed lane"
+            );
+        }
+    }
+
+    /// Each card's run of vertices, as `tests/hair.rs` splits them: quads
+    /// `[s, s+1, s+3, s+2]` with `s` stepping by two, anything else passed
+    /// over.
+    fn cards(mesh: &PolyMesh) -> Vec<std::ops::Range<usize>> {
+        let mut cards = Vec::new();
+        let mut start: Option<u32> = None;
+        let mut last = 0u32;
+        for face in &mesh.faces {
+            let card = face.len() == 4
+                && face[1] == face[0] + 1
+                && face[2] == face[0] + 3
+                && face[3] == face[0] + 2;
+            if !card {
+                continue;
+            }
+            match start {
+                None => start = Some(face[0]),
+                Some(_) if face[0] == last + 2 => {}
+                Some(begun) => {
+                    cards.push(begun as usize..(last + 4) as usize);
+                    start = Some(face[0]);
+                }
+            }
+            last = face[0];
+        }
+        if let Some(begun) = start {
+            cards.push(begun as usize..(last + 4) as usize);
+        }
+        cards
     }
 
     #[test]

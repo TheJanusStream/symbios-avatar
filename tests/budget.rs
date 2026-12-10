@@ -1072,15 +1072,16 @@ impl Head {
     /// style picked at one droop and its droop picked after would miss the
     /// dearest by 17 per cent. **Each pick is exact for its region given the
     /// ones before it**, for the reason [`Head::region`] is exact: a region's cost reaches
-    /// back only through the root stream, and the stream is advanced by the
-    /// earlier regions' COUNTS, so no later pick can move an earlier region's
-    /// cost. `the_dearest_hair_is_derived_on_the_head_it_is_argued_for` holds
-    /// that.
+    /// back only through the root stream, and the stream is advanced by one
+    /// number for each region sown before it, whatever its count (#532), so
+    /// no later pick can move an earlier region's cost.
+    /// `the_dearest_hair_is_derived_on_the_head_it_is_argued_for` holds that.
     ///
-    /// **It is not the global maximum of the sum, and nothing here needs it
-    /// to be.** A style dearer by 44 triangles can root a count that moves
-    /// every later region's stream and take 88 off them (seed 28 as rolled).
-    /// What the budget needs from this record is narrower - that the dearest
+    /// **It is not shown to be the global maximum of the sum, and nothing
+    /// here needs it to be.** Before #532 a style dearer by 44 triangles could
+    /// root a count that moved every later region's stream and take 88 off
+    /// them (seed 28 as rolled); a count no longer moves the stream, only
+    /// whether a region is sown at all. What the budget needs from this record is narrower - that the dearest
     /// hair on the dearest head asks for more than the hair ceiling, and that
     /// the tier holds it there - and the product test,
     /// `the_budget_holds_for_the_dearest_hair_on_the_dearest_head`, asks it

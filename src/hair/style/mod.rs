@@ -254,12 +254,16 @@ pub(super) const SCULPTED_PAINT: f32 = 1.0;
 /// card.
 const FULL: [usize; 5] = [104, 40, 78, 84, 116];
 
-/// A number in `[0, 1)` drawn from where one root sits, one per `lane`.
+/// A number in `[0, 1)` drawn from where one root sits, one per `lane`: what
+/// a card asked about without a seat draws (#532).
 ///
 /// **So a style can give a share of its roots a role without a second
-/// stream** (#344). A root's position is fixed by the record's own seed, so the
-/// same root draws the same number on every build, and two lanes of one root
-/// are independent. The same hash the scalp's cards draw their salt from.
+/// stream** (#344), and two lanes of one root are independent. It was the only
+/// draw, on the premise that a root's position is fixed by the record's own
+/// seed; it is fixed only while the skin is, and a root moved by one ulp drew
+/// new numbers in every lane. A card grown by `Growth::grow` draws from its
+/// seat instead (`scatter::Seat`), and this is the fallback for a style asked
+/// directly, as it always answered.
 pub(super) fn salt(root: &super::clump::Root, lane: u32) -> f32 {
     let mut hash = lane.wrapping_mul(0x9E37_79B9);
     for part in [root.at.x, root.at.y, root.at.z] {
