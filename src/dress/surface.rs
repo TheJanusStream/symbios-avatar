@@ -56,9 +56,8 @@ pub const WIRE_SCALE: f64 = 10_000.0;
 /// record does not say.
 ///
 /// A 25 cm tile, so a woven fabric's default two dozen threads come out about
-/// a centimetre apart — coarse for cloth, and about as fine as the cloth
-/// atlas resolves: it carries one texel every five millimetres or so
-/// (`dress::cloth::side`), two to a thread.
+/// a centimetre apart: coarse for cloth, and about as fine as the cloth
+/// atlas resolves.
 ///
 /// Provenance: **derived** from that density; not yet judged by render.
 pub const DEFAULT_SCALE: f32 = 4.0;

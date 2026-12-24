@@ -1,14 +1,9 @@
 //! From a record to something a renderer can draw.
 //!
-//! Every other module here builds one thing well: a cage, a rig, a head of hair,
-//! a pair of trousers. [`Avatar::build`] is the recipe that puts them in the
-//! right order and hands back geometry, a texture, a skeleton and a bill.
-//!
-//! It exists because the recipe is long — a couple of dozen calls whose order
-//! matters — and a long recipe living in an example is a second implementation of the
-//! crate. Two of them already existed here and had drifted apart: one dressed a
-//! quadruped in a fringe and a pair of sleeves, because the rule about which
-//! bodies wear clothes was written in the other one.
+//! Every other module here builds one thing well: a cage, a rig, a coat, a
+//! pair of wings. [`Avatar::build`] is the recipe that puts them in the right
+//! order and hands back geometry, a texture, a skeleton and a bill. A person is
+//! built by `human` instead, from a measured figure, and handed back the same way.
 //!
 //! ## What comes out
 //!
@@ -38,32 +33,24 @@
 //!
 //! ## One atlas, whole avatar
 //!
-//! Attached parts — a nose, an ear, a hand — are not part of the body mesh and
-//! so are not part of its unwrap. They are nonetheless most of what a face is
-//! judged on, so they are given regions of the **same** atlas: their sizes are
-//! requested before the body is unwrapped, packed alongside its charts, and
+//! A person's figure comes with its own charts. A beast's or a bird's body is
+//! unwrapped here, and its attached parts — an ear, a jaw, a lid, a toe — are not
+//! part of that mesh. They are given regions of the **same** atlas: their sizes
+//! are requested before the body is unwrapped, packed alongside its charts, and
 //! rasterised into the same geometry buffer. By the time the painter runs there
-//! is no difference between a nose and the cheek beside it, which is what lets
-//! one complexion - or one coat (#368) - cover an avatar.
-//!
-//! One thing is still degenerate: eyelids. They are built after the atlas is
-//! packed — a blink is a pose on the four lid joints, and the lid
-//! surface rides in the skin's own draw — so nothing reserves a region for
-//! them. A lid samples one texel of the face's chart, which at a lid's size is
-//! all it needs.
+//! is no difference between an ear and the skull beside it, which is what lets
+//! one coat (#368) cover an avatar.
 
 use glam::{Mat4, Vec2, Vec3};
 use symbios_texture::generator::TextureMap;
 
 use crate::anim::Pose;
 use crate::cage::CageConfig;
-use crate::dress::Outfit;
-use crate::extremity::Extremities;
-use crate::face::{self, Canon, Eyes, Features, Skull};
-
-use crate::hair::{Growth, HairRecord};
+use crate::extremity::Attached;
+use crate::face::{self, Eyes};
+use crate::hair::HairRecord;
 use crate::mesh::PolyMesh;
-use crate::plan::Zone;
+use crate::plan::{Archetype, HumanoidParams, Zone};
 use crate::record::AvatarRecord;
 use crate::rig::{Rig, SkinConfig, SkinWeights, Surface, skin};
 use crate::texture;
@@ -95,7 +82,18 @@ pub enum MeshKind {
     Cloth,
     /// Eyeballs, which are the one glossy thing on a body.
     Eye,
+    /// What a person wears that no body grows (#573): horns, wings, machines.
+    /// Vertex colours are the colour, and its texture coordinates name a
+    /// swatch of [`Avatar::finish`]: how rough, how metallic, how bright.
+    /// Drawn from both sides.
+    Extra,
+    /// The same, where light passes through: a fairy's wing, a visor. Drawn
+    /// blended over what stands behind it, at [`VEIL_COVER`].
+    Veil,
 }
+
+/// How much of what lies behind it a [`MeshKind::Veil`] covers.
+pub const VEIL_COVER: f32 = 0.55;
 
 crate::tolerant::tolerant_unit!(
     #[cfg(feature = "serde-avatar")]
@@ -104,6 +102,8 @@ crate::tolerant::tolerant_unit!(
         Hair => "Hair",
         Cloth => "Cloth",
         Eye => "Eye",
+        Extra => "Extra",
+        Veil => "Veil",
     }
 );
 
@@ -116,6 +116,8 @@ impl MeshKind {
             Self::Hair => "hair",
             Self::Cloth => "cloth",
             Self::Eye => "eye",
+            Self::Extra => "extra",
+            Self::Veil => "veil",
         }
     }
 }
@@ -162,8 +164,6 @@ pub struct AvatarConfig {
     pub uv: UvConfig,
     /// Side of the square skin atlas, in texels.
     pub atlas: u32,
-    /// The plane the body stands on.
-    pub ground: f32,
     /// Hair parameters replacing the record's, for walking the axes by eye.
     pub hair: Option<HairRecord>,
     /// Complexion replacing the record's, for the same reason. Named apart from
@@ -189,6 +189,9 @@ pub struct AvatarConfig {
     /// moves nothing an owner sees. Off, the build does no extra work and is
     /// what it always was; on, the near tier is the same bytes either way.
     pub far_hair: bool,
+    /// A hat the record knows nothing of, worn on the finished body: a person's
+    /// hair is grown to lie flat under it.
+    pub hat: Option<crate::Hat>,
 }
 
 impl Default for AvatarConfig {
@@ -199,11 +202,11 @@ impl Default for AvatarConfig {
             skin: SkinConfig::default(),
             uv: UvConfig::default(),
             atlas: 1024,
-            ground: 0.0,
             hair: None,
             complexion: None,
             dressed: true,
             far_hair: false,
+            hat: None,
         }
     }
 }
@@ -235,9 +238,6 @@ pub struct Parts {
     pub surface: Surface,
     /// Its eyes, if it has a head.
     pub eyes: Option<Eyes>,
-    /// Its face, if it is the kind of body that wears one.
-    #[cfg_attr(feature = "serde-avatar", serde(skip))]
-    pub features: Option<Features>,
     /// What a beast's head wears (#367): its ears, its jaw and its tongue,
     /// on the head its plan declared.
     #[cfg_attr(feature = "serde-avatar", serde(skip))]
@@ -255,32 +255,13 @@ pub struct Parts {
     /// beast's palate, which its shut jaw hides (#367).
     #[cfg_attr(feature = "serde-avatar", serde(skip))]
     pub tint: Vec<Vec3>,
-    /// Its hair, grown in its head joint's own space.
-    #[cfg_attr(feature = "serde-avatar", serde(skip))]
-    pub hair: Option<Growth>,
-    /// Its far tier's hair, if [`AvatarConfig::far_hair`] asked for one: the
-    /// same head of hair with the scalp drawn as its helmet twin on the far
-    /// grid, and every other region's cards unchanged (#350). A scalp whose own
-    /// cards cost fewer triangles than that stand-in keeps them - see
-    /// [`crate::hair::clump::grow_tiers`].
-    #[cfg_attr(feature = "serde-avatar", serde(skip))]
-    pub far_hair: Option<Growth>,
     /// Its fur, if it is a beast that grows any (#369): in body space, drawn
     /// in the hair's draw.
     #[cfg_attr(feature = "serde-avatar", serde(skip))]
     pub fur: Option<crate::hair::fur::FurGrowth>,
-    /// Its hands and feet.
+    /// A winged body's drawn toes (#422), a part a foot.
     #[cfg_attr(feature = "serde-avatar", serde(skip))]
-    pub extremities: Extremities,
-    /// What it is wearing.
-    #[cfg_attr(feature = "serde-avatar", serde(skip))]
-    pub outfit: Outfit,
-    /// Whether this body's limbs that bear no weight end in hands: its plan's
-    /// [`crate::Anatomy::hands`] (#365).
-    pub handed: bool,
-    /// The openable mouth's seam and pocket vertices, if one was cut.
-    #[cfg_attr(feature = "serde-avatar", serde(skip))]
-    pub mouth: Option<face::Mouth>,
+    pub feet: Vec<Attached>,
     /// A winged body's wings (#421): its membranes and a bat's digits, drawn
     /// with the skin, and its flight feathers and tail fan, drawn with the
     /// hair, at the fold. What spreads them is on the rig
@@ -325,22 +306,6 @@ const SPREAD_CLEAR: [f32; 2] = [0.5, 1.0];
 /// the eye or in its socket.
 const EYE_MARGIN: f32 = 0.15;
 
-/// How far back toward where the cage first laid it a person's groin skin is
-/// bound, at most, in metres (#281): the hip pass's push on the surface, up to
-/// this.
-///
-/// **Measured, not argued**, by `the_crotch_stays_a_solid_in_motion`'s
-/// crossings over eight clips and eleven bodies. Bound where the push leaves
-/// it, a sprint, a kneel, a crouch and a sit all crossed more than before the
-/// push on some body; bound all the way back, a cross-legged sit on the heavy
-/// masculine corner crossed 1560 times against 1264 with no push at all. 10,
-/// 15 and 20 mm all sit between, and 15 is the one that leaves no clip on any
-/// of the eleven bodies more than one crossing a frame above that baseline.
-/// A length rather than a share of the push because the push grows with the
-/// body (up to 66 mm on the surface of the heaviest corner) and it is the
-/// heaviest bodies, bound back furthest, that crossed.
-const GROIN_BOUND_BACK: f32 = 0.015;
-
 /// A beast's fur ready to draw (#369): in body space already, and shaded by its own
 /// faces as the hair's draw is, unless it has a mane, whose solid carries the
 /// normals it is shaded by (#407). The near tier's and the far tier's alike.
@@ -380,22 +345,28 @@ pub struct Avatar {
     pub skin: TextureMap,
     /// The painted cloth atlas, if the outfit wears a texture (#357).
     ///
-    /// Laid out like [`Self::skin`] — the [`MeshKind::Cloth`] mesh carries the
-    /// same atlas coordinates the skin under it does — at
-    /// [`crate::dress::cloth::side`] of its size. When it is `Some`, the cloth
-    /// mesh's vertex colours are white and this carries every garment's
-    /// colour, relief and finish; when it is `None`, the vertex colours carry
-    /// the colours and the cloth is plain, as it always was. A renderer binds
-    /// it to the cloth material the way it binds the skin atlas to the skin's.
-    ///
-    /// **It carries its mip chain**, appended after the base level, where the
-    /// skin's atlas carries none: see [`crate::dress::cloth::paint`]. A
-    /// renderer that reads only the base level reads it unchanged.
+    /// The [`MeshKind::Cloth`] mesh carries its coordinates, and its vertex
+    /// colours are white: this carries every garment's colour, relief and
+    /// finish. A renderer binds it to the cloth material the way it binds the
+    /// skin atlas to the skin's. Of its own size, no larger than the skin's.
     #[cfg_attr(
         feature = "serde-avatar",
         serde(default, with = "crate::texture::atlas_serde::optional")
     )]
     pub cloth: Option<TextureMap>,
+    /// The finishes [`MeshKind::Extra`] and [`MeshKind::Veil`] read by their
+    /// texture coordinates: a small sheet of flat swatches, white in colour,
+    /// with roughness, metal and the light each gives off. `None` on a body
+    /// that wears neither.
+    #[cfg_attr(
+        feature = "serde-avatar",
+        serde(
+            default,
+            with = "crate::texture::atlas_serde::optional",
+            skip_serializing_if = "Option::is_none"
+        )
+    )]
+    pub finish: Option<TextureMap>,
     /// What it all costs.
     ///
     /// The NEAR tier: what [`Self::drawn`] hands back, which is what is drawn
@@ -409,13 +380,8 @@ pub struct Avatar {
     /// consumer that does not know about tiers, and counts as a fifth draw.
     /// Here, a consumer that knows spawns it with the hair material it already
     /// has and swaps the two by distance; one that does not draws exactly what
-    /// it always drew. Placed and bound as the near hair is: the scalp's solid
-    /// rigidly to the head, every facial card as the skin it grew out of.
-    ///
-    /// **Never dearer than the hair it replaces**, in triangles or vertices, on
-    /// every catalogue corner (`tests/budget.rs` holds it): the scalp's stand-in
-    /// is on the far grid ([`crate::hair::shell::FAR_COLUMNS`]) and a region
-    /// cheaper than its stand-in keeps its cards.
+    /// it always drew. Placed and bound as the near hair is, and never dearer
+    /// than the hair it replaces (`tests/budget.rs` holds it).
     ///
     /// **A beast's is its whole fur** (#407), which is the whole of its hair's
     /// draw: every zone's cards as the near tier grows them, and the mane's solid on
@@ -442,7 +408,7 @@ impl Avatar {
     ///
     /// **Most of a beast's build is painting**: 535 ms on the default atlas against 70
     /// here, measured, and the suite's slowest tests sweep beasts for their fur's
-    /// shape and never look at a texel. A person's gains less, 1117 ms against 868.
+    /// shape and never look at a texel. So is a person's, 225 ms against 48.
     #[must_use]
     pub fn build_for_shape(record: &AvatarRecord) -> Option<Self> {
         Self::build_with(
@@ -456,23 +422,14 @@ impl Avatar {
 
     /// Builds an avatar from a record.
     ///
-    /// The order is the whole point of this function. The body is shaped before
+    /// A person is built from a measured figure, posed and shaped by the record's sliders;
+    /// a record whose plan this build does not know gets a person too, as the
+    /// honest stand-in. Every other body is grown from the cage its plan declares,
+    /// and there the order is the whole point: the body is shaped before
     /// anything is bound, charted or fitted to it, because everything after that
     /// measures the surface rather than the plan; and the parts are grown before
     /// they are merged, because merging is what loses the ability to ask a part
     /// a question.
-    ///
-    /// **Which bodies wear a human face, human hair and human clothes** is
-    /// decided here, once, rather than by whoever is drawing - and by the
-    /// anatomy the body's plan declares ([`crate::Anatomy`], #365), not by how
-    /// many feet it stands on, which is what this asked until then. A face, its
-    /// mouth, its features and a scalp's hair go on a human head; clothes go on
-    /// a human trunk; a limb that bears no weight ends in a hand where the plan
-    /// gives hands. A quadruped declares none of them, because a fringe hanging
-    /// off a muzzle over a pair of sleeved front legs is a costume rather than a
-    /// creature - creatures want fur, a muzzle and a harness of their own, which
-    /// the creature work brings (#364). A plan nobody has written yet says what
-    /// it is rather than being guessed at from its legs.
     ///
     /// # Errors
     ///
@@ -481,129 +438,28 @@ impl Avatar {
     /// produced it is the thing to look at.
     #[must_use]
     pub fn build_with(record: &AvatarRecord, config: &AvatarConfig) -> Option<Self> {
-        let skeleton = record.skeleton();
-        // The head reads the frame axis from here on (#166). Derived at the
-        // top of the build rather than inside `build_body`, because a caller
-        // holding a skeleton and no record — every test and probe in this crate
-        // — is entitled to the neutral head without inventing composites.
-        let traits = face::HeadTraits::of(&record.composites);
-        // The trunk's own read of the same axes, `HeadTraits`'s sibling, with
-        // the record's own chest axes as offsets on top — `FaceParams::on`'s
-        // shape and for its reason: everything downstream has to agree about
-        // one chest. A plan that is not a humanoid has no chest axes and takes
-        // the composites' answer unchanged, which is the refusal and needs no
-        // special path.
-        let chest_traits =
-            crate::torso::ChestTraits::of(&record.composites).on(match &record.archetype {
-                crate::plan::Archetype::Humanoid(params) => crate::torso::ChestAxes {
-                    volume: params.chest_volume,
-                    projection: params.chest_projection,
-                    lift: params.chest_lift,
-                    spacing: params.chest_spacing,
-                    fullness: params.chest_fullness,
-                },
-                _ => crate::torso::ChestAxes::default(),
-            });
-        // The record's face axes are offsets on what the frame axis already
-        // derives, so everything downstream reads this and not `record.face` —
-        // the carve, the mouth cut and the built features all have to agree
-        // about one mouth. See `FaceParams::on`.
-        let face_params = record.face.on(&traits);
-        let (mut body, pushed, subdivided) =
-            crate::build_body_pushed(&skeleton, &config.cage, config.subdivisions, &traits).ok()?;
-        let mut rig = Rig::from_skeleton(&skeleton).ok()?;
-        // A swelled chest earns its own refinement pass, here because the
-        // chest's traits are this function's and `build_body` knows only the
-        // head's — and before `Skull::measure`, so nothing has read the
-        // surface yet (#311).
-        body = crate::torso::refine_lobe(&body, &rig, &chest_traits);
-
-        // The face is carved into the body's own surface, so it has to happen
-        // before ANY of what follows: skin weights, texture charts, the garment
-        // cut and every attached part are all fitted to the mesh in hand, and a
-        // nose that appears afterwards is a nose none of them knows about (#59).
-        //
-        // **Measure, carve, then seat**, and that order is the fix for the eyes
-        // (#76). It used to be place-then-carve, because the carve read the eye
-        // line, the pupil spacing and the proportion unit out of a built `Eyes`
-        // — so an eye could not be placed against the face it belonged in
-        // without a cycle. None of those three needs a globe: they are the
-        // measured skull's, and `Canon` is where they live now. Which leaves the
-        // eye free to be seated last, against the orbit-carved surface it will
-        // actually be seen against. `half_width` at the eye line and `chin` are
-        // bit-identical before and after the carve on every body measured, so
-        // reading the canon from the uncarved head costs nothing.
-        // The skull is kept rather than consumed: the follicle regions are cut
-        // from it too, and a measurement is not free - 4.4 ms of the default
-        // body's 556 ms geometry build (atlas 32), 5.2 of the budget sweep's
-        // dear corner's 956, measured 2026-11-21 after #89 took them down from
-        // 14.2 and 21.9. It was 61% of a geometry build when that build was
-        // 54 ms; the hair and the body now dwarf it, but a third call would
-        // still be a call for nothing.
-        //
-        // **A beast's head is not measured at all** (#367): its eyes are
-        // seated with its skull, which its plan declared, and nothing else
-        // that reads a canon - the carve, the mouth, the features, the hair -
-        // is built on a head that is not a person's (#365).
-        let skull = rig
-            .anatomy
-            .human_head()
-            .then(|| Skull::measure(&body, &rig))
-            .flatten();
-        let canon = skull
-            .as_ref()
-            .map(|skull| Canon::measure(&rig, skull, &record.eyes));
-        if let Some(canon) = &canon {
-            face::carve_face(&mut body, &rig, canon, &face_params);
+        match &record.archetype {
+            Archetype::Humanoid(params) => return crate::human::build(record, params, config),
+            Archetype::Unknown { .. } => {
+                return crate::human::build(record, &HumanoidParams::default(), config);
+            }
+            Archetype::Quadruped(_) | Archetype::Winged(_) => {}
         }
-        // The chest, on the same rule as the face and for the same reason: it
-        // is a displacement of the body's own surface, so everything that
-        // fits itself to that surface has to run after it (#272). Independent
-        // of the face's canon — a body with no head still has a chest — so it
-        // is outside the `canon` block rather than inside it.
-        //
-        // **The wall is remembered before the carve, and the skin is BOUND to
-        // the wall** (#313). A breast is chest-wall skin displaced outward,
-        // and it has to move with the wall it came off; bound where it
-        // stands, a large lobe's crest sits two hundred millimetres from the
-        // chest bone and one hundred from the upper arm's, so the falloff
-        // handed it to the arm — vertex by vertex, wherever the two pulls
-        // crossed — and the first pose that lowered the arms shredded the
-        // lobe. The carve moves positions and adds no vertices, and the cut
-        // below only appends, so the snapshot maps onto the bound mesh by
-        // index; every other fitting (charts, the garment cut, the eyes)
-        // still reads the carved surface, as it must.
-        let wall = body.positions.clone();
-        crate::torso::carve_chest(&mut body, &rig, &chest_traits);
-        crate::torso::carve_taper(&mut body, &rig, &chest_traits);
-        // The mouth is cut AFTER the carve — the parting follows the carved
-        // groove — and before anything measures, binds or charts the surface,
-        // so the pocket is simply more body to all of them (#154). A rig with
-        // no jaw markers gets no cut and no change, and nor does a head its plan
-        // does not call human (#365): the slit is cut along a human canon's
-        // mouth line, and a beast's jaw will be its own.
-        let mouth = canon
-            .as_ref()
-            .filter(|_| rig.anatomy.human_head())
-            .and_then(|canon| face::mouth::open(&mut body, &rig, canon, &face_params));
-        let body = body;
-        // A beast's eyes and ears are seated on the head its plan declared
-        // (#367), framed on the cranium's joint.
+        let skeleton = record.skeleton();
+        let body = crate::build_body(&skeleton, &config.cage, config.subdivisions).ok()?;
+        let mut rig = Rig::from_skeleton(&skeleton).ok()?;
+
+        // The eyes, the ears and the jaw are seated on the head the plan
+        // declared (#367), framed on the cranium's joint.
         let crown = skeleton
             .beast_head
             .as_ref()
             .and_then(|head| Some((head, cranium(&rig, head)?)));
-        let mut eyes = match crown {
-            Some((head, joint)) => Some(Eyes::seat(&rig, joint, head, &record.eyes)),
-            None => canon
-                .as_ref()
-                .map(|canon| Eyes::build(&rig, &body, canon, &record.eyes)),
-        };
+        let mut eyes = crown.map(|(head, joint)| Eyes::seat(&rig, joint, head, &record.eyes));
         // A bird's eyes barely turn and its head does the looking (#424): an
         // owl's least, by its disc, and a cross's by its bird share. A bat's
         // and a glider's are a beast's, and carry none.
-        if let (Some(eyes), crate::plan::Archetype::Winged(params)) = (&mut eyes, &record.archetype)
-        {
+        if let (Some(eyes), Archetype::Winged(params)) = (&mut eyes, &record.archetype) {
             let bird = crate::wing::Kinship::of(params).bird;
             if bird > 0.0 {
                 let disc = (1.0 + params.facial_disc).clamp(0.0, 1.0);
@@ -613,149 +469,7 @@ impl Avatar {
         let mut beast =
             crown.map(|(head, joint)| face::beast::BeastFace::build(&rig, joint, head, &body));
 
-        // The corner field reads this body's own slit (#498): its bands are
-        // authored on the default's commissure, and the mouth-width axis puts
-        // a commissure anywhere from 0.54 to 1.65 times as far out.
-        let corner_scale = skin::corner_scale(mouth.as_ref().and_then(|mouth| {
-            let head = rig.in_zone(Zone::Head).first().copied()?;
-            Some(mouth.weld_side(&body.positions, rig.joints[head].position))
-        }));
-        let mut weights = {
-            let mut on_the_wall = body.clone();
-            on_the_wall.positions[..wall.len()].copy_from_slice(&wall);
-            // **And the groin is bound back toward where the cage first laid
-            // it** (#281), by the hip pass's push, up to `GROIN_BOUND_BACK`.
-            // The pass carries the inner wall of each groin out along the hip
-            // socket's axis, into the thigh's reach: bound where it stands,
-            // its share went from about half thigh to nine tenths (seed 9,
-            // 0.46 to 0.87), and a raised knee swung that skin through the
-            // belly - the sliver at the inner groin in a sprint, the slit in
-            // a kneel. Bound all the way back, a deep cross-legged sit went
-            // the other way: the most-pushed skin (50 mm on the heavy
-            // masculine corner) came back nine tenths the pelvis's, and the
-            // thigh turning out swept through it. Which side of the body a
-            // vertex is ON is still read where it stands: on the narrowest
-            // hips the groin's skin started across the midline, and read
-            // there it would have been bound to the other leg.
-            let sides = on_the_wall.positions[..pushed.len()].to_vec();
-            for (at, push) in on_the_wall.positions.iter_mut().zip(&pushed) {
-                *at -= push.clamp_length_max(GROIN_BOUND_BACK);
-            }
-            skin::bind_sided(&on_the_wall, &sides, &rig, &config.skin, corner_scale)
-        };
-        // The seam's own vertices leave the field's blend: the parting's two
-        // edges are coincident at rest, so the field hands them identical
-        // weights and they would never part. The upper edge and the pocket's
-        // roof are the skull's outright; the lower edge and the floor are the
-        // jaw's; the welds keep their blend, which is what lets a mouth corner
-        // stretch (#154).
-        if let Some(mouth) = &mouth {
-            let jaw = skin::jaw_pivot(&rig);
-            let head = rig.in_zone(Zone::Head).first().copied();
-            if let (Some(pivot), Some(head)) = (jaw, head) {
-                let solely = |joint: usize| {
-                    let mut held = [crate::rig::Influence::default(); crate::rig::MAX_INFLUENCES];
-                    held[0] = crate::rig::Influence {
-                        joint: joint as u16,
-                        weight: 1.0,
-                    };
-                    held
-                };
-                // The slit's outer edges give the mouth CORNERS back their
-                // share (#216). This overwrite runs after `skin::bind`, so
-                // without it the corner field would be wiped exactly at the
-                // lip's free edge — the patch around the seam would smile
-                // while the seam stayed, which is a tear. Blended, the two
-                // edges still differ (head against jaw, so the mouth still
-                // parts) and both converge to corner-held at the commissure,
-                // so a smile carries the seam's endpoint as one thing. The
-                // pocket — teeth, roof, floor — stays solely held: a corner
-                // field that caught interior vertices would make the teeth
-                // smile, and nothing about a tooth does.
-                let corners = crate::rig::skin::mouth_corners(&rig);
-                let held_with_corner = |base: usize, position: Vec3| {
-                    let mut held = solely(base);
-                    if let Some((share, corner)) = corners
-                        .iter()
-                        .map(|&corner| {
-                            (
-                                crate::rig::skin::corner_hold_at(
-                                    &rig,
-                                    corner,
-                                    position,
-                                    corner_scale,
-                                ),
-                                corner.0,
-                            )
-                        })
-                        .max_by(|a, b| a.0.total_cmp(&b.0))
-                        .filter(|&(share, _)| share > 0.0)
-                    {
-                        held[0].weight = 1.0 - share;
-                        held[1] = crate::rig::Influence {
-                            joint: corner as u16,
-                            weight: share,
-                        };
-                    }
-                    held
-                };
-                for &vertex in mouth.upper.iter().chain(&mouth.overlip) {
-                    weights.vertices[vertex as usize] =
-                        held_with_corner(head, body.positions[vertex as usize]);
-                }
-                for &vertex in mouth.roof.iter().chain(&mouth.teeth) {
-                    weights.vertices[vertex as usize] = solely(head);
-                }
-                // **The lower lip lets go of the jaw toward the welds** (#498).
-                // What the corner leaves is split between jaw and skull: the
-                // jaw's part is the field's own wherever the field already
-                // gives it, and all of it wherever `mouth::parting` does - all
-                // across the middle of the slit, easing to none at the weld,
-                // which keeps the field's blend. Jaw-held outright to the
-                // weld's neighbour (#154 until #498), the opening's edge stood
-                // 5 mm open one cell from a weld that does not move, at 14
-                // degrees on the default. The same rule at the same distance
-                // across holds the edge and the skin under it, so nothing
-                // shears between them (#154), and past the weld it is the
-                // field's to the last vertex, so the band's edge is seamless.
-                let centre = rig.joints[head].position;
-                for &vertex in mouth.lower.iter().chain(&mouth.lip) {
-                    let position = body.positions[vertex as usize];
-                    let bound = &weights.vertices[vertex as usize];
-                    let of = |joint: usize| {
-                        bound
-                            .iter()
-                            .filter(|influence| influence.joint as usize == joint)
-                            .map(|influence| influence.weight)
-                            .sum::<f32>()
-                    };
-                    let (jaw, skull) = (of(pivot), of(head));
-                    let field = if jaw + skull > f32::EPSILON {
-                        jaw / (jaw + skull)
-                    } else {
-                        1.0
-                    };
-                    let parted =
-                        face::mouth::parting(mouth.along(&body.positions, centre, position));
-                    let share = 1.0 - (1.0 - parted) * (1.0 - field);
-                    let mut held = held_with_corner(pivot, position);
-                    let left = held[0].weight;
-                    held[0].weight = left * share;
-                    if share < 1.0 {
-                        held[2] = crate::rig::Influence {
-                            joint: head as u16,
-                            weight: left * (1.0 - share),
-                        };
-                    }
-                    held.sort_by(|a, b| b.weight.total_cmp(&a.weight));
-                    weights.vertices[vertex as usize] = held;
-                }
-                for &vertex in &mouth.floor {
-                    weights.vertices[vertex as usize] = solely(pivot);
-                }
-            }
-        }
-        let weights = weights;
+        let weights = skin::bind(&body, &rig, &config.skin);
         // Where the skin reaches, for a body whose rests put it on the
         // ground (#377): the joints alone miss it by centimetres.
         if rig.four_legged() {
@@ -764,42 +478,8 @@ impl Avatar {
         let zones = weights.zone_map(&body, &rig);
         let surface = Surface::measure(&body, &rig);
 
-        // Asked of the anatomy the plan declares (#365), which used to be
-        // guessed from the feet: a limb the body does not stand on was a hand,
-        // and a body with hands was the kind that wears things.
-        let handed = rig.anatomy.hands;
-        let hair_record = config.hair.as_ref().unwrap_or(&record.hair);
-
-        // Measured from the body that was built, not from the plan that asked
-        // for it: the two differ by about a third at the head, and by a
-        // different third on every body. Measured again here rather than reused
-        // from above, because an ear is conformed to the surface it sits on and
-        // that surface now has a face carved into it. 4.8 ms on the default
-        // body (#89). Starting from the first measurement would buy little: the
-        // carve moves the very face the profiles are binned from, so all that
-        // carries over is which bone owns each vertex it left alone - a share
-        // of the 1.3 ms the sampling costs.
-        let skull = rig
-            .anatomy
-            .human_head()
-            .then(|| Skull::measure(&body, &rig))
-            .flatten();
-        let mut features = rig
-            .anatomy
-            .human_head()
-            .then(|| {
-                let canon = canon.as_ref()?;
-                let skull = skull.as_ref()?;
-                Some(Features::build(canon, skull, &face_params))
-            })
-            .flatten();
-        // `&mut rig`: a hand brings its own bones, and they have to
-        // land on the rig this avatar is going to carry. The body's own binding
-        // is already done above and is unaffected — digit joints are
-        // `Role::Digit`, which `skin::bind` and `nearest_bone` both skip.
-        let mut extremities = Extremities::build(&mut rig, &surface, config.ground);
-        // And the lids get joints, which is what turns a blink from a rebuild
-        // into a pose and retires the draw the shells used to cost (#118).
+        // The lids get joints, which is what makes a blink a pose rather than
+        // a rebuild (#118).
         //
         // **Here and not earlier**: `skin::bind` above has already run, and a
         // joint inside the skull offered to its falloff would take cheek and
@@ -809,7 +489,7 @@ impl Avatar {
         if let Some(eyes) = &mut eyes {
             eyes.rig(&mut rig);
         }
-        // And a beast's ears and jaw theirs, for the same reason (#367).
+        // And the ears and the jaw theirs, for the same reason (#367).
         if let Some(beast) = &mut beast {
             beast.rig(&mut rig);
         }
@@ -817,195 +497,55 @@ impl Avatar {
         // joints and its tail fan's, and what folds and spreads them. After
         // the binding, which their joints must not take skin from, and
         // before the unwrap, which reserves a membrane its region of the
-        // atlas as it does a hand's.
+        // atlas.
         let mut wings = match &record.archetype {
-            crate::plan::Archetype::Winged(params) => {
-                crate::wing::grow(&mut rig, &body, &weights, params)
-            }
+            Archetype::Winged(params) => crate::wing::grow(&mut rig, &body, &weights, params),
             _ => None,
         };
         // And a winged body's drawn toes theirs (#422): a bird's and a bat's,
         // in the hind leg's extremity zone - the foot - and after the wings,
         // whose joints keep the numbers they had. Before the unwrap, which
-        // reserves each foot its region of the atlas as it does a hand.
-        if let Some(feet) = &skeleton.beast_feet {
-            extremities
-                .feet
-                .extend(crate::extremity::toes::grow(&mut rig, feet));
-        }
+        // reserves each foot its region of the atlas.
+        let mut feet = skeleton.beast_feet.as_ref().map_or_else(Vec::new, |feet| {
+            crate::extremity::toes::grow(&mut rig, feet)
+        });
 
         // The attached parts exist BEFORE the body is unwrapped, so the packer
         // can reserve them regions of the same atlas rather than being asked
-        // afterwards for whatever the body did not want. The parts are the half
-        // that needs the texels — a face is judged on its nose, its mouth and
-        // its ears, and none of those is part of the body mesh.
-        let mut wanted: Vec<Vec2> = attached_meshes(&features, &extremities, &eyes, &beast, &wings)
+        // afterwards for whatever the body did not want.
+        let wanted: Vec<Vec2> = attached_meshes(&feet, &eyes, &beast, &wings)
             .map(|(mesh, zone)| chart_request(mesh, zone, &config.uv))
             .collect();
-        // One more region when there is a mouth: its pocket cannot share the
-        // face's chart — a projection that flattens a face cannot also
-        // flatten a fold hidden behind it — so the interior is packed like an
-        // attached part and re-charted below (#155).
-        if mouth.is_some() {
-            wanted.push(Vec2::new(0.06, 0.04));
-        }
         let charted = skeleton
             .beast_head
             .as_ref()
             .map(|head| face::beast::chart_zones(&body, head, &zones));
-        // The pocket is left out of the face's chart, which flattens the face the
-        // way it runs (#473): the fold behind the lips is charted apart below.
-        let pocket: Vec<u32> = mouth
-            .as_ref()
-            .map(|mouth| {
-                mouth
-                    .roof
-                    .iter()
-                    .chain(&mouth.teeth)
-                    .chain(&mouth.floor)
-                    .copied()
-                    .collect()
-            })
-            .unwrap_or_default();
-        let (mut charts, mut reserved) = unwrap_framed(
+        let (charts, reserved) = unwrap_framed(
             &body,
             &rig,
             charted.as_deref().unwrap_or(&zones),
             &config.uv,
             &wanted,
             skeleton.beast_head.as_ref().map(BeastCharts::of).as_ref(),
-            &pocket,
         );
-        if let Some(mouth) = &mouth
-            && let Some(rect) = reserved.pop()
-        {
-            face::mouth::chart_interior(&mut charts, mouth, &body, rect);
-        }
-        let charts = charts;
-        place_charts(
-            &mut features,
-            &mut extremities,
-            &mut eyes,
-            &mut beast,
-            &mut wings,
-            &reserved,
-        );
+        place_charts(&mut feet, &mut eyes, &mut beast, &mut wings, &reserved);
 
-        // Cut from the body, so charted where the body is charted.
-        let mut outfit = if rig.anatomy.human_trunk() && config.dressed {
-            Outfit::wear(&body, &rig, &weights, &zones, &record.outfit)
-        } else {
-            Outfit::default()
-        };
-        // Each garment's inner wall without the refinement passes' cells,
-        // wherever the skin over it is not drawn: no camera reaches it there,
-        // and a refined chest was paid for on both shells (#493).
-        outfit.thin_inner(subdivided);
-        let body_uvs = charts.by_source(body.vertex_count());
-        for garment in &mut outfit.garments {
-            garment.chart(&body_uvs);
-        }
-        // A textured outfit's cloth atlas, laid out like the skin's (#357).
-        // Painted here, beside the skin, because both read the same charts;
-        // an outfit in plain colours paints nothing and draws from its
-        // vertex colours as it always did.
-        let face_of = crate::dress::charted_faces(&charts, body.face_count());
-        let cloth = crate::dress::cloth::paint(
-            &outfit,
-            &rig,
-            &charts,
-            &face_of,
-            crate::dress::cloth::side(config.atlas),
-        );
-
-        // Baked in body space, which is where a painter wants them: a nose is
-        // then painted by the same complexion arithmetic as the cheek beside it.
-        let placed = attached_in_body(&rig, &features, &extremities, &eyes, &beast, &wings);
+        // Baked in body space, which is where a painter wants them: a part is
+        // then painted by the same arithmetic as the body beside it.
+        let placed = attached_in_body(&rig, &feet, &eyes, &beast, &wings);
         let borrowed: Vec<(&PolyMesh, Zone, &[f32])> = placed
             .iter()
             .map(|(mesh, zone, mouth)| (mesh, *zone, mouth.as_slice()))
             .collect();
-        // The mouth's interior, as a per-vertex scalar the painter can read:
-        // nothing derivable from a position can tell the inside of a closed
-        // fold from the lip a millimetre outside it, so the surgery's own
-        // classes are the channel (#154).
-        let inside = {
-            let mut inside = vec![0.0f32; body.vertex_count()];
-            if let Some(mouth) = &mouth {
-                for &vertex in mouth.roof.iter().chain(&mouth.floor) {
-                    inside[vertex as usize] = 1.0;
-                }
-                for &vertex in &mouth.teeth {
-                    inside[vertex as usize] = 0.5;
-                }
-            }
-            inside
-        };
-        // A beast and a winged body wear a coat or plumage, painted from its
-        // loci (#368, #423); every other body a skin, painted from its
-        // complexion.
-        let coated = matches!(
-            record.archetype,
-            crate::plan::Archetype::Quadruped(_) | crate::plan::Archetype::Winged(_)
-        );
-        // And, for a skin, how much skin each texel spans, which the painter
-        // feathers a beard's edge by (#432). **Only for a skin** (#477): a
-        // coat and a plumage read no footprint, and a creature's head is a
-        // large share of its atlas - measured, a winged body's footprints
-        // held up to 14 MB in the web worker Overlands builds it in, a
-        // beast's 9 MB, for nothing. Their peak resident memory over a build
-        // fell by as much: winged roll 14 from 95.5 to 83.4 MB, beast 8 from
-        // 90.0 to 82.1. (Dropping the bake's buffers as soon as the painter
-        // is done buys nothing more: the peak is while it paints.)
-        // And how much ambient light reaches each texel of a skin (#501),
-        // which only the skin's painter reads, so likewise for a skin only.
-        let (geometry, footprints, occlusion) = if coated {
-            let geometry = texture::bake::bake(&body, &charts, &borrowed, &inside, config.atlas);
-            (
-                geometry,
-                texture::bake::Footprints::default(),
-                texture::occlusion::Occlusion::default(),
-            )
-        } else {
-            texture::bake::bake_measured(&body, &charts, &borrowed, &inside, config.atlas)
-        };
-        // And the face's crease lines (#502): its landmark curves read off the
-        // build's own face - the mouth's cut, the relief, the lids, the jaw's
-        // border, the ears - and found on the surface that was built. For a
-        // person's skin only, as the footprints and the occlusion are: a beast
-        // and a winged body carry no human face, and their coats no lines.
-        // And the face's shine (#504): its patches read off the same face -
-        // the relief's nose, brow and lips, the lids' margins - and laid in
-        // the roughness alone.
-        let (lines, shine) = canon
-            .as_ref()
-            .filter(|_| !coated && rig.anatomy.human_head())
-            .map(|canon| {
-                let face = face::guides::Face {
-                    body: &body,
-                    rig: &rig,
-                    canon,
-                    params: &face_params,
-                    traits: &traits,
-                    mouth: mouth.as_ref(),
-                    eyes: eyes.as_ref(),
-                    features: features.as_ref(),
-                };
-                (
-                    texture::lines::Lines::of(&face::guides::of(&face)),
-                    texture::shine::Shine::of(&face::guides::patches(&face)),
-                )
-            })
-            .unzip();
+        let geometry = texture::bake::bake(&body, &charts, &borrowed, config.atlas);
         // A beast's palate (#367): the head's skin its shut jaw covers, which
         // an open one shows, tinted as the inside of a mouth. **By vertex,
         // not in the atlas**: the palate shares its chart with the cheek and
         // the throat, and a colour painted there leaks across the chart's
-        // seams into skin that shows, where a person's pocket has a chart of
-        // its own. The head's own skin only - the throat behind the jaw is
-        // not refined, and a tint on a facet that large spreads out from
-        // under the jaw. The nose's leather, the claws and the hooves are
-        // the coat's own business, painted from its loci (#368).
+        // seams into skin that shows. The head's own skin only - the throat
+        // behind the jaw is not refined, and a tint on a facet that large
+        // spreads out from under the jaw. The nose's leather, the claws and
+        // the hooves are the coat's own business, painted from its loci (#368).
         let tint = match (&beast, &skeleton.beast_head) {
             (Some(beast), Some(head)) => beast
                 .jaw
@@ -1024,69 +564,38 @@ impl Avatar {
                 .collect(),
             _ => Vec::new(),
         };
-        // The body's composition reaches the painter here, and #165 is where
-        // that plumbing arrived: until then the skin knew a complexion and
-        // nothing about the body wearing it, so a lean body and a heavy one
-        // were painted identically. `Condition` is the skin's derived read of
-        // the composites, the way `HeadTraits` is the skull's.
-        // Where hair may grow, which the painted layer needs and the grown one
-        // will take over from the old shell at #209.
-        // On a human head only (#365): every follicle region is a human one —
-        // scalp, brow, moustache, chin, flank — and a beast's measured head
-        // used to be painted with a scalp's hair. A creature's fur is its own
-        // zones (#369). Cut as the record's styles draw them: a sculpted
-        // moustache keeps width 0's outline at wider widths, paint and solid
-        // alike (#475, `HairRecord::grown_regions`).
-        let follicles = skull
-            .as_ref()
-            .zip(canon.as_ref())
-            .filter(|_| rig.anatomy.human_head())
-            .map(|(skull, canon)| {
-                crate::hair::Follicles::of(&rig, skull, canon, &hair_record.grown_regions())
+        // The body its coat and its fur read (#368, #369).
+        let mut anatomy = texture::coat::CoatBody::of(
+            &rig,
+            skeleton.beast_head.as_ref(),
+            skeleton.beast_feet.as_ref(),
+        );
+        // A winged body's families' marks and its membrane's region of
+        // the atlas (#423), which the painter and its fur both read.
+        if let Archetype::Winged(params) = &record.archetype {
+            anatomy.winged = Some(texture::coat::WingedCoat {
+                marks: params.marks(),
+                membrane: wings
+                    .as_ref()
+                    .filter(|wings| !wings.membrane.is_empty())
+                    .and_then(|wings| {
+                        texture::coat::MembraneChart::of(
+                            &wings.membrane.uvs,
+                            params.naked_membrane(),
+                            config.uv.gutter,
+                        )
+                    }),
             });
-        let complexion = config.complexion.unwrap_or(record.skin);
-        let painted_hair = hair_record.painted();
-        let layer = follicles.as_ref().map(|follicles| texture::PaintedLayer {
-            follicles,
-            painted: &painted_hair,
-        });
-        // A beast wears a coat painted from its loci (#368), a person a skin
-        // painted from its complexion.
-        // The body a beast's coat and fur read (#368, #369).
-        let anatomy = coated.then(|| {
-            let mut anatomy = texture::coat::CoatBody::of(
-                &rig,
-                skeleton.beast_head.as_ref(),
-                skeleton.beast_feet.as_ref(),
-            );
-            // A winged body's families' marks and its membrane's region of
-            // the atlas (#423), which the painter and its fur both read.
-            if let crate::plan::Archetype::Winged(params) = &record.archetype {
-                anatomy.winged = Some(texture::coat::WingedCoat {
-                    marks: params.marks(),
-                    membrane: wings
-                        .as_ref()
-                        .filter(|wings| !wings.membrane.is_empty())
-                        .and_then(|wings| {
-                            texture::coat::MembraneChart::of(
-                                &wings.membrane.uvs,
-                                params.naked_membrane(),
-                                config.uv.gutter,
-                            )
-                        }),
-                });
-            }
-            anatomy
-        });
-        let painted = match (&record.archetype, &anatomy) {
-            (crate::plan::Archetype::Quadruped(params), Some(anatomy)) => {
+        }
+        let painted = match &record.archetype {
+            Archetype::Quadruped(params) => {
                 let mane = crate::hair::fur::mane_roots(
                     &crate::hair::fur::Bed {
                         body: &body,
                         zones: &zones,
                         rig: &rig,
                         weights: &weights,
-                        anatomy,
+                        anatomy: &anatomy,
                         coat: &params.coat,
                         ears: None,
                         worn: 0,
@@ -1094,135 +603,31 @@ impl Avatar {
                     },
                     &params.fur,
                 );
-                texture::coat::paint_coat(&geometry, &rig, &params.coat, anatomy, mane.as_ref())
+                texture::coat::paint_coat(&geometry, &rig, &params.coat, &anatomy, mane.as_ref())
             }
             // A winged body's surface (#423): a bird-led body's plumage, its
             // bare toes in a bird's leather, and a bat's or a glider's coat.
-            (crate::plan::Archetype::Winged(params), Some(anatomy)) => {
-                if params.feathered() {
-                    let plumage = texture::coat::PlumageSampler::new(params.plumage, anatomy);
-                    texture::coat::paint_plumage(&geometry, &rig, &plumage, &params.coat(), anatomy)
-                } else {
-                    texture::coat::paint_coat(&geometry, &rig, &params.coat(), anatomy, None)
-                }
+            Archetype::Winged(params) if params.feathered() => {
+                let plumage = texture::coat::PlumageSampler::new(params.plumage, &anatomy);
+                texture::coat::paint_plumage(&geometry, &rig, &plumage, &params.coat(), &anatomy)
             }
-            _ => texture::skin::paint_skin_measured(
-                &geometry,
-                &texture::skin::Measured {
-                    footprints: Some(&footprints),
-                    occlusion: Some(&occlusion),
-                    lines: lines.as_ref(),
-                    shine: shine.as_ref(),
-                },
-                &rig,
-                &complexion,
-                &texture::Condition::of(&record.composites),
-                layer.as_ref(),
-            ),
-        };
-
-        // **Grown from the record, region by region** (#202), where the
-        // follicles above were measured: on a human head, and only on one
-        // (#365). A body with no measured head has nowhere to put a haircut.
-        let hair = follicles.as_ref().map(|follicles| {
-            let bed = crate::hair::clump::Bed {
-                weights: &weights,
-                body: &body,
-                rig: &rig,
-                follicles,
-            };
-            // **Tiered to fit** (#209): the counts each style asks for are a
-            // request, and `grow_head` grants what the budget holds. The loop
-            // itself lives with the clump engine rather than here, because
-            // `tests/budget.rs` grows heads of hair too and a second copy of it
-            // is a second opinion about the one thing that has to match.
-            // **The helmet family is on the wire now** (#346), so a shell is a
-            // scalp style like any other and there is no door beside the record
-            // for one: `AvatarConfig::helmet` was #345's way of wearing a
-            // prototype that had no name, and a build setting that draws a
-            // different head of hair than the record asks for is exactly the
-            // second opinion `the_regrown_hair_is_the_hair_the_body_ships`
-            // exists to catch.
-            let sown: Vec<_> = crate::hair::Follicle::ALL
-                .into_iter()
-                .filter_map(|follicle| {
-                    hair_record
-                        .sowing(follicle, follicles)
-                        .map(|sown| (follicle, sown))
-                })
-                .collect();
-            let sowings: Vec<_> = sown
-                .iter()
-                .map(|(follicle, sown)| crate::hair::clump::Sowing {
-                    follicle: *follicle,
-                    count: sown.clumps,
-                    shape: sown.shape.as_ref(),
-                    roots: Vec3::from_array(sown.roots),
-                    tips: Vec3::from_array(sown.tips),
-                })
-                .collect();
-            if !config.far_hair {
-                return (
-                    crate::hair::clump::grow_head(
-                        &bed,
-                        &sowings,
-                        record.seed,
-                        crate::hair::clump::MAX_TRIANGLES,
-                    ),
-                    None,
-                );
+            Archetype::Winged(params) => {
+                texture::coat::paint_coat(&geometry, &rig, &params.coat(), &anatomy, None)
             }
-            // **The far tier, asked for** (#350): the scalp's stand-in, and the
-            // near tier's own roots for every other region.
-            let far_sown: Vec<_> = sown
-                .iter()
-                .filter_map(|(follicle, _)| {
-                    hair_record
-                        .far_sowing(*follicle, follicles)
-                        .map(|far| (*follicle, far))
-                })
-                .collect();
-            let stand_ins: Vec<_> = far_sown
-                .iter()
-                .map(|(follicle, far)| crate::hair::clump::Sowing {
-                    follicle: *follicle,
-                    count: far.clumps,
-                    shape: far.shape.as_ref(),
-                    roots: Vec3::from_array(far.roots),
-                    tips: Vec3::from_array(far.tips),
-                })
-                .collect();
-            let (near, far) = crate::hair::clump::grow_tiers(
-                &bed,
-                &sowings,
-                &stand_ins,
-                record.seed,
-                crate::hair::clump::MAX_TRIANGLES,
-            );
-            (near, Some(far))
-        });
-        let (hair, far_hair) = match hair {
-            Some((near, far)) => (Some(near), far),
-            None => (None, None),
+            Archetype::Humanoid(_) | Archetype::Unknown { .. } => return None,
         };
-        // A region that grew nothing leaves no part behind. The merge keys off
-        // this, and a `Some` holding an empty mesh would be a part whose draw
-        // call went missing — the half-removal `a_hair_length_of_zero_grows_no_hair_at_all`
-        // exists to catch.
-        let hair = hair.filter(|growth| growth.mesh.face_count() > 0);
-        let far_hair = far_hair.filter(|growth| growth.mesh.face_count() > 0);
 
         // **A beast's fur** (#369): the hair system's grown layer on the
         // body's own zones, coloured from its coat and bound as its skin is,
         // under a ceiling of its own.
-        let (fur, far_fur) = match (&record.archetype, &anatomy) {
-            (crate::plan::Archetype::Quadruped(params), Some(anatomy)) if params.fur.any() => {
+        let (fur, far_fur) = match &record.archetype {
+            Archetype::Quadruped(params) if params.fur.any() => {
                 let bed = crate::hair::fur::Bed {
                     body: &body,
                     zones: &zones,
                     rig: &rig,
                     weights: &weights,
-                    anatomy,
+                    anatomy: &anatomy,
                     coat: &params.coat,
                     ears: beast.as_ref().map(|beast| &beast.ears),
                     worn: beast
@@ -1230,9 +635,8 @@ impl Avatar {
                         .map_or(0, |beast| beast.adornments.triangles_past_a_unicorn()),
                     clear: None,
                 };
-                // And its far tier, asked for (#407): a beast grows no person's
-                // hair, so its fur is the whole of the hair's draw a far tier
-                // stands in for.
+                // And its far tier, asked for (#407): the whole of the hair's
+                // draw a far tier stands in for.
                 let (near, far) =
                     crate::hair::fur::grow(&bed, &params.fur, record.seed, config.far_hair);
                 (Some(near), far)
@@ -1240,56 +644,44 @@ impl Avatar {
             _ => (None, None),
         };
         let fur = fur.filter(|fur| fur.mesh.face_count() > 0);
-        // The far tier's fur is drawn as it is placed, below: nothing else reads it,
+        // The far tier's fur is drawn as it is placed: nothing else reads it,
         // so the parts do not keep it.
-        let far_fur = far_fur.filter(|far| fur.is_some() && far.mesh.face_count() > 0);
+        let far_hair = far_fur
+            .filter(|far| fur.is_some() && far.mesh.face_count() > 0)
+            .as_ref()
+            .map(placed_fur);
 
         let adornments = beast
             .as_ref()
             .map(|beast| beast.adornments.clone())
             .filter(|worn| !worn.is_empty());
-        let parts = Parts {
-            hair,
-            far_hair,
-            fur,
-            features,
-            beast,
-            adornments,
-            tint,
-            extremities,
-            outfit,
-            eyes,
-            handed,
-            weights,
-            zones,
-            surface,
-            unwrap: charts,
-            body,
-            mouth,
-            wings,
-        };
-
         let mut avatar = Self {
             meshes: Vec::new(),
             budget: Budget::default(),
-            far_hair: None,
+            finish: None,
+            far_hair,
             skin: painted,
-            cloth,
+            cloth: None,
             rig,
-            parts,
+            parts: Parts {
+                fur,
+                beast,
+                adornments,
+                tint,
+                feet,
+                eyes,
+                weights,
+                zones,
+                surface,
+                unwrap: charts,
+                body,
+                wings,
+            },
         };
         avatar.meshes = avatar.merge();
-        avatar.far_hair = avatar
-            .parts
-            .far_hair
-            .as_ref()
-            .map(|far| avatar.placed_hair(far))
-            .or_else(|| far_fur.as_ref().map(placed_fur));
         avatar.budget = avatar.measure();
-        if let (crate::plan::Archetype::Winged(params), Some(anatomy)) =
-            (&record.archetype, &anatomy)
-        {
-            avatar.grow_winged_cards(params, anatomy, record.seed);
+        if let Archetype::Winged(params) = &record.archetype {
+            avatar.grow_winged_cards(params, &anatomy, record.seed);
         }
         Some(avatar)
     }
@@ -1440,7 +832,10 @@ impl Avatar {
         self.budget = self.measure();
     }
 
-    /// The strand mask every hair card's texture coordinates index (#340).
+    /// The image this body's hair is drawn through: the strand mask every hair
+    /// card's texture coordinates index (#340), and for a person, whose locks
+    /// are solid, one that cuts nothing out and draws the single hairs along
+    /// them. A consumer uploads each the first time a body names it.
     ///
     /// **Beside [`Self::skin`] rather than a field beside it.** One image serves
     /// every body - see [`crate::hair::mask`] - so it is the process's and not
@@ -1448,7 +843,11 @@ impl Avatar {
     /// consumer binds the same one to every hair material it builds.
     #[must_use]
     pub fn strand_mask(&self) -> &'static crate::hair::StrandMask {
-        crate::hair::strand_mask()
+        if self.rig.build.is_some() {
+            crate::human::hair::strands::strands()
+        } else {
+            crate::hair::strand_mask()
+        }
     }
 
     /// Everything to draw: the merged skinned meshes and the eye globes.
@@ -1548,16 +947,12 @@ impl Avatar {
     /// joints are the only ones touched.
     #[must_use]
     pub fn posed(&self, pose: &Pose, closure: f32) -> Vec<AvatarMesh> {
-        let mut blinking;
-        let pose = match &self.parts.eyes {
-            Some(eyes) => {
-                blinking = pose.clone();
-                eyes.blink(&mut blinking, closure);
-                &blinking
-            }
-            None => pose,
-        };
-        let posed = pose.forward(&self.rig);
+        let mut own = pose.clone();
+        if let Some(eyes) = &self.parts.eyes {
+            eyes.blink(&mut own, closure);
+        }
+        self.rig.drape(&mut own);
+        let posed = own.forward(&self.rig);
         self.drawn(closure)
             .into_iter()
             .map(|drawn| AvatarMesh {
@@ -1570,47 +965,14 @@ impl Avatar {
     /// Merges every static part into one mesh per material.
     fn merge(&self) -> Vec<AvatarMesh> {
         let mut skin = self.charted_body();
-        let hands = self.parts.extremities.hands.len();
-        for (index, part) in self.parts.extremities.all().enumerate() {
+        // A winged body's toes (#422): skinned to their own joints, and grown
+        // off a foot the body's surface carries on under them.
+        for part in &self.parts.feet {
             let mut mesh = part.mesh.clone();
             mesh.set_normals(mesh.vertex_normals());
             mesh.paint(Vec3::ONE);
-            let mut placed =
+            let placed =
                 mesh.transformed(Mat4::from_translation(self.rig.joints[part.joint].position));
-            if index >= hands && !placed.skin.is_empty() {
-                // A winged body's toes (#422): skinned to their own joints,
-                // and grown off a foot the body's surface carries on under
-                // them rather than off a stub to be cut away.
-                skin.append(&placed.split_uv_seams());
-            } else if placed.skin.is_empty() {
-                // A foot rides its ankle whole. A hand does not: it arrives
-                // already skinned to its own twenty-one bones, and binding it
-                // rigidly here would throw them away and glue every finger shut
-                // (#113).
-                placed.bind_rigidly(part.joint as u16);
-                skin.append(&placed.split_uv_seams());
-            } else {
-                // A hand is WELDED, not appended (#297): the arm's stub
-                // surface is cut out of the body and the hand's open weld
-                // ring is bridged into the hole, so the wrist is one surface
-                // rather than two nested ones.
-                crate::extremity::weld(
-                    &mut skin,
-                    &placed.split_uv_seams(),
-                    &self.rig,
-                    part.limb,
-                    part.joint,
-                );
-            }
-        }
-        if let Some(features) = &self.parts.features {
-            let mut mesh = features.assembled();
-            mesh.set_normals(mesh.vertex_normals());
-            mesh.paint(Vec3::ONE);
-            let mut placed = mesh.transformed(Mat4::from_translation(
-                self.rig.joints[features.head].position,
-            ));
-            placed.bind_rigidly(features.head as u16);
             skin.append(&placed.split_uv_seams());
         }
 
@@ -1668,17 +1030,6 @@ impl Avatar {
             mesh: skin,
         }];
 
-        // One mesh for every region of hair, carrying its own colours per
-        // vertex — so the walk over brightness the shell needed to stop reading
-        // as a helmet is now the root-to-tip fade a record asked for.
-        if let Some(growth) = self
-            .parts
-            .hair
-            .as_ref()
-            .filter(|growth| growth.mesh.face_count() > 0)
-        {
-            merged.push(self.placed_hair(growth));
-        }
         // A beast's fur (#369), in the same draw: one alpha-tested draw
         // whatever grows in it.
         if let Some(fur) = self
@@ -1687,11 +1038,7 @@ impl Avatar {
             .as_ref()
             .filter(|fur| fur.mesh.face_count() > 0)
         {
-            let placed = placed_fur(fur);
-            match merged.iter_mut().find(|drawn| drawn.kind == MeshKind::Hair) {
-                Some(hair) => hair.mesh.append(&placed.mesh),
-                None => merged.push(placed),
-            }
+            merged.push(placed_fur(fur));
         }
 
         // A bird's flight feathers and tail fan (#421), in the same draw: cards
@@ -1710,129 +1057,25 @@ impl Avatar {
             }
         }
 
-        if !self.parts.outfit.is_empty() {
-            // Charted exactly, corner by corner, where the body under each
-            // garment is charted: the per-vertex coordinates a garment's own
-            // mesh carries are wrong across every chart seam, which only
-            // stopped mattering while nothing sampled them (#357).
-            let face_of =
-                crate::dress::charted_faces(&self.parts.unwrap, self.parts.body.face_count());
-            let mut cloth = PolyMesh::new();
-            for garment in &self.parts.outfit.garments {
-                cloth.append(&garment.charted(&self.parts.unwrap, &face_of));
-            }
-            // The atlas carries the colours when there is one, and white
-            // vertex colours leave them to it, the way the skin's do.
-            if self.cloth.is_some() {
-                cloth.paint(Vec3::ONE);
-            }
-            merged.push(AvatarMesh {
-                kind: MeshKind::Cloth,
-                mesh: cloth,
-            });
-        }
-
         merged
     }
 
-    /// One head of hair, moved from its head joint's space into the body's and
-    /// ready to draw: the near tier's and the far tier's alike (#350).
-    fn placed_hair(&self, growth: &Growth) -> AvatarMesh {
-        let to_body = Mat4::from_translation(self.rig.joints[growth.head].position);
-        let mut placed = growth.mesh.transformed(to_body);
-        placed.set_normals(placed.vertex_normals());
-        // **Not bound rigidly to the head, which is what it used to be**
-        // (#207). Every clump already carries the binding of the skin it
-        // grew out of, so a moustache rides the upper lip, a chin beard
-        // rides the JAW, and a flank hair crossing the jawline blends across
-        // it the way the skin under it does. Rigid to the head, a beard
-        // stayed where the closed mouth was while the chin dropped 44.7 mm
-        // out from under it.
-        AvatarMesh {
-            kind: MeshKind::Hair,
-            mesh: placed,
-        }
-    }
-
     /// The body, unwrapped into the atlas and ready to draw.
-    ///
-    /// **Minus the skin under the clothes.** A garment is the body
-    /// pushed outward, so it stands over every face it was cut from — outer
-    /// shell above, inner shell below, rim across the hem — and cloth deforms
-    /// with the skin beneath it, so it stands there in every pose too. That
-    /// skin is dropped here rather than hidden at draw time, which is what
-    /// `plan.md` specified and what `plan::zone` and `SkinWeights::zones` have
-    /// always claimed: poke-through is avoided by not emitting the geometry.
-    ///
-    /// Not the whole claim — [`Garment::hidden`](crate::Garment::hidden), which
-    /// gives back the row of faces the hem runs through, since a smoothed hem
-    /// no longer follows their edges. Measured with `cargo run --release
-    /// --example garmentaudit`: 1,216 triangles on the default body and 1,236
-    /// at the dearest, from 360 in the barest cut (bare sleeves and shorts) to
-    /// 1,344 in the fullest. Without the drop, the whole avatar's headroom
-    /// under `TRIANGLE_CEILING` would be 82.
-    ///
-    /// Only `parts.body` is cut; `Parts` keeps the whole surface, because
-    /// everything that measures a body — a hem, a chin, a foot's contact — needs
-    /// the skin that is there whether or not it is drawn.
     fn charted_body(&self) -> PolyMesh {
         let charts = &self.parts.unwrap;
         // Normals over the body's own topology, then gathered through the
         // unwrap. Derived from the unwrapped copy they would split every seam.
         let normals = self.parts.body.vertex_normals();
-        let hidden = self.parts.outfit.covered(self.parts.body.face_count());
-        let faces: Vec<Vec<u32>> = charts
-            .faces
-            .iter()
-            .zip(&charts.source_face)
-            .filter(|&(_, &from)| !hidden.get(from as usize).copied().unwrap_or(false))
-            .map(|(face, _)| face.clone())
-            .collect();
-
-        // The vertices the surviving faces still use, renumbered in place. A
-        // dropped face leaves its corners behind, and an unwrapped body vertex
-        // is carried four ways — position, chart coordinate, normal, four
-        // influences — so leaving them would keep most of the cost of the
-        // geometry that was just deleted.
-        let mut used = vec![false; charts.vertex_count()];
-        for face in &faces {
-            for &corner in face {
-                used[corner as usize] = true;
-            }
-        }
-        let mut renumbered = vec![0u32; charts.vertex_count()];
-        let mut kept = 0u32;
-        for (vertex, &used) in used.iter().enumerate() {
-            renumbered[vertex] = kept;
-            kept += u32::from(used);
-        }
-        /// Drops the entries of a per-vertex channel whose vertex went with a
-        /// face. A closure cannot do this: it is used at four different types.
-        fn keep<T>(attribute: Vec<T>, used: &[bool]) -> Vec<T> {
-            attribute
-                .into_iter()
-                .zip(used)
-                .filter_map(|(value, &used)| used.then_some(value))
-                .collect()
-        }
-
         let mut mesh = PolyMesh {
-            positions: keep(charts.gather(&self.parts.body.positions), &used),
-            faces: faces
-                .into_iter()
-                .map(|face| {
-                    face.into_iter()
-                        .map(|corner| renumbered[corner as usize])
-                        .collect()
-                })
-                .collect(),
+            positions: charts.gather(&self.parts.body.positions),
+            faces: charts.faces.clone(),
             ..Default::default()
         };
-        mesh.set_uvs(keep(charts.uvs.clone(), &used));
-        mesh.set_normals(keep(charts.gather(&normals), &used));
-        mesh.set_skin(keep(charts.gather(&self.parts.weights.vertices), &used));
+        mesh.set_uvs(charts.uvs.clone());
+        mesh.set_normals(charts.gather(&normals));
+        mesh.set_skin(charts.gather(&self.parts.weights.vertices));
         if self.parts.tint.len() == self.parts.body.vertex_count() {
-            mesh.set_colours(keep(charts.gather(&self.parts.tint), &used));
+            mesh.set_colours(charts.gather(&self.parts.tint));
         } else {
             mesh.paint(Vec3::ONE);
         }
@@ -1840,7 +1083,7 @@ impl Avatar {
     }
 
     /// Counts what the built avatar costs.
-    fn measure(&self) -> Budget {
+    pub(crate) fn measure(&self) -> Budget {
         let drawn = self.drawn(0.0);
         Budget {
             tris: drawn
@@ -1849,7 +1092,7 @@ impl Avatar {
                 .sum(),
             meshes: drawn.len(),
             joints: self.rig.len(),
-            texture_bytes: [Some(&self.skin), self.cloth.as_ref()]
+            texture_bytes: [Some(&self.skin), self.cloth.as_ref(), self.finish.as_ref()]
                 .into_iter()
                 .flatten()
                 .map(|map| {
@@ -1869,36 +1112,22 @@ impl Avatar {
 /// bake them. Two hand-written lists in the same order would agree until the
 /// first time somebody added a feature to one of them.
 fn attached_meshes<'a>(
-    features: &'a Option<Features>,
-    extremities: &'a Extremities,
+    feet: &'a [Attached],
     eyes: &'a Option<Eyes>,
     beast: &'a Option<face::beast::BeastFace>,
     wings: &'a Option<crate::wing::WingParts>,
 ) -> impl Iterator<Item = (&'a PolyMesh, Zone)> {
-    features
-        .iter()
-        .flat_map(|face| face.meshes().map(|mesh| (mesh, Zone::Head)))
-        .chain(
-            extremities
-                .all()
-                .map(|part| (&part.mesh, Zone::Extremity(part.limb))),
-        )
-        // The lids LAST, so adding them left every region that was already
-        // being handed out where it was. They are ordinary attached geometry
-        // now that a joint carries them, which is what the old `charted`
-        // degenerate mapping said would happen when the face got a rig.
+    feet.iter()
+        .map(|part| (&part.mesh, Zone::Extremity(part.limb)))
         .chain(
             eyes.iter()
                 .flat_map(|eyes| eyes.lids().map(|(mesh, _)| (mesh, Zone::Head))),
         )
-        // A beast's parts after the lids, for the lids' reason: a body
-        // without them is handed every region it was before (#367).
         .chain(
             beast
                 .iter()
                 .flat_map(|beast| beast.parts().map(|(mesh, _)| (mesh, Zone::Head))),
         )
-        // A winged body's membranes last of all (#421), for the lids' reason.
         .chain(
             wings
                 .iter()
@@ -1910,9 +1139,7 @@ fn attached_meshes<'a>(
 /// How much atlas a part asks for, in the units the body's charts are sized in.
 ///
 /// Its two largest sides, so a long thin ear asks for a long thin region rather
-/// than a square one, weighted by the same density the zone earns elsewhere —
-/// otherwise a face's features would be charted at body density while the cheek
-/// beside them got four times the texels.
+/// than a square one, weighted by the same density the zone earns elsewhere.
 fn chart_request(mesh: &PolyMesh, zone: Zone, config: &UvConfig) -> Vec2 {
     let (lo, hi) = mesh.bounds();
     let mut sides = (hi - lo).to_array();
@@ -1927,17 +1154,15 @@ fn chart_request(mesh: &PolyMesh, zone: Zone, config: &UvConfig) -> Vec2 {
 
 /// Moves each part's own coordinates into the region reserved for it.
 fn place_charts(
-    features: &mut Option<Features>,
-    extremities: &mut Extremities,
+    feet: &mut [Attached],
     eyes: &mut Option<Eyes>,
     beast: &mut Option<face::beast::BeastFace>,
     wings: &mut Option<crate::wing::WingParts>,
     reserved: &[Rect],
 ) {
-    let meshes = features
+    let meshes = feet
         .iter_mut()
-        .flat_map(|face| face.meshes_mut())
-        .chain(extremities.all_mut().map(|part| &mut part.mesh))
+        .map(|part| &mut part.mesh)
         .chain(eyes.iter_mut().flat_map(Eyes::lids_mut))
         .chain(
             beast
@@ -1963,19 +1188,12 @@ fn place_charts(
 /// sits, because that is what the complexion is a function of.
 pub(crate) fn attached_in_body(
     rig: &Rig,
-    features: &Option<Features>,
-    extremities: &Extremities,
+    feet: &[Attached],
     eyes: &Option<Eyes>,
     beast: &Option<face::beast::BeastFace>,
     wings: &Option<crate::wing::WingParts>,
 ) -> Vec<(PolyMesh, Zone, Vec<f32>)> {
     let mut placed = Vec::new();
-    if let Some(face) = features {
-        let to_body = Mat4::from_translation(rig.joints[face.head].position);
-        for mesh in face.meshes() {
-            placed.push((mesh.transformed(to_body), Zone::Head, Vec::new()));
-        }
-    }
     if let Some(eyes) = eyes {
         // Head-local, like a feature and unlike an extremity, so the head's own
         // joint is what carries them into body space. The lid JOINT is not the
@@ -1986,7 +1204,7 @@ pub(crate) fn attached_in_body(
             placed.push((mesh.transformed(to_body), Zone::Head, Vec::new()));
         }
     }
-    for part in extremities.all() {
+    for part in feet {
         let to_body = Mat4::from_translation(rig.joints[part.joint].position);
         placed.push((
             part.mesh.transformed(to_body),
@@ -2043,477 +1261,35 @@ mod tests {
     }
 
     #[test]
-    fn the_mouth_is_cut_shut_at_rest_and_parts_when_the_jaw_opens() {
-        // #154's whole contract in one assertion chain: the surgery ran, the
-        // seam is invisible at rest, the body stayed one closed solid, and a
-        // jaw open separates the two edges rather than stretching one sheet.
-        // Swept over seeds because a cut that only lands on the default body
-        // is a cut that will decline silently on the first re-roll.
-        use crate::anim::Pose;
+    fn a_mouth_is_shut_at_rest_and_parts_when_the_jaw_opens() {
+        // The lips are two edges that meet, not one sheet. How far an open jaw
+        // takes each is `human::tests`' to hold.
         use glam::Quat;
 
+        let lips = &crate::human::template::Template::get().lips.met;
         for seed in [1i64, 3, 7, 21, 33] {
             let avatar = biped(seed);
-            let mouth = avatar
-                .parts
-                .mouth
-                .as_ref()
-                .unwrap_or_else(|| panic!("seed {seed}: no mouth was cut"));
-            assert!(
-                mouth.upper.len() >= 4 && mouth.upper.len() == mouth.lower.len(),
-                "seed {seed}: a seam of {} over {}",
-                mouth.upper.len(),
-                mouth.lower.len()
-            );
-            let body = &avatar.parts.body;
-            assert!(
-                body.is_closed_manifold(),
-                "seed {seed}: the cut opened the solid: {:?}",
-                body.manifold_report()
-            );
-            for (&u, &l) in mouth.upper.iter().zip(&mouth.lower) {
-                let apart = body.positions[u as usize].distance(body.positions[l as usize]);
-                assert!(
-                    apart < 0.0012,
-                    "seed {seed}: the resting seam gapes {:.2} mm — the mouth reads open",
-                    apart * 1000.0
-                );
-            }
-
-            let rig = &avatar.rig;
-            let tip = (0..rig.len())
-                .find(|&tip| {
-                    rig.joints[tip].marker
-                        && rig.joints[tip]
-                            .parent
-                            .is_some_and(|pivot| rig.joints[pivot].marker)
-                })
-                .expect("a humanoid has a jaw");
-            let pivot = rig.joints[tip].parent.expect("the tip hangs off the pivot");
-            let mut pose = Pose::rest(rig);
-            pose.rotations[pivot] = Quat::from_rotation_x(20f32.to_radians());
-            let moved = pose
-                .forward(rig)
-                .deform(rig, &body.positions, &avatar.parts.weights);
-            let widest = mouth
-                .upper
-                .iter()
-                .zip(&mouth.lower)
-                .map(|(&u, &l)| moved[u as usize].distance(moved[l as usize]))
-                .fold(0.0f32, f32::max);
-            assert!(
-                widest > 0.008,
-                "seed {seed}: a 20-degree open parts the seam by only {:.1} mm — the mouth \
-                 is still one sheet",
-                widest * 1000.0
-            );
-            // The owner's #155 report, pinned: the lower lip's OUTER skin
-            // travels with the jaw, not only the seam's own edge. The field's
-            // blend has no business below the parting, and this is what holds
-            // that.
-            let tip = mouth
-                .lip
-                .iter()
-                .map(|&v| moved[v as usize].distance(body.positions[v as usize]))
-                .sum::<f32>()
-                / mouth.lip.len().max(1) as f32;
-            assert!(
-                tip > 0.006,
-                "seed {seed}: the lower lip's tip travelled {:.1} mm mean under a                  20-degree open — the lip is stuck on the skull again",
-                tip * 1000.0
-            );
-            let welds = mouth.welds;
-            let corner = moved[welds[0] as usize].distance(moved[welds[1] as usize]);
-            let rest =
-                body.positions[welds[0] as usize].distance(body.positions[welds[1] as usize]);
-            assert!(
-                (corner - rest).abs() < rest * 0.25,
-                "seed {seed}: the mouth's width went {:.1} to {:.1} mm under a jaw open — a \
-                 corner should stretch, not fly",
-                rest * 1000.0,
-                corner * 1000.0
-            );
-        }
-    }
-
-    /// The bodies #498 judged its open mouth on: the default, five rolls
-    /// (6 bearded, 29 full-lipped) and both ends of the mouth-width axis,
-    /// whose welds stand from 0.12 to 0.37 of the head's horizontal reach.
-    fn open_mouths() -> Vec<(String, Avatar)> {
-        let mut bodies: Vec<(String, AvatarRecord)> = vec![(
-            "the default".into(),
-            AvatarRecord::new("Mouthed", Archetype::default()),
-        )];
-        for seed in [1i64, 6, 7, 21, 29] {
-            let mut record = AvatarRecord::new("Mouthed", Archetype::default());
-            record.reroll(seed);
-            bodies.push((format!("seed {seed}"), record));
-        }
-        for width in [-1.0f32, 2.0] {
-            let mut record = AvatarRecord::new("Mouthed", Archetype::default());
-            record.face.mouth_width = width;
-            record.sanitize();
-            bodies.push((format!("mouth width {width}"), record));
-        }
-        bodies
-            .into_iter()
-            .map(|(label, record)| {
-                let avatar = Avatar::build(&record).expect("a biped builds");
-                (label, avatar)
-            })
-            .collect()
-    }
-
-    /// `avatar`'s body with its jaw opened `degrees`.
-    fn jaw_opened(avatar: &Avatar, degrees: f32) -> Vec<Vec3> {
-        let rig = &avatar.rig;
-        let pivot = crate::rig::skin::jaw_pivot(rig).expect("a person has a jaw");
-        let mut pose = crate::anim::Pose::rest(rig);
-        pose.rotations[pivot] = glam::Quat::from_rotation_x(degrees.to_radians());
-        pose.forward(rig)
-            .deform(rig, &avatar.parts.body.positions, &avatar.parts.weights)
-    }
-
-    #[test]
-    fn an_open_mouth_is_a_lens_from_weld_to_weld() {
-        // #498. The opening's lower edge, read from the front as a polyline -
-        // weld, the lower seam left to right, weld - at speech (12 degrees,
-        // `TalkConfig::open`), at 14 and at the 20-degree yawn. Three things a
-        // lens has and the trapezoid did not:
-        // * no sharp turn. The corner field took 0.72 from the jaw over 7 mm
-        //   inside the slit and the lip was the jaw's outright to the weld's
-        //   neighbour, so the edge ran flat, turned up a wall, ran along a
-        //   0.28 shelf and turned again into the weld: 62 to 90 degrees at a
-        //   single vertex on every body here. Now 9.5 to 26, and 33 to 41 on
-        //   the narrowest mouth, a deep U drawn in nine cells a side;
-        // * it closes into the commissure: one cell from a weld the trapezoid
-        //   stood 0.23 to 0.96 as open as its middle (the shelf, or on the
-        //   narrowest mouth almost the whole drop), and the lens 0.02 to 0.07;
-        // * it deepens toward the middle and never rises on the way.
-        for (label, avatar) in open_mouths() {
-            let mouth = avatar
-                .parts
-                .mouth
-                .as_ref()
-                .unwrap_or_else(|| panic!("{label}: no mouth was cut"));
-            for degrees in [12.0f32, 14.0, 20.0] {
-                let moved = jaw_opened(&avatar, degrees);
-                let edge: Vec<Vec3> = std::iter::once(mouth.welds[0])
-                    .chain(mouth.lower.iter().copied())
-                    .chain(std::iter::once(mouth.welds[1]))
-                    .map(|vertex| moved[vertex as usize])
-                    .collect();
-                let heading = |from: Vec3, to: Vec3| (to.y - from.y).atan2(to.x - from.x);
-                let sharpest = edge
-                    .windows(3)
-                    .map(|run| {
-                        let turn = (heading(run[1], run[2]) - heading(run[0], run[1])).abs();
-                        turn.min(std::f32::consts::TAU - turn).to_degrees()
+            let body = &avatar.parts.body.positions;
+            let mut pose = Pose::rest(&avatar.rig);
+            pose.rotations[crate::human::JAW] = Quat::from_rotation_x(20f32.to_radians());
+            let open = pose
+                .forward(&avatar.rig)
+                .deform(&avatar.rig, body, &avatar.parts.weights);
+            let widest = |points: &[Vec3]| {
+                lips.iter()
+                    .map(|&(upper, lower, _)| {
+                        points[upper as usize].distance(points[lower as usize])
                     })
-                    .fold(0.0f32, f32::max);
-                let gaps: Vec<f32> = mouth
-                    .upper
-                    .iter()
-                    .zip(&mouth.lower)
-                    .map(|(&upper, &lower)| moved[upper as usize].y - moved[lower as usize].y)
-                    .collect();
-                let (deepest, widest) = gaps
-                    .iter()
-                    .copied()
-                    .enumerate()
-                    .max_by(|a, b| a.1.total_cmp(&b.1))
-                    .expect("a seam");
-                let rise = gaps[deepest..]
-                    .windows(2)
-                    .map(|pair| pair[1] - pair[0])
-                    .chain(gaps[..=deepest].windows(2).map(|pair| pair[0] - pair[1]))
-                    .fold(0.0f32, f32::max);
-                let closing = gaps[0].max(gaps[gaps.len() - 1]) / widest.max(f32::EPSILON);
-                println!(
-                    "{label} at {degrees} degrees: {:.1} mm open, sharpest turn {sharpest:.1} \
-                     degrees, {closing:.3} as open one cell from a weld, rising {:.2} mm",
-                    widest * 1000.0,
-                    rise * 1000.0
-                );
-                assert!(
-                    sharpest < 50.0,
-                    "{label} at {degrees} degrees: the opening's lower edge turns {sharpest:.1} \
-                     degrees at one vertex - a corner, not a lens (the trapezoid turned 62 to 90)"
-                );
-                assert!(
-                    closing < 0.12,
-                    "{label} at {degrees} degrees: one cell from a weld the mouth is {closing:.3} as \
-                     open as its middle - it does not close into the commissure"
-                );
-                assert!(
-                    rise < 0.00005,
-                    "{label} at {degrees} degrees: the opening rises {:.2} mm on its way from the \
-                     middle to a weld",
-                    rise * 1000.0
-                );
-            }
-        }
-    }
-
-    /// The skin on the lower lip's side of `avatar`'s parting: walked from
-    /// the lower seam, never across the upper seam, a weld or the pocket,
-    /// frontal, out to `across` times the slit's half-width and down to
-    /// `down` head radii under the lower weld.
-    fn under_the_opening(
-        avatar: &Avatar,
-        across: f32,
-        down: f32,
-    ) -> std::collections::HashSet<u32> {
-        let mouth = avatar.parts.mouth.as_ref().expect("a mouth was cut");
-        let rig = &avatar.rig;
-        let body = &avatar.parts.body;
-        let head = *rig.in_zone(Zone::Head).first().expect("a head");
-        let (centre, radius) = (rig.joints[head].position, rig.joints[head].radius);
-        let welds = mouth.welds.map(|weld| body.positions[weld as usize]);
-        let half = 0.5 * ((welds[0].x - centre.x).abs() + (welds[1].x - centre.x).abs());
-        let floor = welds[0].y.min(welds[1].y) - down * radius;
-        let barrier: std::collections::HashSet<u32> = mouth
-            .upper
-            .iter()
-            .chain(&mouth.welds)
-            .chain(&mouth.roof)
-            .chain(&mouth.teeth)
-            .chain(&mouth.floor)
-            .copied()
-            .collect();
-        let window = |vertex: u32| {
-            let at = body.positions[vertex as usize];
-            at.z > centre.z && (at.x - centre.x).abs() <= across * half && at.y >= floor
-        };
-        let mut adjacent: std::collections::HashMap<u32, Vec<u32>> =
-            std::collections::HashMap::new();
-        for face in &body.faces {
-            for at in 0..face.len() {
-                let (a, b) = (face[at], face[(at + 1) % face.len()]);
-                adjacent.entry(a).or_default().push(b);
-                adjacent.entry(b).or_default().push(a);
-            }
-        }
-        let mut under: std::collections::HashSet<u32> =
-            mouth.lower.iter().copied().filter(|&v| window(v)).collect();
-        let mut queue: Vec<u32> = under.iter().copied().collect();
-        while let Some(here) = queue.pop() {
-            for &next in adjacent.get(&here).map_or(&[][..], Vec::as_slice) {
-                if !barrier.contains(&next) && window(next) && under.insert(next) {
-                    queue.push(next);
-                }
-            }
-        }
-        under
-    }
-
-    #[test]
-    fn the_middle_of_the_lower_lip_follows_the_jaw_to_the_chin() {
-        // #498's notch. Across the middle half of the slit, where the lower
-        // lip takes all of the jaw's motion (`face::mouth::parting`), the
-        // skin under the opening carries none of the skull's, down to a
-        // quarter of a radius under the welds - the lip, the sulcus under it
-        // and the top of the chin. The lip band stopped at 0.10 of a radius
-        // until #498, and on seed 29's full lips the row 0.107 down was the
-        // mandible field's: held 0.33 by the skull on the midline while the
-        // lip above it dropped whole, it stayed behind as a dark notch.
-        for (label, avatar) in open_mouths() {
-            let rig = &avatar.rig;
-            let head = *rig.in_zone(Zone::Head).first().expect("a head");
-            let under = under_the_opening(&avatar, 0.5, 0.25);
-            assert!(
-                under.len() > 100,
-                "{label}: {} vertices under the middle of the opening - the walk, not the skin",
-                under.len()
-            );
-            let worst = under
-                .iter()
-                .map(|&vertex| {
-                    let held = avatar.parts.weights.vertices[vertex as usize]
-                        .iter()
-                        .filter(|influence| influence.joint as usize == head)
-                        .map(|influence| influence.weight)
-                        .sum::<f32>();
-                    (
-                        held,
-                        avatar.parts.body.positions[vertex as usize] - rig.joints[head].position,
-                    )
-                })
-                .max_by(|a, b| a.0.total_cmp(&b.0))
-                .expect("skin under the opening");
-            println!(
-                "{label}: the skull holds {:.3} of the skin under the middle of the opening at most \
-                 ({} vertices)",
-                worst.0,
-                under.len()
-            );
-            assert!(
-                worst.0 < 0.02,
-                "{label}: the skull holds {:.3} of the skin at {:+.1} mm across and {:+.1} mm up \
-                 from the head joint, under the middle of the opening - it stays while the lip \
-                 drops",
-                worst.0,
-                worst.1.x * 1000.0,
-                worst.1.y * 1000.0
-            );
-        }
-    }
-
-    #[test]
-    fn the_skin_under_an_open_mouth_has_no_wall() {
-        // #498's cliff: below the opening, the lower lip and the skin under it
-        // dropped as one block while the skin beside it stayed, a wall running
-        // down from each end of the trapezoid's flat bottom toward the chin.
-        // Read at 14 degrees over the skin on the lip's side of the parting -
-        // walked from the lower seam, never across the upper seam, a weld or
-        // the pocket - out to 1.25 times the slit's half-width and down to
-        // 0.14 of a radius under the welds: across every near-horizontal edge,
-        // how much farther one end dropped than the other per millimetre
-        // across, against the opening's own drop per millimetre of half-width
-        // (a lens's sides are as steep as its depth over its width, and a wall
-        // is steeper). 3.2 to 8.9 before #498 on these bodies; 2.4 to 2.6 now.
-        for (label, avatar) in open_mouths() {
-            let mouth = avatar
-                .parts
-                .mouth
-                .as_ref()
-                .unwrap_or_else(|| panic!("{label}: no mouth was cut"));
-            let rig = &avatar.rig;
-            let body = &avatar.parts.body;
-            let head = *rig.in_zone(Zone::Head).first().expect("a head");
-            let centre = rig.joints[head].position;
-            let welds = mouth.welds.map(|weld| body.positions[weld as usize]);
-            let half = 0.5 * ((welds[0].x - centre.x).abs() + (welds[1].x - centre.x).abs());
-            let moved = jaw_opened(&avatar, 14.0);
-            let widest = mouth
-                .upper
-                .iter()
-                .zip(&mouth.lower)
-                .map(|(&upper, &lower)| moved[upper as usize].y - moved[lower as usize].y)
-                .fold(0.0f32, f32::max);
-            let aspect = widest / half;
-
-            let under = under_the_opening(&avatar, 1.25, 0.14);
-            assert!(
-                under.len() > 200,
-                "{label}: {} vertices under the opening - the walk, not the skin",
-                under.len()
-            );
-
-            let mut steepest = (0.0f32, Vec3::ZERO);
-            for face in &body.faces {
-                for at in 0..face.len() {
-                    let (a, b) = (face[at], face[(at + 1) % face.len()]);
-                    if !under.contains(&a) || !under.contains(&b) {
-                        continue;
-                    }
-                    let (pa, pb) = (body.positions[a as usize], body.positions[b as usize]);
-                    let (across, up) = ((pa.x - pb.x).abs(), (pa.y - pb.y).abs());
-                    if across < 0.0002 || across < 2.0 * up {
-                        continue;
-                    }
-                    let drop = |vertex: u32, at: Vec3| at.y - moved[vertex as usize].y;
-                    let shear = (drop(a, pa) - drop(b, pb)).abs() / across / aspect;
-                    if shear > steepest.0 {
-                        steepest = (shear, (pa + pb) * 0.5 - centre);
-                    }
-                }
-            }
-            println!(
-                "{label}: the skin under the opening shears {:.2} at the steepest, {:+.1} mm \
-                 across and {:+.1} mm up from the head joint",
-                steepest.0,
-                steepest.1.x * 1000.0,
-                steepest.1.y * 1000.0
-            );
-            assert!(
-                steepest.0 < 3.0,
-                "{label}: the skin under an open mouth drops {:.2} times as steeply across as the \
-                 opening does, at {:+.1} mm across and {:+.1} mm up from the head joint - a wall",
-                steepest.0,
-                steepest.1.x * 1000.0,
-                steepest.1.y * 1000.0
-            );
-        }
-    }
-
-    #[test]
-    fn an_open_jaw_folds_no_skin_under_it() {
-        // #528's plank. The lower-jaw region let go at the larynx line all
-        // round, so the jaw held the neck's sides under the angle as fully as
-        // the chin, and everything the jaw holds below its hinge swings back
-        // as it opens: at 20 degrees the neck's sides under the angle moved
-        // back 10 to 19 mm against a column that stayed, and stood out as
-        // fins. Counted as faces between the neck joint and the head joint
-        // whose normal turns past 90 degrees from rest, outside the mouth's
-        // own window (the lips, the skin under the opening that the slit's
-        // fields own, and the pocket): 16 to 24 on these bodies before #528,
-        // none since. `face::skull::mandible_hold` has the region and why it
-        // lets go where it does.
-        for (label, avatar) in open_mouths() {
-            let mouth = avatar
-                .parts
-                .mouth
-                .as_ref()
-                .unwrap_or_else(|| panic!("{label}: no mouth was cut"));
-            let rig = &avatar.rig;
-            let body = &avatar.parts.body;
-            let head = *rig.in_zone(Zone::Head).first().expect("a head");
-            let neck = rig.joints[head].parent.expect("a head sits on a neck");
-            let (crest, foot) = (rig.joints[head].position, rig.joints[neck].position);
-            let mut own = under_the_opening(&avatar, 1.25, 0.14);
-            own.extend(
-                mouth
-                    .upper
-                    .iter()
-                    .chain(&mouth.lower)
-                    .chain(&mouth.welds)
-                    .chain(&mouth.roof)
-                    .chain(&mouth.teeth)
-                    .chain(&mouth.floor)
-                    .copied(),
-            );
-            let moved = jaw_opened(&avatar, 20.0);
-            // Newell's normal, which a bent polygon of any size has.
-            let normal = |at: &[Vec3], face: &[u32]| {
-                let mut sum = Vec3::ZERO;
-                for corner in 0..face.len() {
-                    let (u, v) = (
-                        at[face[corner] as usize],
-                        at[face[(corner + 1) % face.len()] as usize],
-                    );
-                    sum += Vec3::new(
-                        (u.y - v.y) * (u.z + v.z),
-                        (u.z - v.z) * (u.x + v.x),
-                        (u.x - v.x) * (u.y + v.y),
-                    );
-                }
-                sum.normalize_or_zero()
+                    .fold(0.0f32, f32::max)
             };
-            let folded: Vec<Vec3> = body
-                .faces
-                .iter()
-                .filter(|face| !face.iter().any(|vertex| own.contains(vertex)))
-                .filter_map(|face| {
-                    let centre = face
-                        .iter()
-                        .map(|&vertex| body.positions[vertex as usize])
-                        .sum::<Vec3>()
-                        / face.len() as f32;
-                    let between = centre.y < crest.y && centre.y > foot.y;
-                    let turned = normal(&body.positions, face).dot(normal(&moved, face)) < 0.0;
-                    (between && turned).then_some(centre - crest)
-                })
-                .collect();
+            let (shut, parted) = (widest(body), widest(&open));
             assert!(
-                folded.is_empty(),
-                "{label}: {} faces of the jaw and the neck turn over when the jaw opens 20 \
-                 degrees, the first {:+.1} mm across, {:+.1} mm up and {:+.1} mm forward of the \
-                 head joint",
-                folded.len(),
-                folded.first().map_or(0.0, |at| at.x * 1000.0),
-                folded.first().map_or(0.0, |at| at.y * 1000.0),
-                folded.first().map_or(0.0, |at| at.z * 1000.0)
+                shut < 0.004,
+                "seed {seed}: the lips stand {shut} m apart at rest"
+            );
+            assert!(
+                parted > 0.02,
+                "seed {seed}: an open jaw parts the lips by {parted} m"
             );
         }
     }
@@ -2553,137 +1329,125 @@ mod tests {
 
     #[test]
     fn a_quadruped_is_bare_and_a_biped_is_dressed() {
-        // The gate that had drifted between two examples, stated once. A body
-        // wears what its plan's anatomy is built for (#365).
+        // A body wears what its plan's anatomy is built for (#365).
         let beast = quadruped();
-        assert!(!beast.parts.handed);
-        assert!(beast.parts.hair.is_none(), "a quadruped grew a fringe");
-        assert!(beast.parts.features.is_none());
-        assert!(beast.parts.outfit.is_empty(), "a quadruped got dressed");
-        assert!(
-            beast.parts.extremities.hands.is_empty(),
-            "a quadruped grew hands"
-        );
+        assert!(beast.cloth.is_none(), "a quadruped got dressed");
         assert!(
             !beast.meshes.iter().any(|m| m.kind != MeshKind::Skin),
             "a quadruped should be skin and eyes only"
         );
 
         let person = biped(1);
-        assert!(person.parts.handed);
-        assert!(person.parts.hair.is_some());
-        assert!(person.parts.features.is_some());
-        assert_eq!(person.parts.outfit.len(), 2);
+        assert!(person.cloth.is_some());
+        for kind in [MeshKind::Skin, MeshKind::Cloth, MeshKind::Hair] {
+            assert!(
+                person.meshes.iter().any(|m| m.kind == kind),
+                "a person has no {}",
+                kind.name()
+            );
+        }
     }
 
     #[test]
-    fn nothing_human_is_carved_into_or_painted_on_a_beast() {
-        // #365. The face relief and the scalp's painted hair used to reach a
-        // quadruped, because both asked for a measured skull rather than a
-        // human one. Its rest surface is the one the cage built, which no carve
-        // has touched - the face's, the chest's and the mouth's alike.
+    fn nothing_human_is_worn_by_or_painted_on_a_beast() {
+        // #365: a beast is the same whatever hair and clothes its record asks for.
         let record = AvatarRecord::new("Beast", Archetype::Quadruped(QuadrupedParams::default()));
-        let config = AvatarConfig::default();
-        let built = Avatar::build_with(&record, &config).expect("a quadruped builds");
-        let traits = face::HeadTraits::of(&record.composites);
-        let bare = crate::build_body(
-            &record.skeleton(),
-            &config.cage,
-            config.subdivisions,
-            &traits,
-        )
-        .expect("meshes");
-        assert!(
-            built.parts.body.positions == bare.positions,
-            "a carve reached a beast's surface"
-        );
-
-        // And it is painted the same whatever hair its record asks for: a
-        // person's full head of it against none at all.
         let mut person = AvatarRecord::new("Person", Archetype::default());
         person.reroll(3);
         let mut hairy = record.clone();
         hairy.hair = person.hair.clone();
-        let shorn = AvatarConfig {
-            hair: Some(HairRecord::bald()),
-            ..config.clone()
-        };
-        let with = Avatar::build_with(&hairy, &config).expect("builds");
-        let without = Avatar::build_with(&hairy, &shorn).expect("builds");
+        hairy.outfit = person.outfit.clone();
+        let plain = Avatar::build(&record).expect("builds");
+        let asked = Avatar::build(&hairy).expect("builds");
+        assert_eq!(plain.meshes, asked.meshes);
         assert!(
-            with.skin.albedo == without.skin.albedo,
+            plain.skin.albedo == asked.skin.albedo,
             "a scalp's hair was painted on a beast"
         );
         // The person it came from does carry it, or this proved nothing.
-        let painted = Avatar::build_with(&person, &config).expect("builds");
-        let bald = Avatar::build_with(&person, &shorn).expect("builds");
+        let painted = Avatar::build(&person).expect("builds");
+        let bald = Avatar::build_with(
+            &person,
+            &AvatarConfig {
+                hair: Some(HairRecord::bald()),
+                ..AvatarConfig::default()
+            },
+        )
+        .expect("builds");
         assert!(painted.skin.albedo != bald.skin.albedo);
+    }
+
+    /// The faces of the skin's draw.
+    fn skin_faces(avatar: &Avatar) -> std::collections::HashSet<Vec<[u32; 3]>> {
+        // By where their corners lie on the chart, and on which side of the body:
+        // a body numbers only the points it draws, and what is strapped on
+        // presses into bare skin where a sleeve would take it.
+        let skin = avatar
+            .meshes
+            .iter()
+            .find(|mesh| mesh.kind == MeshKind::Skin)
+            .expect("a body draws skin");
+        let mesh = &skin.mesh;
+        let place = |&at: &u32| {
+            let (at, uv) = (mesh.positions[at as usize], mesh.uvs[at as usize]);
+            [uv.x.to_bits(), uv.y.to_bits(), u32::from(at.x > 1.0e-4)]
+        };
+        mesh.faces
+            .iter()
+            .map(|face| face.iter().map(place).collect())
+            .collect()
     }
 
     #[test]
     fn a_dressed_body_does_not_draw_the_skin_under_its_clothes() {
-        // #46, and the sentence `plan::zone` and `SkinWeights::zones` had been
-        // making for months before it was true. The saving is asserted as an
-        // exact identity rather than as a threshold: every claimed face, and
-        // only those, and nothing else in the merge moved.
+        // #46: clothes take skin away and add none, and the more they cover the
+        // more they take.
         for seed in [1i64, 7, 42] {
-            // In long sleeves and full trousers, whatever the seed rolls: the
-            // comparison below is against the same body with its sleeves
-            // taken off, and a roll that is already sleeveless compares a
-            // body with itself (#358).
             let mut record = AvatarRecord::new("Built", Archetype::default());
             record.reroll(seed);
-            record.outfit.top.length = 1.0;
+            record.outfit.top.style = "tee".to_owned();
+            record.outfit.trousers.style = "jeans".to_owned();
+            record.outfit.over.style = crate::dress::NONE.to_owned();
             record.outfit.trousers.length = 1.0;
-            let dressed = Avatar::build(&record).expect("a biped builds");
-            let hidden = dressed
-                .parts
-                .outfit
-                .covered(dressed.parts.body.face_count());
-            let owed: usize = hidden
-                .iter()
-                .enumerate()
-                .filter(|&(_, &hidden)| hidden)
-                .map(|(face, _)| dressed.parts.body.faces[face].len().saturating_sub(2))
-                .sum();
-            assert!(
-                owed > 500,
-                "seed {seed}: only {owed} triangles were covered"
-            );
-
-            let mut bare = record.clone();
-            bare.outfit.top.length = 0.0;
-            let undressed = Avatar::build(&bare).expect("a biped builds");
-            let skin = |avatar: &Avatar| {
-                avatar
-                    .drawn(0.0)
-                    .into_iter()
-                    .filter(|mesh| mesh.kind == MeshKind::Skin)
-                    .map(|mesh| mesh.mesh.triangulated().len())
-                    .sum::<usize>()
+            let build = |sleeve: f32, dressed: bool| {
+                let mut record = record.clone();
+                record.outfit.top.length = sleeve;
+                let config = AvatarConfig {
+                    dressed,
+                    atlas: 64,
+                    ..AvatarConfig::default()
+                };
+                skin_faces(&Avatar::build_with(&record, &config).expect("a biped builds"))
             };
-            // Bare sleeves claim less, so the same body draws MORE skin: the
-            // difference is the two sleeves, and it is only a difference of
-            // suppression because everything else about the two bodies is one
-            // record apart.
+            let (long, short, bare) = (build(1.0, true), build(0.0, true), build(1.0, false));
             assert!(
-                skin(&undressed) > skin(&dressed),
-                "seed {seed}: bare sleeves drew {} skin triangles against {}",
-                skin(&undressed),
-                skin(&dressed)
+                short.is_subset(&bare),
+                "seed {seed}: clothes drew skin of their own"
+            );
+            assert!(
+                long.is_subset(&short),
+                "seed {seed}: a longer sleeve bared skin"
+            );
+            let (sleeves, clothes) = (short.len() - long.len(), bare.len() - short.len());
+            println!("seed {seed}: sleeves hide {sleeves} faces, the rest {clothes}");
+            assert!(
+                sleeves > 200,
+                "seed {seed}: the sleeves hide {sleeves} faces"
+            );
+            assert!(
+                clothes > 1_000,
+                "seed {seed}: the clothes hide {clothes} faces"
             );
         }
     }
 
     #[test]
     fn a_body_built_undressed_keeps_every_face_of_its_skin() {
-        // What `AvatarConfig::dressed` is for, and the guard on the trap it was
-        // added for: once a dressed body stops emitting the skin under its
-        // clothes, dropping the cloth draw does not undress it, it holes it.
-        // `examples/render --bare` was doing exactly that.
+        // What `AvatarConfig::dressed` is for: a dressed body does not draw the
+        // skin under its clothes, so dropping the cloth draw does not undress
+        // it, it holes it.
         let mut record = AvatarRecord::new("Built", Archetype::default());
         record.reroll(4);
-        let dressed = Avatar::build(&record).expect("a biped builds");
         let undressed = Avatar::build_with(
             &record,
             &AvatarConfig {
@@ -2692,53 +1456,25 @@ mod tests {
             },
         )
         .expect("a biped builds");
-
-        assert!(undressed.parts.outfit.is_empty());
-        assert!(!dressed.parts.outfit.is_empty());
-        let skin = |avatar: &Avatar| {
-            avatar
-                .drawn(0.0)
-                .into_iter()
-                .find(|mesh| mesh.kind == MeshKind::Skin)
-                .expect("a body draws skin")
-                .mesh
-                .clone()
-        };
-        // Whole: every face the unwrap made, and the attached parts on top.
-        assert!(skin(&undressed).face_count() > undressed.parts.unwrap.faces.len());
-        assert!(
-            skin(&undressed).triangulated().len() > skin(&dressed).triangulated().len() + 1_000,
-            "undressed drew {} skin triangles against a dressed {}",
-            skin(&undressed).triangulated().len(),
-            skin(&dressed).triangulated().len()
-        );
-        assert!(
-            !undressed
-                .drawn(0.0)
-                .iter()
-                .any(|mesh| mesh.kind == MeshKind::Cloth)
+        assert!(undressed.cloth.is_none());
+        assert!(!undressed.meshes.iter().any(|m| m.kind == MeshKind::Cloth));
+        assert_eq!(
+            skin_faces(&undressed).len(),
+            undressed.parts.body.face_count(),
+            "an undressed body misses some of its skin"
         );
     }
 
     #[test]
     fn suppressing_the_covered_skin_leaves_no_vertex_behind() {
-        // A dropped face leaves its corners in the list, and an unwrapped body
-        // vertex carries a position, a chart coordinate, a normal and four
-        // influences. Keeping them would keep most of the cost of the geometry
-        // that was just deleted, and would ship a mesh most of whose points no
-        // triangle refers to.
+        // A dropped face leaves its corners in the list, each with a position, a
+        // chart coordinate, a normal and four influences that nothing draws.
         let avatar = biped(7);
-        let skin = avatar
-            .drawn(0.0)
-            .into_iter()
-            .find(|mesh| mesh.kind == MeshKind::Skin)
-            .expect("a body draws skin");
-        assert!(skin.mesh.channels_are_consistent());
-        let mut used = vec![false; skin.mesh.vertex_count()];
-        for face in &skin.mesh.faces {
-            for &corner in face {
-                used[corner as usize] = true;
-            }
+        let skin = &avatar.meshes[0].mesh;
+        assert!(skin.channels_are_consistent());
+        let mut used = vec![false; skin.vertex_count()];
+        for &corner in skin.faces.iter().flatten() {
+            used[corner as usize] = true;
         }
         assert!(
             used.iter().all(|&used| used),
@@ -2755,11 +1491,7 @@ mod tests {
         let all = kinds.len();
         kinds.sort_unstable();
         kinds.dedup();
-        // **One draw per material, with no exception left.** Skin used to appear
-        // twice — the body and the lids — because a lid moved and nothing
-        // rigged it; #118 gave the four lids joints and folded their shells into
-        // the skin's own mesh, so this is now a plain equality and the gate's
-        // criterion 1 is the thing that holds it (`tests/budget.rs`).
+        // One draw per material, with no exception.
         assert_eq!(all, kinds.len(), "{kinds:?} out of {all} draws");
         assert!(kinds.contains(&MeshKind::Hair));
         assert!(kinds.contains(&MeshKind::Cloth));
@@ -2767,142 +1499,25 @@ mod tests {
     }
 
     #[test]
-    fn hair_keeps_a_shade_per_lock_through_the_merge() {
-        // Merging is only free if nothing is lost by it. One solid in one colour
-        // reads as a helmet, so the walk over brightness has to survive.
+    fn hair_runs_from_its_roots_colour_to_its_tips() {
+        // A head of hair in one colour reads as a helmet.
         let mut record = AvatarRecord::new("Built", Archetype::default());
         record.reroll(3);
-        // **The crop seed 3 rolled until generation 6** (#351): the helmet coin
-        // lands on this seed, and a one-tone shell has no walk from roots to
-        // tips to keep. What this reads is a head of CARDS through the merge,
-        // so it wears the one it always measured, every other axis as rolled.
         record.hair.scalp.style = crate::hair::ScalpStyle::Crop;
+        (record.hair.scalp.roots, record.hair.scalp.tips) = ([0.10; 3], [0.60; 3]);
         let avatar = Avatar::build(&record).expect("a biped builds");
-        let hair = avatar
-            .drawn(0.0)
-            .into_iter()
-            .find(|m| m.kind == MeshKind::Hair)
-            .expect("a biped has hair");
-        // **Measured as the SPREAD between the record's two colours, not as a
-        // count of distinct ones** (#205). Counting quantised tones read
-        // whatever set of station fractions the sampler happened to produce:
-        // index-based sampling gave a clump of N stations the fractions
-        // `k/(N-1)`, so a head with clumps of four, five and six stations
-        // carried a wide assortment of values and the count was comfortably
-        // over eight. Sampling by travel makes those fractions dyadic — 0, ½,
-        // ¼, ¾ — which is CORRECT (a station a quarter of the way down the hair
-        // should be a quarter of the way down the gradient) and which drops the
-        // count to exactly eight without changing anything about whether hair
-        // reads as one solid.
-        //
-        // So it asks the question the name asks: does the merged mesh still walk
-        // from the roots' colour to the tips'? A helmet would be one point on
-        // that line; hair is spread along it.
-        let (roots, tips) = (
-            Vec3::from_array(record.hair.scalp.roots),
-            Vec3::from_array(record.hair.scalp.tips),
-        );
-        let span = tips - roots;
-        assert!(
-            span.length() > 1e-3,
-            "this seed rolled one colour for both ends, so there is no gradient to lose"
-        );
-        let alongs: Vec<f32> = hair
+        let hair = avatar.meshes.iter().find(|m| m.kind == MeshKind::Hair);
+        let shades: Vec<f32> = hair
+            .expect("a biped has hair")
             .mesh
             .colours
             .iter()
-            .map(|colour| (*colour - roots).dot(span) / span.length_squared())
+            .map(|colour| colour.y)
             .collect();
-        let (low, high) = alongs.iter().fold((f32::MAX, f32::MIN), |span, at| {
-            (span.0.min(*at), span.1.max(*at))
-        });
-        assert!(
-            high - low > 0.8,
-            "{} locks span only {:.2} of the way from the roots' colour to the tips', so the \
-             merge has flattened the gradient",
-            avatar.parts.hair.as_ref().map_or(0, Growth::clumps),
-            high - low
-        );
-        let between = alongs
-            .iter()
-            .filter(|along| (0.1..=0.9).contains(*along))
-            .count();
-        assert!(
-            between * 4 > alongs.len(),
-            "only {between} of {} hair vertices are anywhere between the two colours: the \
-             gradient is two flat ends rather than a walk",
-            alongs.len()
-        );
-
-        // **And ACROSS the locks, not only down each one** (#339). A head of
-        // cards drawn in the record's two colours is a gradient laid over one
-        // flat mass: every card is the same colour at the same share of its
-        // length, and at any distance that reads as a helmet with a fade on it.
-        // So the scalp's cards are read at their first station, where every one
-        // of them is at the same share of its length and lies under the same
-        // shadow, and what is left between them is each card's own tone.
-        let growth = avatar.parts.hair.as_ref().expect("a biped grows hair");
-        let scalp = growth
-            .grown
-            .first()
-            .filter(|grown| grown.follicle == crate::hair::Follicle::Scalp)
-            .expect("this seed grows a scalp, and the scalp is grown first");
-        let origin = avatar.rig.joints[growth.head].position;
-        let shade = |colour: Vec3| colour.dot(Vec3::new(0.2126, 0.7152, 0.0722));
-        // A card is a run of quads [s, s+1, s+3, s+2] with s stepping by two,
-        // and the merge keeps the loft's order: a new card begins wherever the
-        // step does not.
-        let mut cards: Vec<(f32, f32)> = Vec::new();
-        let mut previous: Option<u32> = None;
-        for face in &hair.mesh.faces[..scalp.tris / 2] {
-            let first = face[0];
-            if previous.is_none_or(|previous| first != previous + 2) {
-                let root = first as usize;
-                // Its azimuth one station out of the pole, where every scalp
-                // card is still on its own meridian.
-                let out =
-                    (hair.mesh.positions[root + 2] + hair.mesh.positions[root + 3]) * 0.5 - origin;
-                cards.push((out.x.atan2(out.z), shade(hair.mesh.colours[root])));
-            }
-            previous = Some(first);
-        }
-        assert!(
-            cards.len() >= 16,
-            "only {} scalp cards to compare",
-            cards.len()
-        );
-        let (low, high) = cards.iter().fold((f32::MAX, f32::MIN), |span, (_, tone)| {
-            (span.0.min(*tone), span.1.max(*tone))
-        });
-        let mean = cards.iter().map(|(_, tone)| tone).sum::<f32>() / cards.len() as f32;
-        // The style's tone is six per cent either way, so a spread under half
-        // of that whole range is a tone that is not reaching the vertices.
-        assert!(
-            high - low > mean * 0.06,
-            "the scalp's {} cards span only {:.1}% of their mean shade at their roots, so \
-             neighbouring locks cannot separate",
-            cards.len(),
-            (high - low) / mean * 100.0
-        );
-        // **Correlated with nothing**: round the head, a card's step from its
-        // neighbour is about as big as its step from the card opposite. A tone
-        // that followed position would be a stripe, and a stripe is a pattern
-        // rather than an interior.
-        cards.sort_by(|one, two| one.0.total_cmp(&two.0));
-        let count = cards.len();
-        let step = |apart: usize| {
-            (0..count)
-                .map(|at| (cards[at].1 - cards[(at + apart) % count].1).abs())
-                .sum::<f32>()
-                / count as f32
-        };
-        assert!(
-            step(1) > step(count / 2) * 0.5,
-            "neighbouring cards differ by {:.4} and opposite ones by {:.4}: the tone follows \
-             position round the head",
-            step(1),
-            step(count / 2)
-        );
+        let low = shades.iter().copied().fold(f32::MAX, f32::min);
+        let high = shades.iter().copied().fold(f32::MIN, f32::max);
+        println!("shades {low}..{high}");
+        assert!(high - low > 0.3, "the locks span only {low}..{high}");
     }
 
     #[test]
@@ -2918,9 +1533,27 @@ mod tests {
                 .sum::<usize>()
         );
         assert_eq!(avatar.budget.joints, avatar.rig.len());
-        // Three RGBA8 maps of the configured size.
-        let side = AvatarConfig::default().atlas as usize;
-        assert_eq!(avatar.budget.texture_bytes, side * side * 4 * 3);
+        // Three RGBA8 maps for the skin, at the configured size, for the cloth,
+        // no larger, and for the finishes of what else is worn, and the glow of
+        // whichever of them has one. A map may carry its smaller copies, which
+        // are a third more.
+        let side = AvatarConfig::default().atlas;
+        let cloth = avatar.cloth.as_ref().expect("a dressed biped");
+        assert!(cloth.width <= side && cloth.height <= side);
+        assert_eq!((avatar.skin.width, avatar.skin.height), (side, side));
+        let bytes = [Some(&avatar.skin), Some(cloth), avatar.finish.as_ref()]
+            .into_iter()
+            .flatten()
+            .map(|map| {
+                let glow = map.emissive.as_ref().map_or(0, Vec::len);
+                (map.width * map.height) as usize * 4 * 3 + glow
+            })
+            .sum::<usize>();
+        let counted = avatar.budget.texture_bytes;
+        assert!(
+            (bytes..=bytes * 4 / 3 + 64).contains(&counted),
+            "{counted} bytes of texture against {bytes}"
+        );
     }
 
     #[test]
@@ -3063,33 +1696,34 @@ mod tests {
     }
 
     #[test]
-    fn a_lid_joint_is_a_marker_and_holds_no_body_skin() {
-        // #136's contract, which #118's own comment predicted every new skull
-        // joint would erode. A lid joint stands for no surface — it is a hinge
-        // inside the head — so nothing asking what lies under a point may find
-        // one, and `skin::bind` must never have offered it a cheek.
+    fn a_lid_joint_is_a_marker_and_holds_its_own_lid_alone() {
+        // #136: a lid joint is a hinge inside the head, so nothing asking what
+        // lies under a point may find one, and it holds the skin of its lid and
+        // none of the cheek.
         let avatar = biped(5);
         let eyes = avatar.parts.eyes.as_ref().expect("a biped has eyes");
-        let lids: Vec<usize> = eyes.lids().map(|(_, joint)| joint).collect();
-        assert_eq!(lids.len(), 4, "a pair of eyes has four lids");
-        for &joint in &lids {
-            assert!(
-                avatar.rig.joints[joint].marker,
-                "lid joint {joint} is not a marker"
-            );
-            assert!(
-                !avatar.rig.surfaced().any(|surfaced| surfaced == joint),
-                "lid joint {joint} answers a surface query"
-            );
-        }
-        for (vertex, influences) in avatar.parts.weights.vertices.iter().enumerate() {
-            for influence in influences {
-                assert!(
-                    !lids.contains(&(influence.joint as usize)) || influence.weight == 0.0,
-                    "body vertex {vertex} is held by a lid joint"
-                );
+        let head = avatar.rig.joints[eyes.head].position;
+        let mut held = 0;
+        for eye in [&eyes.left, &eyes.right] {
+            let pivot = head + eye.pivot;
+            for joint in [eye.upper_joint, eye.lower_joint] {
+                let joint = joint.expect("a built pair is rigged");
+                assert!(avatar.rig.joints[joint].marker, "lid {joint} is no marker");
+                assert!(!avatar.rig.surfaced().any(|surfaced| surfaced == joint));
+                let vertices = &avatar.parts.weights.vertices;
+                for (at, influences) in avatar.parts.body.positions.iter().zip(vertices) {
+                    if influences
+                        .iter()
+                        .any(|held| held.joint as usize == joint && held.weight > 0.0)
+                    {
+                        held += 1;
+                        let far = at.distance(pivot);
+                        assert!(far < 0.035, "lid {joint} holds skin {far} m from its eye");
+                    }
+                }
             }
         }
+        assert!(held > 40, "the lids hold {held} vertices");
     }
 
     #[test]
@@ -3127,96 +1761,44 @@ mod tests {
         .expect("builds")
     }
 
-    /// Grows a body with one hair length and nothing else changed.
-    fn at_length(length: f32) -> Avatar {
-        let record = AvatarRecord::new("Built", Archetype::default());
-        Avatar::build_with(
-            &record,
-            &AvatarConfig {
-                hair: Some(HairRecord {
-                    scalp: crate::hair::Tress {
-                        style: crate::hair::ScalpStyle::Crop,
-                        cut: crate::hair::Cut {
-                            length,
-                            ..crate::hair::Cut::default()
-                        },
-                        ..Default::default()
-                    },
-                    ..HairRecord::default()
-                }),
-                ..Default::default()
-            },
-        )
-        .expect("builds")
-    }
-
     #[test]
     fn a_hair_override_replaces_the_record_and_nothing_else() {
-        // **`cropped` was 0.0 and is 0.1, because zero is no longer a length**
-        // (#124). This test is about the override path, not about the bottom of
-        // the axis, and it was asserting on a value that now grows nothing —
-        // which would have failed at `.expect("hair")` rather than saying so.
-        //
-        // Measured as how far the hair reaches below the head joint rather than
-        // as a `drop` the shell used to report: the clump engine has no such
-        // number, and the thing the override is supposed to change is how long
-        // the hair is.
-        let reach = |avatar: &Avatar| {
-            let hair = avatar.parts.hair.as_ref().expect("hair");
-            hair.mesh
-                .positions
-                .iter()
-                .map(|point| -point.y)
-                .fold(f32::MIN, f32::max)
+        let mut record = AvatarRecord::new("Built", Archetype::default());
+        record.reroll(6);
+        let mut asked = record.clone();
+        asked.hair = AvatarRecord::default().hair;
+        asked.hair.scalp.style = crate::hair::ScalpStyle::Braids { rows: 0.5 };
+        assert_ne!(asked.hair, record.hair);
+        let config = AvatarConfig {
+            hair: Some(asked.hair.clone()),
+            ..AvatarConfig::default()
         };
-        // **A length axis moves what HANGS, not what the card covers** (#204).
-        // A scalp card runs from the crown to the hairline whatever the record
-        // asks for — that is what covers a head — and the axis is how far it
-        // carries on past it. So the ratio between a short crop and a long one is
-        // no longer the ratio of their axes: measured, 46.1 mm against 64.9, where
-        // this asked for half again. Asserted as a real difference in millimetres
-        // instead, which is what the override is for.
-        let cropped = at_length(0.1);
-        let long = at_length(1.0);
-        assert!(
-            reach(&long) > reach(&cropped) + 0.010,
-            "a long crop reaches {:.1} mm below the head joint against a short one\'s {:.1}",
-            reach(&long) * 1000.0,
-            reach(&cropped) * 1000.0
-        );
+        let own = Avatar::build(&record).expect("builds");
+        let overridden = Avatar::build_with(&record, &config).expect("builds");
+        let written = Avatar::build(&asked).expect("builds");
+        assert_eq!(overridden.meshes, written.meshes);
+        assert!(overridden.skin.albedo == written.skin.albedo);
+        assert_eq!(overridden.rig, own.rig);
+        for (new, old) in overridden.meshes.iter().zip(&own.meshes) {
+            assert_eq!(new.kind, old.kind);
+            assert_eq!(new.mesh == old.mesh, new.kind != MeshKind::Hair);
+        }
     }
 
     #[test]
     fn a_record_that_asks_for_no_hair_grows_none() {
-        // **The whole set, not a shorter one** (#124). The fall is only part of
-        // what a head of hair costs here — the mass was a sculpted shell — so a
-        // length of zero used to build a bucket hat: 3,656 triangles and a draw
-        // call, on a record asking for none.
-        //
-        // **And "no hair" is a style rather than a length now** (#202). #124
-        // had to make the bottom of the length axis a cliff — `0.001` a full
-        // hood and `0.000` nothing — because there was no other way for a
-        // record to say bald, and its own docstring called that out as the
-        // price of the arrangement. Every region has a `None` style now, so the
-        // cliff is gone: a length of zero is short hair, and none is none.
-        //
-        // Asserted three ways because "no hair" has three meanings and the
-        // cheap one would pass on its own: nothing in `parts`, nothing drawn,
-        // and a draw call fewer than the same body with hair. A part that is
-        // `None` while its mesh is still in the merge is exactly the sort of
-        // half-removal this crate has caught before.
+        // "No hair" is a style rather than a length (#202): a length of zero is
+        // short hair, and none is none.
         let bald = bald();
-        assert!(
-            bald.parts.hair.is_none(),
-            "a record asked for no hair and got some"
-        );
         let drawn: Vec<MeshKind> = bald.drawn(0.0).iter().map(|item| item.kind).collect();
         assert!(
             !drawn.contains(&MeshKind::Hair),
             "no hair was grown and one was still drawn: {drawn:?}"
         );
 
-        let haired = at_length(0.5);
+        let mut haired = AvatarRecord::new("Haired", Archetype::default());
+        haired.hair.scalp.style = crate::hair::ScalpStyle::Crop;
+        let haired = Avatar::build(&haired).expect("builds");
         assert!(
             bald.budget.meshes < haired.budget.meshes,
             "a bald body costs {} draws against a haired body's {}, so the hair's \
@@ -3281,7 +1863,6 @@ mod tests {
             back.parts.surface, built.parts.surface,
             "the measured surface must survive"
         );
-        assert_eq!(back.parts.handed, built.parts.handed);
 
         // And what it does not: the merge's own inputs are dropped, which is
         // the whole reason the payload is affordable.
@@ -3290,7 +1871,6 @@ mod tests {
             "the un-charted body mesh rode along and doubled the payload"
         );
         assert!(back.parts.zones.is_empty());
-        assert!(back.parts.features.is_none());
     }
 
     #[test]

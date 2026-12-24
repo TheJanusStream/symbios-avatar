@@ -4,9 +4,8 @@
 //! as a fin side on, and showed slits between the bands; and its forelock was a
 //! second zone of cards between the ears, apart from it. A real mane runs on from
 //! the back, over the neck and the poll between the ears, to the forehead. So the
-//! mane zone and the forelock zone are drawn together as one solid, as a person's
-//! helmet-family hair is ([`crate::hair::shell`]), in the hair's own draw, cut from
-//! the same strand mask.
+//! mane zone and the forelock zone are drawn together as one solid, in the hair's
+//! own draw, cut from the same strand mask.
 //!
 //! **One solid, rooted on one line.** The line runs up the crest the rig draws
 //! ([`Crest`], #389) to the poll, and on from there over the head's declared surface
@@ -86,8 +85,7 @@ use super::zone::Lock;
 use super::{Bed, Crest, Crested, PARTING};
 use crate::det::{DetMath, Rot, from_rotation_arc, sin_cos};
 use crate::face::step;
-use crate::hair::clump::loft::loft;
-use crate::hair::clump::{Root, Shape};
+use crate::hair::clump::{Root, Shape, loft};
 use crate::hair::mask::{self, StrandMask};
 use crate::mesh::{PolyMesh, VertexSkin};
 use crate::plan::Fur;
@@ -137,7 +135,7 @@ pub(super) const NEAR: Grid = Grid {
 
 /// The grid a mane is drawn on far off (#407), in the far tier's hair: two spans a
 /// lock, six rows, and no fringe. 560 triangles, a little over a quarter of the
-/// near one, as a scalp's far shell is of its near one.
+/// near one.
 ///
 /// Provenance: **judged by render** at twelve metres, where a lock is a few
 /// pixels wide.
@@ -750,7 +748,7 @@ pub(super) fn grow(
                     weight: 1.0,
                     skin: bindings[at(column, fringe.row)],
                 };
-                loft(&mut solid, &seat, &fringe, None, roots, tips);
+                loft(&mut solid, &seat, &fringe, roots, tips);
             }
         }
     }

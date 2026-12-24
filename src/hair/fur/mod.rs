@@ -1,18 +1,14 @@
 //! A beast's fur (#369): the hair system's grown layer, on a body's own zones.
 //!
-//! A person grows hair on five regions of a measured head. A beast grows it
-//! where its plan says long hair grows - a mane from the withers over the poll to
+//! A beast grows long hair where its plan says it grows - a mane from the withers over the poll to
 //! its forelock, a ruff round the neck, a brush along the tail, feathering at the
 //! fetlocks, tufts at the ears' tips - and wears its coat, painted (#368),
-//! everywhere else. Every zone but the mane is cards, the clump engine's own
-//! ([`super::clump`]): each zone ([`FurZone`]) is a mask over the body's faces
-//! that roots are scattered on by area and weight, and a curve each root's card
-//! follows, lofted as a person's are. Three things differ from a head of hair:
+//! everywhere else. Every zone but the mane is cards (`hair::clump`): each
+//! zone ([`FurZone`]) is a mask over the body's faces that roots are scattered on
+//! by area and weight, and a curve each root's card follows.
 //!
-//! - **Body space, bound by its root all the way down.** A head's cards are
-//!   handed over to the head as they leave the skin; fur never lets go of the
-//!   skin it grows from, so a brush rides the tail's springs and feathering
-//!   the pasterns.
+//! - **Body space, bound by its root all the way down**, so a brush rides the
+//!   tail's springs and feathering the pasterns.
 //! - **Coloured from the coat**: each card takes the coat's colour at its root,
 //!   asked of the painter at a point, so a tabby's brush is ringed and a
 //!   piebald's ruff patched - and a bay's or a dun's tail is its dark.
@@ -29,7 +25,7 @@
 //! **A mane is one solid** (#407), from the withers along the crest the rig draws
 //! (`Crest`), over the poll between the ears and down the forehead as its
 //! forelock: two surfaces lofted on columns in irregular locks, the inner one laid
-//! on the skin, as a person's helmet-family hair is a solid ([`super::shell`]).
+//! on the skin.
 //! The forelock's zone grows nothing of its own: it is the mane's end. See
 //! `mane` for how it is built, bound and shaded.
 //!
@@ -49,8 +45,8 @@
 //!
 //! Drawn in the hair's draw: a beast grows no person's hair, so fur is the
 //! one draw more a furred beast makes than a bald one - three in all, inside
-//! the budget's four. Tiered under [`MAX_TRIANGLES`] as a head is under its
-//! own: a zone's count is a request (`plan.md`, risk 5), and the mane's solid a
+//! the budget's four. Tiered under [`MAX_TRIANGLES`]:
+//! a zone's count is a request (`plan.md`, risk 5), and the mane's solid a
 //! fixed cost the tier does not thin. A build asked for a far tier
 //! (`AvatarConfig::far_hair`) grows the same cards with the mane's solid on a
 //! coarser grid beside it (`grow`).
@@ -77,12 +73,9 @@ use glam::Vec3;
 use rand::{Rng, SeedableRng};
 use rand_pcg::Pcg64Mcg;
 
-use super::clump::Root;
-use super::clump::loft::loft;
-use super::clump::scatter::{area_of, inside};
+use super::clump::{Root, area_of, inside, loft, moller};
 use crate::face::beast::Ears;
 use crate::face::step;
-use crate::hair::shell::face::moller;
 use crate::mesh::{PolyMesh, VertexSkin};
 use crate::plan::{Coat, Fur, Zone};
 use crate::rig::{Influence, Rig, SkinWeights};
@@ -106,8 +99,7 @@ use zone::Lock;
 pub const MAX_TRIANGLES: usize = 9_000;
 
 /// How many times fur is regrown by the measured ratio to get under
-/// [`MAX_TRIANGLES`], and how far under it such a regrowth aims:
-/// [`super::clump::grow_head`]'s two, for its reasons.
+/// [`MAX_TRIANGLES`], and how far under it such a regrowth aims.
 const TIER_PASSES: usize = 3;
 const TIER_AIM: f32 = 0.98;
 
@@ -120,8 +112,7 @@ const LAST_AIM: f32 = 0.9;
 const LAST_PASSES: usize = 5;
 
 /// How far a root may move inside its share of a zone's area, and how many
-/// times one is redrawn inside its face before it is given up:
-/// [`super::clump::scatter`]'s, for its reasons.
+/// times one is redrawn inside its face before it is given up.
 const JITTER: f32 = 0.8;
 const RETRIES: usize = 4;
 
@@ -407,7 +398,7 @@ fn grow_share(bed: &Bed, fur: &Fur, seed: i64, share: f32, maned: bool) -> FurGr
                 .filter(|_| zone == FurZone::Tail)
                 .unwrap_or(colour)
                 .lerp(Vec3::ONE, 0.08);
-            if loft(&mut growth.mesh, root, &lock, None, colour, tips) > 0 {
+            if loft(&mut growth.mesh, root, &lock, colour, tips) > 0 {
                 clumps += 1;
             }
         }
@@ -480,8 +471,7 @@ fn stream_seed(seed: i64, zone: FurZone) -> u64 {
 /// body zone it landed in, and keeps those `kept` keeps: every root is drawn, so a
 /// kept one lands where it would among all of them.
 ///
-/// [`super::clump::scatter::scatter`]'s stratified sample with its mask
-/// swapped for the zone's: a face holds roots in proportion to its area
+/// A stratified sample: a face holds roots in proportion to its area
 /// times the zone's weight there, and a root is redrawn inside its face
 /// until the weight where it lands accepts it.
 fn scatter(bed: &Bed, zone: FurZone, kept: &Thinned, stream: &mut Pcg64Mcg) -> Vec<(Root, Zone)> {
@@ -911,7 +901,7 @@ fn neck_faces(bed: &Bed) -> Vec<[Vec3; 3]> {
 fn first_exit(triangles: &[[Vec3; 3]], from: Vec3, ray: Vec3) -> Option<f32> {
     triangles
         .iter()
-        .filter_map(|&[a, b, c]| moller(from, ray, a, b, c).map(|(distance, _, _)| distance))
+        .filter_map(|&triangle| moller(from, ray, triangle))
         .min_by(f32::total_cmp)
 }
 
@@ -958,10 +948,7 @@ impl Near {
         let near = self
             .kept
             .iter()
-            .filter_map(|&index| {
-                let [a, b, c] = triangles[index];
-                moller(from, ray, a, b, c).map(|(distance, _, _)| distance)
-            })
+            .filter_map(|&index| moller(from, ray, triangles[index]))
             .min_by(f32::total_cmp);
         match near {
             Some(distance) if distance < self.within => Some(distance),

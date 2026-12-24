@@ -1,9 +1,24 @@
 //! What a record asks an outfit to be.
 //!
-//! Two garments, a top and a pair of trousers, each with the same three
-//! things: an explicit colour, how far down the limbs it runs, and optionally
-//! a texture to be made of. The colour and the length used to be something
-//! else, and this module reads records written either way.
+//! Four slots: a top, what is worn over it, trousers, and shoes. Each names a
+//! style ([`TOPS`], [`OVERS`], [`TROUSERS`], [`SHOES`]), an explicit colour, a
+//! second colour for the part that has one, how far down the limbs it runs,
+//! and optionally a texture to be made of. The colour and the length used to
+//! be something else, there used to be two slots of one style each, and this
+//! module reads records written either way.
+//!
+//! ## Styles
+//!
+//! An open list of names. A name this build does not know is kept as it was
+//! written and worn as the slot's first style: somebody in a garment of a
+//! newer build is dressed, if not in the right thing. `none` leaves a slot
+//! empty, down to the painted vest and shorts every skin has. A record
+//! written before there were styles wears the default's in the slots it does
+//! not mention, so it comes back in a whole outfit in its own colours.
+//!
+//! A few styles change what the other slots show. A dress is worn without
+//! trousers whatever that slot says, and a tank top or a dress leaves the
+//! arms bare, so the painted vest under it loses its sleeves.
 //!
 //! ## Colour
 //!
@@ -17,8 +32,7 @@
 //! joint and `1` its end** — sleeveless, elbow, wrist for a top; hip, knee,
 //! ankle for trousers — so a value names the same landmark on every body
 //! whatever its proportions. Each half is a share of that segment's own bone,
-//! and the hem is a ring square to the bone it crosses (see
-//! [`super::garment::GarmentCut::limbs`]).
+//! and the hem is a ring square to the bone it crosses.
 //!
 //! Lengths used to be three named cuts each, on the argument that a slider
 //! would spend most of its range on hems that look like mistakes. The owner
@@ -44,11 +58,19 @@ use serde::ser::{SerializeStruct, Serializer};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-use super::garment::dye;
+use super::dye;
 use super::surface::GarmentTexture;
 
 /// How far a top's sleeves may run: from none at all to the wrist.
 pub const SLEEVE_RANGE: (f32, f32) = (0.0, 1.0);
+
+/// A short sleeve: half way down the upper arm.
+pub const SHORT_SLEEVE: f32 = 0.28;
+
+/// How far what is worn over a top may run: its sleeves as a top's do, and
+/// the hem of a coat, a robe or a cloak from its shortest at `0` to its
+/// longest at `1`: the knee for a coat, the ankle for the others.
+pub const OVER_RANGE: (f32, f32) = (0.0, 1.0);
 
 /// How far trousers may run: from [`SHORTS`] to the ankle.
 pub const TROUSER_RANGE: (f32, f32) = (SHORTS, 1.0);
@@ -64,7 +86,7 @@ pub const TROUSER_RANGE: (f32, f32) = (SHORTS, 1.0);
 /// **It does not clear the crotch on every body** (#281): the crotch's skin
 /// hangs below and inside the hip, and read along the thigh's bone it lies at
 /// 0.17 to 0.21 of the leg on seed 9. What covers it is the claim, which takes
-/// a face touching the pelvis at any length (`garment::claimed`), not this.
+/// a face touching the pelvis at any length, not this.
 ///
 /// Provenance: **measured** at #314, as the thigh share it was.
 pub const SHORTS: f32 = 0.35 * 0.5;
@@ -89,10 +111,51 @@ const TOP_DYE: (f32, f32) = (0.04, 0.62);
 /// The colour of trousers when a record does not say, likewise.
 const TROUSER_DYE: (f32, f32) = (0.61, 0.20);
 
+/// The styles a top comes in. The first is what an unknown name is worn as.
+/// A dress is one: its length is its skirt's.
+pub const TOPS: [&str; 7] = ["tee", "top", "sweater", "tank", "tunic", "dress", NONE];
+
+/// The styles of what is worn over a top.
+pub const OVERS: [&str; 11] = [
+    "jacket",
+    "shirt",
+    "coat",
+    "overcoat",
+    "hoodie",
+    "waistcoat",
+    "robe",
+    "cloak",
+    "breastplate",
+    "suit",
+    NONE,
+];
+
+/// The styles of trousers, and what is worn instead of them.
+pub const TROUSERS: [&str; 6] = ["jeans", "slims", "cargo", "skirt", "longskirt", NONE];
+
+/// The styles of shoes.
+pub const SHOES: [&str; 6] = [
+    "sneakers",
+    "boots",
+    "tallboots",
+    "sandals",
+    "techboots",
+    NONE,
+];
+
+/// The style of an empty slot.
+pub const NONE: &str = "none";
+
+/// Longest style name kept, in bytes.
+const LONGEST_NAME: usize = 64;
+
 /// One garment, as a record describes it.
 #[derive(Clone, Debug, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct GarmentParams {
+    /// Which garment it is: one of its slot's names, or one this build does
+    /// not know, kept as it was read.
+    pub style: String,
     /// The colour it is dyed, in sRGB.
     ///
     /// Free rather than a point on a ramp, as hair and irises are, and sRGB
@@ -100,6 +163,10 @@ pub struct GarmentParams {
     /// multiplied by it, so white shows a texture as its generator paints it.
     #[serde(with = "crate::plan::scaled::triple")]
     pub colour: [f32; 3],
+    /// The colour of its second part, in sRGB: a collar band, a lining, a
+    /// belt, a heel. `None` takes one that goes with [`Self::colour`].
+    #[serde(with = "accent", skip_serializing_if = "Option::is_none")]
+    pub accent: Option<[f32; 3]>,
     /// How far down the limbs it runs: `0` the root, `½` the middle joint,
     /// `1` the end — see the module documentation.
     #[serde(with = "crate::plan::scaled")]
@@ -126,10 +193,48 @@ impl GarmentParams {
                 default
             });
         }
+        if let Some(accent) = &mut self.accent {
+            for (channel, &default) in accent.iter_mut().zip(&fallback.colour) {
+                *channel = quantize(if channel.is_finite() {
+                    channel.clamp(0.0, 1.0)
+                } else {
+                    default
+                });
+            }
+        }
+        if self.style.is_empty() || self.style.len() > LONGEST_NAME {
+            self.style.clone_from(&fallback.style);
+        }
         self.length = crate::plan::sanitize_axis(self.length, fallback.length, range);
         if let Some(texture) = &mut self.texture {
             texture.sanitize();
         }
+    }
+
+    /// The style as this build wears it: its own if it is one of `styles`,
+    /// else the first of them.
+    #[must_use]
+    pub fn worn<'a>(&'a self, styles: &[&'a str]) -> &'a str {
+        styles
+            .iter()
+            .copied()
+            .find(|style| *style == self.style)
+            .unwrap_or(styles[0])
+    }
+}
+
+/// An accent on the wire: thousandths, as every colour is.
+mod accent {
+    use serde::{Serialize as _, Serializer};
+
+    #[allow(clippy::ref_option, reason = "the signature serde asks for")]
+    pub fn serialize<S: Serializer>(
+        accent: &Option<[f32; 3]>,
+        serializer: S,
+    ) -> Result<S::Ok, S::Error> {
+        accent
+            .map(|colour| colour.map(|channel| (channel * 1000.0).round() as i64))
+            .serialize(serializer)
     }
 }
 
@@ -140,23 +245,29 @@ impl GarmentParams {
 pub struct OutfitParams {
     /// The top: its sleeves are its length.
     pub top: GarmentParams,
+    /// What is worn over it: the sleeves of a jacket or a shirt, the hem of a
+    /// coat are its length.
+    pub over: GarmentParams,
     /// The trousers: their legs are their length.
     pub trousers: GarmentParams,
+    /// The shoes. They have one length, whatever theirs says.
+    pub shoes: GarmentParams,
 }
 
 impl Default for OutfitParams {
     fn default() -> Self {
+        let plain = |style: &str, colour: [f32; 3], length: f32| GarmentParams {
+            style: style.to_owned(),
+            colour: colour.map(crate::plan::scaled::quantize),
+            accent: None,
+            length,
+            texture: None,
+        };
         Self {
-            top: GarmentParams {
-                colour: dyed(TOP_DYE),
-                length: FOREARM,
-                texture: None,
-            },
-            trousers: GarmentParams {
-                colour: dyed(TROUSER_DYE),
-                length: TROUSER_RANGE.1,
-                texture: None,
-            },
+            top: plain("tee", [0.88, 0.86, 0.82], SHORT_SLEEVE),
+            over: plain("jacket", [0.10, 0.24, 0.26], OVER_RANGE.1),
+            trousers: plain("jeans", [0.23, 0.29, 0.38], TROUSER_RANGE.1),
+            shoes: plain("sneakers", [0.82, 0.80, 0.77], 1.0),
         }
     }
 }
@@ -166,16 +277,21 @@ impl OutfitParams {
     pub fn sanitize(&mut self) {
         let defaults = Self::default();
         self.top.sanitize(SLEEVE_RANGE, &defaults.top);
+        self.over.sanitize(OVER_RANGE, &defaults.over);
         self.trousers.sanitize(TROUSER_RANGE, &defaults.trousers);
+        self.shoes.sanitize((0.0, 1.0), &defaults.shoes);
     }
 
-    /// Whether either garment asks for a texture this build can draw.
-    ///
-    /// What decides whether a build paints a cloth atlas at all: an outfit
-    /// in plain colours costs nothing beyond its geometry.
+    /// The four slots, from the skin out as far as a top goes under a jacket.
+    #[must_use]
+    pub fn slots(&self) -> [&GarmentParams; 4] {
+        [&self.top, &self.over, &self.trousers, &self.shoes]
+    }
+
+    /// Whether any of its garments asks for a texture this build can draw.
     #[must_use]
     pub fn is_textured(&self) -> bool {
-        [&self.top, &self.trousers].into_iter().any(|garment| {
+        self.slots().into_iter().any(|garment| {
             garment
                 .texture
                 .as_ref()
@@ -191,9 +307,11 @@ fn dyed((hue, shade): (f32, f32)) -> [f32; 3] {
 
 impl Serialize for OutfitParams {
     fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        let mut outfit = serializer.serialize_struct("OutfitParams", 2)?;
+        let mut outfit = serializer.serialize_struct("OutfitParams", 4)?;
         outfit.serialize_field("top", &self.top)?;
+        outfit.serialize_field("over", &self.over)?;
         outfit.serialize_field("trousers", &self.trousers)?;
+        outfit.serialize_field("shoes", &self.shoes)?;
         outfit.end()
     }
 }
@@ -203,7 +321,9 @@ impl Serialize for OutfitParams {
 #[serde(default, rename_all = "camelCase")]
 struct Wire {
     top: Option<GarmentWire>,
+    over: Option<GarmentWire>,
     trousers: Option<GarmentWire>,
+    shoes: Option<GarmentWire>,
     // Written before 0.10: see the module documentation.
     sleeve: Option<Value>,
     leg: Option<Value>,
@@ -219,7 +339,9 @@ struct Wire {
 #[derive(Default, Deserialize)]
 #[serde(default)]
 struct GarmentWire {
+    style: Option<String>,
     colour: Option<[i64; 3]>,
+    accent: Option<[i64; 3]>,
     length: Option<i64>,
     texture: Option<Value>,
 }
@@ -232,6 +354,8 @@ impl GarmentWire {
     /// [`GarmentTexture::from_wire`].
     fn onto(self, default: GarmentParams) -> GarmentParams {
         GarmentParams {
+            style: self.style.unwrap_or(default.style),
+            accent: self.accent.map(|raw| raw.map(thousandths)),
             colour: self
                 .colour
                 .map_or(default.colour, |raw| raw.map(thousandths)),
@@ -273,6 +397,7 @@ fn legacy(
         colour: dyed((hue, shade)),
         length,
         texture: None,
+        ..default
     }
 }
 
@@ -289,6 +414,14 @@ impl<'de> Deserialize<'de> for OutfitParams {
         // A garment block wins over the old fields: a record carrying both
         // was written by this build, which never writes the old ones, so the
         // block is the newer of the two.
+        let of_two = wire.top.is_some()
+            || wire.trousers.is_some()
+            || wire.sleeve.is_some()
+            || wire.leg.is_some()
+            || wire.top_hue.is_some()
+            || wire.top_shade.is_some()
+            || wire.leg_hue.is_some()
+            || wire.leg_shade.is_some();
         let top = match wire.top {
             Some(top) => top.onto(defaults.top),
             None if wire.sleeve.is_some() || wire.top_hue.is_some() || wire.top_shade.is_some() => {
@@ -317,7 +450,24 @@ impl<'de> Deserialize<'de> for OutfitParams {
             }
             None => defaults.trousers,
         };
-        Ok(Self { top, trousers })
+        Ok(Self {
+            top,
+            over: match wire.over {
+                Some(over) => over.onto(defaults.over),
+                // A record of two garments was seen in those two, and its top
+                // is not to vanish under a jacket nobody chose.
+                None if of_two => GarmentParams {
+                    style: NONE.to_owned(),
+                    ..defaults.over
+                },
+                None => defaults.over,
+            },
+            trousers,
+            shoes: match wire.shoes {
+                Some(shoes) => shoes.onto(defaults.shoes),
+                None => defaults.shoes,
+            },
+        })
     }
 }
 
@@ -327,18 +477,41 @@ mod tests {
     use crate::dress::SurfaceConfig;
 
     #[test]
-    fn the_default_outfit_wears_the_old_defaults_colours() {
-        // A record written before 0.10 with no outfit block at all read as
-        // hue 0.04/0.62 over 0.61/0.20; one written after reads as these
-        // colours. They must be the same colours or every default body
-        // changed its clothes at the upgrade.
-        let outfit = OutfitParams::default();
-        let old = |hue: f32, shade: f32| dye(hue, shade).map(crate::plan::scaled::quantize);
-        assert_eq!(outfit.top.colour, old(0.04, 0.62));
-        assert_eq!(outfit.trousers.colour, old(0.61, 0.20));
-        assert_eq!(outfit.top.length, FOREARM);
-        assert_eq!(outfit.trousers.length, 1.0);
-        assert!(!outfit.is_textured());
+    fn a_record_of_two_garments_comes_back_in_a_whole_outfit() {
+        // Written before there were styles: it keeps its colours, gets shoes,
+        // and no jacket nobody chose is put over its top.
+        let json = r#"{"top":{"colour":[900,100,100],"length":600},"trousers":{"colour":[100,100,900],"length":1000}}"#;
+        let outfit: OutfitParams = serde_json::from_str(json).expect("reads");
+        assert_eq!(outfit.top.worn(&TOPS), "tee");
+        assert_eq!(outfit.top.colour, [0.9, 0.1, 0.1]);
+        assert_eq!(outfit.over.worn(&OVERS), NONE);
+        assert_eq!(outfit.trousers.worn(&TROUSERS), "jeans");
+        assert_eq!(outfit.shoes.worn(&SHOES), "sneakers");
+        // With no outfit at all, it is the default's.
+        let none: OutfitParams = serde_json::from_str("{}").expect("reads");
+        assert_eq!(none, OutfitParams::default());
+        // Any one of the oldest fields says as much.
+        for old in ["sleeve", "leg", "topHue", "topShade", "legHue", "legShade"] {
+            let value = if old == "sleeve" || old == "leg" {
+                serde_json::json!("full")
+            } else {
+                serde_json::json!(800)
+            };
+            let outfit: OutfitParams =
+                serde_json::from_value(serde_json::json!({ old: value })).expect("reads");
+            assert_eq!(outfit.over.worn(&OVERS), NONE, "{old}");
+        }
+    }
+
+    #[test]
+    fn a_style_of_a_newer_build_is_kept_and_worn_as_the_first() {
+        let json = r#"{"over":{"style":"cape","accent":[1,2,3]}}"#;
+        let mut outfit: OutfitParams = serde_json::from_str(json).expect("reads");
+        outfit.sanitize();
+        assert_eq!(outfit.over.worn(&OVERS), OVERS[0]);
+        let back = serde_json::to_value(&outfit).expect("writes");
+        assert_eq!(back["over"]["style"], "cape");
+        assert_eq!(back["over"]["accent"], serde_json::json!([1, 2, 3]));
     }
 
     #[test]
@@ -377,7 +550,7 @@ mod tests {
                 serde_json::from_str(&format!(r#"{{"sleeve":"{name}"}}"#)).expect("reads");
             assert_eq!(outfit.top.length, length, "{name}");
             // A garment named without its colours keeps the old default dye.
-            assert_eq!(outfit.top.colour, OutfitParams::default().top.colour);
+            assert_eq!(outfit.top.colour, old(TOP_DYE.0, TOP_DYE.1));
         }
         for (name, length) in LEGS {
             let outfit: OutfitParams =

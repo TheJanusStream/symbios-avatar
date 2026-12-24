@@ -306,28 +306,14 @@ impl Default for Saccades {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::face::eye::{EyeParams, OCULAR_LIMIT};
-    use crate::plan::{BodyPlan, HumanoidParams};
+    use crate::face::eye::OCULAR_LIMIT;
     use crate::rig::landmark;
 
-    /// A rigged pair on a body, with the rig they were hung on.
+    /// A person's eyes, and the rig they hang on.
     fn rigged() -> (Rig, Eyes) {
-        let skeleton = HumanoidParams::default().skeleton(&crate::Composites::default());
-        let mut rig = Rig::from_skeleton(&skeleton).expect("rigs");
-        let mut mesh = crate::build_body(
-            &skeleton,
-            &crate::CageConfig::default(),
-            crate::BODY_SUBDIVISIONS,
-            &Default::default(),
-        )
-        .expect("mesh");
-        let params = EyeParams::default();
-        let skull = crate::face::skull::Skull::measure(&mesh, &rig).expect("a skull");
-        let canon = crate::face::Canon::measure(&rig, &skull, &params);
-        crate::face::carve_face(&mut mesh, &rig, &canon, &Default::default());
-        let mut pair = Eyes::build(&rig, &mesh, &canon, &params);
-        pair.rig(&mut rig);
-        (rig, pair)
+        let avatar = crate::Avatar::build_for_shape(&crate::AvatarRecord::default());
+        let avatar = avatar.expect("a person builds");
+        (avatar.rig, avatar.parts.eyes.expect("a person has eyes"))
     }
 
     /// Where the left globe points, in head-local space.

@@ -33,7 +33,6 @@
 //! cargo run --release --example render -- --close hand # or head, hand, foot
 //! cargo run --release --example render -- --close throat # the collar and the trapezius line
 //! cargo run --release --example render -- --root --bare # the neck's root: side on, behind, three quarters (#518)
-//! cargo run --release --example render -- --close brows # or any follicle region
 //! cargo run --release --example render -- --brow thick  # or natural, sculpted, none
 //! cargo run --release --example render -- --scalp bob 0.8 # crop, bob, long, tied, curly,
 //!                                                       # cap, slick, bell, bun, crest, afro, braids
@@ -50,9 +49,6 @@
 //! cargo run --release --example render -- --top-colour 0.9,0.2,0.2 --trousers-colour 0.1,0.1,0.3
 //! cargo run --release --example render -- --top-texture Fabric,6 --trousers-texture Truchet,3,45 # surface,tiles/m,degrees; none drops one
 //! cargo run --release --example render -- --junction  # tint the skin by which bone deforms it
-//! cargo run --release --example render -- --jawbind   # tint the skin by how the JAW bone holds it
-//! cargo run --release --example render -- --follicles # tint the skin by where hair may grow
-//! cargo run --release --example render -- --clumps    # grow the new clump engine on all five regions
 //! cargo run --release --example render -- --strand-mask # the image every hair card is cut out of
 //! cargo run --release --example render -- --jaw 20    # open the mouth this many degrees
 //! cargo run --release --example render -- --brows 8   # raise the brows this many degrees
@@ -60,7 +56,6 @@
 //! cargo run --release --example render -- --expression happy # or sad, angry, surprised, neutral
 //! cargo run --release --example render -- --viseme aa # an Oculus-15 mouth shape; try SS, oh, ou
 //! cargo run --release --example render -- --quadruped --upper-legs # how the legs' outsides sit over the trunk; --at C mid-stride, --gesture NAME --at T a pose
-//! cargo run --release --example render -- --jawsweep # tune the jaw's binding reach by measurement
 //! cargo run --release --example render -- --clip Punch_Cross            # a CC0 clip, retargeted
 //! cargo run --release --example render -- --clip Wave --clipframes 12   # more frames of it
 //! cargo run --release --example render -- --linear     # matrix skinning, to compare
@@ -123,25 +118,14 @@ mod scene;
 
 use glam::{Mat4, Quat, Vec3};
 use light::Image;
-use rand::SeedableRng;
-use rand_pcg::Pcg64Mcg;
+
 use scene::{Cutout, Frame, GBuffer, Item, Material, Paint, ShadowMap};
 use symbios_avatar::plan::{Blended, Kin, Lineage};
 use symbios_avatar::{
-    Archetype, Avatar, AvatarConfig, AvatarMesh, AvatarRecord, Blink, Canon, Category, Expression,
-    EyeParams, FaceParams, FootingConfig, Gait, GazeConfig, Ground, Influence, Limb,
-    MAX_INFLUENCES, MeshKind, PolyMesh, Pose, Rig, Role, Skeleton, SkinConfig, SkinParams,
-    SkinWeights, Stride, Viseme, Walk, Zone,
-    anim::contacts_in,
-    anim::gaze,
-    anim::plant_feet_of,
-    face::Skull,
-    gltf::Gltf,
-    hair::{
-        Follicle, FollicleParams, Follicles, Growth,
-        clump::{Bed, Fall, Sowing},
-    },
-    retarget,
+    Archetype, Avatar, AvatarConfig, AvatarMesh, AvatarRecord, Blink, Category, Expression,
+    FaceParams, FootingConfig, Gait, GazeConfig, Ground, Limb, MeshKind, PolyMesh, Pose, Rig, Role,
+    Skeleton, SkinParams, Stride, Viseme, Walk, Zone, anim::contacts_in, anim::gaze,
+    anim::plant_feet_of, gltf::Gltf, retarget,
 };
 
 /// Where the CC0 reference animations sit, relative to this checkout.
@@ -222,18 +206,6 @@ enum Focus {
     /// along so the chin-to-throat profile is in shot, and the upper half of
     /// the chest so the shoulder slope is.
     Throat,
-    /// One follicle region, framed on the mask itself.
-    ///
-    /// **A head shot is not close enough to judge a brow**. A brow is
-    /// eight millimetres of the head's own height, so at the head close-up's
-    /// framing the whole region is thirty pixels and every defect in it is one:
-    /// the shipped brow was combed the wrong way for two issues and the sheet
-    /// showed it as a smudge.
-    ///
-    /// Framed on whichever vertices the region actually claims, so it follows
-    /// the mask rather than a hand-picked box, and every region of the milestone
-    /// gets its own shot for free.
-    Region(Follicle),
 }
 
 fn main() {
@@ -265,17 +237,12 @@ fn run() {
         Some("crotch") => Some(Focus::Crotch),
         Some("chest") => Some(Focus::Chest),
         Some("throat") => Some(Focus::Throat),
-        Some(other) => match Follicle::ALL.into_iter().find(|it| it.name() == other) {
-            Some(follicle) => Some(Focus::Region(follicle)),
-            None => {
-                eprintln!(
-                    "unknown --close target {other}: expected head, hand, foot, crotch, chest, throat or \
-                     one of {}",
-                    Follicle::ALL.map(Follicle::name).join(", ")
-                );
-                std::process::exit(1);
-            }
-        },
+        Some(other) => {
+            eprintln!(
+                "unknown --close target {other}: expected head, hand, foot, crotch, chest or throat"
+            );
+            std::process::exit(1);
+        }
         None => args
             .iter()
             .any(|arg| arg == "--head")
@@ -291,16 +258,6 @@ fn run() {
     let other = args.iter().any(|arg| arg == "--other");
     // Which bone holds which patch of skin through the head-to-body junction.
     let junction = args.iter().any(|arg| arg == "--junction");
-    // The same question asked of the mandible instead: which skin does the
-    // condyle-to-chin bone hold, and how strongly. See [`jaw_tint`].
-    let jawbind = args.iter().any(|arg| arg == "--jawbind");
-    // Where each of the five kinds of hair is allowed to grow. See
-    // [`follicle_tint`], and `follicleaudit` for the same regions as numbers.
-    let follicles = args.iter().any(|arg| arg == "--follicles");
-    // Replace the shipped hair with the clump engine's own, grown on the five
-    // regions. See [`grow_clumps`]: this is #201's judgement image, and it
-    // draws through the real hair material rather than beside it.
-    let clumps = args.iter().any(|arg| arg == "--clumps");
     // Which stage to show instead of the finished picture.
     let pass = value("--pass").cloned();
     // Which hair tier to draw (#350): `near` builds the far tier too and draws
@@ -319,11 +276,6 @@ fn run() {
     let far = value("--far")
         .and_then(|metres| metres.parse::<f32>().ok())
         .filter(|metres| *metres > 0.0);
-    // Six numbers, in the order the axes are declared: length, volume,
-    // coverage, part, wave, shade, and optionally the group count after them.
-    // For walking the parameter space by eye, which is the only way any of it
-    // got tuned — including the group count, which is where the helmet the
-    // module docs warn about would show.
     // Which brow style to wear, by name, since a style is not a number and the
     // two of them are what #205 is judged on. Named rather than indexed because
     // a sheet is compared against another sheet and `--brow thick` says which
@@ -356,17 +308,11 @@ fn run() {
             "long" => symbios_avatar::hair::ScalpStyle::Long { weight: axis },
             "tied" => symbios_avatar::hair::ScalpStyle::TiedBack { tail: axis },
             "curly" => symbios_avatar::hair::ScalpStyle::Curly { curl: axis },
-            // The helmet family (#346): shells rather than cards, each with one
-            // axis of its own like every other entry in the catalogue.
             "cap" => symbios_avatar::hair::ScalpStyle::Cap { fringe: axis },
             "slick" => symbios_avatar::hair::ScalpStyle::SlickBack { volume: axis },
             "bell" => symbios_avatar::hair::ScalpStyle::Bell { length: axis },
-            // A shell PLUS an appendage (#347): a closed ball at the back, and
-            // a shaved head with a fin along its midline.
             "bun" => symbios_avatar::hair::ScalpStyle::Bun { height: axis },
             "crest" => symbios_avatar::hair::ScalpStyle::Crest { height: axis },
-            // A volume shell and a ridged one (#348): one round mass with its
-            // rim rolled in, and cornrows.
             "afro" => symbios_avatar::hair::ScalpStyle::Afro { size: axis },
             "braids" => symbios_avatar::hair::ScalpStyle::Braids { rows: axis },
             other => {
@@ -706,7 +652,24 @@ fn run() {
             mouth: axis(3, record.face.mouth),
             mouth_width: axis(4, record.face.mouth_width),
             ears: axis(5, record.face.ears),
+            ..record.face
         };
+    }
+
+    // Any one axis by its wire name, `--set face.jaw=2.5,eyes.tilt=-1`, in the
+    // units the record's own fields are in.
+    if let Some(spec) = value("--set") {
+        let mut wire = serde_json::to_value(&record).expect("a record writes");
+        for (path, to) in spec.split(',').filter_map(|one| one.split_once('=')) {
+            let to = to.parse::<f64>().expect("--set wants path=number");
+            let slot = path
+                .split('.')
+                .try_fold(&mut wire, |at, key| at.get_mut(key))
+                .unwrap_or_else(|| panic!("no axis {path}"));
+            *slot = serde_json::json!((to * 1000.0).round() as i64);
+        }
+        record = serde_json::from_value(wire).expect("the record reads back");
+        record.sanitize();
     }
 
     // The skull's own two axes, which live on the body plan rather than on the
@@ -733,7 +696,7 @@ fn run() {
         record.composites.sanitize();
     }
     // The head's own size axis, which is the one the neck-to-skull ratio is
-    // worst at: `face::neck`'s whole subject is a small head on a heavy body,
+    // worst at: a small head on a heavy body,
     // and a throat judged without that corner in reach is not judged (#302).
     if let Some(spec) = value("--head-size")
         && let Ok(head_size) = spec.parse::<f32>()
@@ -1083,7 +1046,7 @@ fn run() {
         ..Default::default()
     };
 
-    let Some(mut avatar) = Avatar::build_with(&record, &config) else {
+    let Some(avatar) = Avatar::build_with(&record, &config) else {
         eprintln!("the body could not be built");
         std::process::exit(1);
     };
@@ -1158,13 +1121,6 @@ fn run() {
         fist,
         other,
         junction,
-        jawbind,
-        follicles,
-        // Carried rather than defaulted, because the brow region's two ends are
-        // placed in `Canon::apart` and that is the one landmark eye spacing
-        // moves. Two other call sites in this file read a default `EyeParams`
-        // and are right to — neither of them measures anything the eye touches.
-        eyes: record.eyes,
         pass,
         gaze,
         jaw,
@@ -1176,22 +1132,11 @@ fn run() {
         far,
         far_tier: tier == Some(true),
     };
-    if clumps {
-        grow_clumps(&mut avatar, &record);
-    }
-    let mandible = jaw_bone(&avatar.rig, &record.skeleton());
+    let mandible = jaw_pivot(&avatar.rig, &record.skeleton());
     let beast_jaw = avatar.parts.beast.is_some();
-    if (jawbind && mandible.is_none()) || (jaw.is_some() && mandible.is_none() && !beast_jaw) {
-        eprintln!(
-            "this body has no jaw bone: --jawbind needs a humanoid, --jaw a humanoid or a beast"
-        );
+    if jaw.is_some() && mandible.is_none() && !beast_jaw {
+        eprintln!("this body has no jaw: --jaw needs a humanoid or a beast");
         std::process::exit(1);
-    }
-    if args.iter().any(|arg| arg == "--jawsweep") {
-        match mandible {
-            Some(mandible) => sweep_jaw(&avatar, mandible, jaw.unwrap_or(20.0)),
-            None => eprintln!("this body has no jaw bone to sweep"),
-        }
     }
     let arches = face_leaves(&avatar.rig, &record.skeleton(), true);
     if brows.is_some() && arches.is_empty() {
@@ -1765,7 +1710,6 @@ fn run() {
         Some(Focus::Crotch) => "render_crotch",
         Some(Focus::Chest) => "render_chest",
         Some(Focus::Throat) => "render_throat",
-        Some(Focus::Region(follicle)) => &format!("render_{}", follicle.name()),
         None => "render",
     };
 
@@ -1929,13 +1873,8 @@ fn run() {
 /// to about that: what they are for is attributing a regression to a change,
 /// which needs a before as well as an after.
 ///
-/// Two separate levers, and this print is arranged to show that they are
-/// separate. Time scales with the atlas because `paint_skin` calls
-/// `nearest_bone` per texel; geometry does not move with the atlas at all. At
-/// the shipping 1024 the atlas is fifteen times the drawn geometry, so atlas
-/// size is the whole of the memory lever and `nearest_bone` is the whole of the
-/// time lever. The remedies for either are deliberately not in this
-/// instrument.
+/// Two separate levers: time and memory scale with the atlas, and geometry does
+/// not move with it at all.
 ///
 /// The geometry figure is counted rather than estimated: position, normal, uv,
 /// colour, four joint indices and four weights per drawn vertex.
@@ -2047,14 +1986,6 @@ struct Show {
     /// Whether to tint the skin by which bone deforms it, through the junction
     /// between the head and the body. See [`junction_tint`].
     junction: bool,
-    /// Whether to tint the skin by which hair region owns it. See
-    /// [`follicle_tint`].
-    follicles: bool,
-    /// The record's own eye axes, which the follicle overlay needs to place a
-    /// brow. See where this is set.
-    eyes: EyeParams,
-    /// Whether to tint the skin by the mandible's hold on it. See [`jaw_tint`].
-    jawbind: bool,
     pass: Option<String>,
     /// How far to one side the body is looking, in degrees, if at all.
     gaze: Option<f32>,
@@ -2083,28 +2014,10 @@ struct Show {
     far_tier: bool,
 }
 
-/// The mandible, as the rig carries it.
-///
-/// **The bone is owned by its PROXIMAL joint**, which is the whole reason this
-/// pair is named rather than just the tip: rotating the PIVOT is what opens the
-/// mouth, and rotating the tip does nothing at all — it is a leaf, and
-/// `rig::skin` gives a leaf no weight from the body's own surface.
-#[derive(Clone, Copy)]
-struct JawBone {
-    /// The hinge at the ear, which the bone is owned by.
-    pivot: usize,
-    /// The chin, which the bone leads into.
-    tip: usize,
-}
-
-/// The mandible in `rig`, if this body has one.
-///
-/// Found through the SKELETON's own marker flag rather than by position or by
-/// index, because a marker is exactly what the crate calls a rig-only node and
-/// a second definition of one here is a second implementation of it. The jaw
-/// is the marker whose parent is also a marker: the chain runs
-/// `head → pivot → tip` and only the tip has a marked parent.
-fn jaw_bone(rig: &Rig, skeleton: &Skeleton) -> Option<JawBone> {
+/// The joint `rig`'s mandible turns about, if this body has one: the parent of
+/// the one marker whose parent is also a marker, the chain being
+/// `head -> pivot -> tip`.
+fn jaw_pivot(rig: &Rig, skeleton: &Skeleton) -> Option<usize> {
     let marked = |joint: usize| {
         rig.joints[joint]
             .node
@@ -2112,17 +2025,12 @@ fn jaw_bone(rig: &Rig, skeleton: &Skeleton) -> Option<JawBone> {
     };
     let tip = (0..rig.len())
         .find(|&joint| marked(joint) && rig.joints[joint].parent.is_some_and(marked))?;
-    Some(JawBone {
-        pivot: rig.joints[tip].parent?,
-        tip,
-    })
+    rig.joints[tip].parent
 }
 
 /// The brow joints (`above` true) or the mouth corners (`above` false), as
 /// the rig carries them: lone marker leaves off a non-marker parent, off the
-/// midline, split by which side of their parent joint they sit — the same
-/// structural identification `skin::bind` uses, so the instrument poses
-/// exactly the joints the binding credits.
+/// midline, split by which side of parent joint they sit.
 fn face_leaves(rig: &Rig, skeleton: &Skeleton, above: bool) -> Vec<usize> {
     let marked = |joint: usize| {
         rig.joints[joint]
@@ -2232,8 +2140,8 @@ fn clip_sheets(
 struct Subject {
     avatar: Avatar,
     show: Show,
-    /// The mandible, for `--jaw` and `--jawbind`.
-    jaw: Option<JawBone>,
+    /// The joint the mandible turns about, for `--jaw`.
+    jaw: Option<usize>,
     /// The brow joints, for `--brows`.
     brows: Vec<usize>,
     /// The mouth-corner joints, for `--corners`.
@@ -2251,7 +2159,7 @@ impl Subject {
     fn new(
         avatar: Avatar,
         show: Show,
-        jaw: Option<JawBone>,
+        jaw: Option<usize>,
         brows: Vec<usize>,
         corners: Vec<usize>,
     ) -> Self {
@@ -2296,12 +2204,9 @@ impl Subject {
         }
         // About the lateral axis, at the PIVOT. Positive drops the chin and
         // draws it back, which is the arc a mandible opens along: the condyle
-        // stays put at the ear and everything forward of it swings down. Set
-        // directly rather than through a system because there is no jaw system
-        // yet — that is what #118 is for, and this is the instrument that has to
-        // exist before one can be judged.
+        // stays put at the ear and everything forward of it swings down.
         if let (Some(degrees), Some(jaw)) = (self.show.jaw, self.jaw) {
-            pose.rotations[jaw.pivot] = Quat::from_rotation_x(degrees.to_radians());
+            pose.rotations[jaw] = Quat::from_rotation_x(degrees.to_radians());
         }
         if let Some(beast) = &self.avatar.parts.beast {
             let open = self.show.jaw.map_or(0.0, |degrees| {
@@ -2532,16 +2437,20 @@ impl Subject {
                     }
                 }
             }
-            // A biped's foot is not a part any more — it is meshed into the leg
-            // (#111) — so it is framed by zone, the way the head is. One foot,
+            // A foot is part of the body's own surface, so it is framed by zone,
+            // the way the head is. One foot,
             // not both: a pair framed together sits a body's width apart and
             // zooms straight back out to the body sheet. The leg above it comes
             // along, because a foot with no ankle in shot says nothing about
             // whether the ankle is right.
-            Focus::Foot if parts.extremities.feet.is_empty() => {
+            Focus::Foot if parts.feet.is_empty() => {
                 let deformed =
                     posed.deform(&self.avatar.rig, &parts.body.positions, &parts.weights);
-                let limb = Limb::HindLeft;
+                let limb = if self.show.other {
+                    Limb::HindRight
+                } else {
+                    Limb::HindLeft
+                };
                 // A beast's paw is its extremity's lowest three pad radii
                 // (#422): its pad's bone runs up the pastern, and framed
                 // whole the leg fills the shot and the toes are specks.
@@ -2660,30 +2569,26 @@ impl Subject {
                     }
                 }
             }
-            // Every vertex the region has a real claim on, which is the mask
-            // deciding the frame. Held above a quarter rather than above zero: a
-            // fade's outer tail reaches a long way for very little weight, and
-            // framing on that zooms back out to the head.
-            Focus::Region(follicle) => {
-                let follicles = regions_of(&self.avatar, &self.show.eyes)?;
+            Focus::Hand => {
                 let deformed =
                     posed.deform(&self.avatar.rig, &parts.body.positions, &parts.weights);
-                for (vertex, point) in parts.body.positions.iter().enumerate() {
-                    if follicles.weight_in_body(follicle, *point) > 0.25 {
+                let limb = if self.show.other {
+                    Limb::ForeRight
+                } else {
+                    Limb::ForeLeft
+                };
+                for (vertex, zone) in parts.zones.iter().enumerate() {
+                    if *zone == Zone::Extremity(limb) {
                         hold(deformed[vertex]);
                     }
                 }
             }
-            Focus::Hand | Focus::Foot => {
-                let attached = if matches!(focus, Focus::Hand) {
-                    &parts.extremities.hands
-                } else {
-                    &parts.extremities.feet
-                };
+            // A bird's or a bat's toes, parts of their own (#422).
+            Focus::Foot => {
                 let part = if self.show.other {
-                    attached.get(1).or(attached.first())?
+                    parts.feet.get(1).or(parts.feet.first())?
                 } else {
-                    attached.first()?
+                    parts.feet.first()?
                 };
                 let to_world = Mat4::from_rotation_translation(
                     posed.rotations[part.joint],
@@ -2692,15 +2597,13 @@ impl Subject {
                 for &point in &part.mesh.positions {
                     hold(to_world.transform_point3(point));
                 }
-                // A winged body's toes grow from a foot the body itself
-                // ends in (#422): the ball or the sole comes into shot.
-                if matches!(focus, Focus::Foot) {
-                    let deformed =
-                        posed.deform(&self.avatar.rig, &parts.body.positions, &parts.weights);
-                    for (vertex, zone) in parts.zones.iter().enumerate() {
-                        if *zone == Zone::Extremity(part.limb) {
-                            hold(deformed[vertex]);
-                        }
+                // They grow from a foot the body itself ends in: the ball or
+                // the sole comes into shot.
+                let deformed =
+                    posed.deform(&self.avatar.rig, &parts.body.positions, &parts.weights);
+                for (vertex, zone) in parts.zones.iter().enumerate() {
+                    if *zone == Zone::Extremity(part.limb) {
+                        hold(deformed[vertex]);
                     }
                 }
                 let wrist = posed.positions[part.joint];
@@ -2944,11 +2847,6 @@ impl Subject {
         static SAID: std::sync::Once = std::sync::Once::new();
         if self.show.junction {
             SAID.call_once(|| report_junction(&self.avatar.rig, &span));
-        } else if let Some(jaw) = self
-            .jaw
-            .filter(|_| self.show.jawbind || self.show.jaw.is_some())
-        {
-            SAID.call_once(|| report_jaw(&self.avatar, jaw, pose, self.show.jaw));
         }
 
         let mut sheet = Image::new(VIEW * 2, VIEW * 2);
@@ -2977,17 +2875,8 @@ impl Subject {
         let tints: Vec<Option<Vec<Vec3>>> = built
             .iter()
             .map(|drawn| {
-                if drawn.kind != MeshKind::Skin {
-                    return None;
-                }
-                match (self.show.junction, self.show.jawbind, self.jaw) {
-                    (true, _, _) => Some(junction_tint(&drawn.mesh, &self.avatar.rig, &mut span)),
-                    (_, true, Some(jaw)) => Some(jaw_tint(&drawn.mesh, jaw)),
-                    _ if self.show.follicles => {
-                        Some(follicle_tint(&drawn.mesh, &self.avatar, &self.show.eyes))
-                    }
-                    _ => None,
-                }
+                (self.show.junction && drawn.kind == MeshKind::Skin)
+                    .then(|| junction_tint(&drawn.mesh, &self.avatar.rig, &mut span))
             })
             .collect();
         (tints, span)
@@ -3125,20 +3014,9 @@ impl Subject {
 
 /// Which bone deforms each patch of skin, through the head-to-body junction.
 ///
-/// **There is no boundary between a head and a body on this surface** — every
-/// audit in the crate says so, and `headaudit` prints it in as many words: head
-/// and neck are one continuous surface with no boundary anywhere. So "the
-/// connecting element" is not a thing that can be pointed at geometrically. It
-/// has to be a *definition*, and the one drawn here is the rig's own: which bone
-/// the skin binding gives each vertex to.
-///
-/// **A bone is held by its PROXIMAL joint**, which is the thing this picture is
-/// most worth looking at for. [`symbios_avatar::rig::skin`] explains why — the
-/// rotation stored at a joint turns that joint's children about it — so the
-/// bone from the neck up to the head is owned by the NECK, and the jaw and chin
-/// hanging off its far end are the neck's surface as far as deformation is
-/// concerned. That is the reason `owner_of` and its `COVERED` constant exist;
-/// here it is as a picture rather than as a constant.
+/// Head and neck are one continuous surface with no boundary anywhere, so the
+/// connecting element is a definition: which bone the skin gives each vertex to.
+/// A bone is held by its PROXIMAL joint, see [`symbios_avatar::rig::skin`].
 ///
 /// Three bones are named and everything else is left alone:
 ///
@@ -3253,11 +3131,9 @@ type Reach = Option<(f32, f32, usize)>;
 
 /// What the junction overlay claims, as numbers beside it.
 ///
-/// **A false-colour overlay is an instrument.** One that cannot be checked
-/// against a figure is how this project has been misled twenty-one times, so the
-/// height each bone's territory spans is printed next to the picture that draws
-/// it. If a band appears somewhere these numbers do not put it, believe the
-/// numbers and fix the picture.
+/// The height each bone's territory spans, next to the picture that draws it.
+/// If a band appears somewhere these numbers do not put it, believe the numbers
+/// and fix the picture.
 fn report_junction(rig: &Rig, span: &[Reach]) {
     let Some(&head) = rig.in_zone(Zone::Head).first() else {
         return;
@@ -3265,15 +3141,8 @@ fn report_junction(rig: &Rig, span: &[Reach]) {
     let neck = rig.joints[head].parent;
     let girdle = neck.and_then(|neck| rig.joints[neck].parent);
 
-    // **Reported as a share of the neck-to-head bone as well as in millimetres,
-    // because that is the unit its own design is written in and this overlay
-    // caused a wrong conclusion for want of it.** `rig::skin::owner_of` places
-    // the split between the head's bone and the neck's at a fixed 0.25 along
-    // that bone, deliberately halfway between the throat's floor at 0.10 and
-    // the chin's projection at 0.40 — both of which are constants on every
-    // body. Read in millimetres alone this boundary looks like it disagrees
-    // with `Skull`'s measured throat by 20 mm; read in the bone's own unit it
-    // is plainly the designed gap between two landmarks.
+    // As a share of the neck-to-head bone as well as in millimetres: that is the
+    // unit `rig::skin` splits a beast's in.
     let bone = neck.map(|neck| (rig.joints[neck].position.y, rig.joints[head].position.y));
     let along = |y: f32| match bone {
         Some((from, to)) if (to - from).abs() > f32::EPSILON => (y - from) / (to - from),
@@ -3307,705 +3176,6 @@ fn report_junction(rig: &Rig, span: &[Reach]) {
             );
         }
     }
-}
-
-/// How strongly the mandible holds each patch of skin.
-///
-/// **The question the jaw's constants cannot answer.** The bone runs
-/// diagonally through the face's interior, from the hinge at the ear to the
-/// chin, so which vertices its bounded falloff actually catches is not
-/// something anyone can read off the constants: it might be the lower lip, the
-/// corners of the mouth, a midline stripe, or nothing at all. Guessing is what
-/// [`JAW_REACH`]'s *unsourced* declaration is an admission of.
-///
-/// White is no hold at all, amber a half share, red the whole vertex. Two stops
-/// rather than one, because the interesting range is the WEAK end: a chin held
-/// 0.14 and a chin held 0.9 are different bodies, and a single white-to-red
-/// lerp draws them as two shades of pink.
-///
-/// Read with the numbers [`report_jaw`] prints, never alone. A false-colour
-/// overlay is an instrument, twenty-two of this crate's instruments have lied,
-/// and this one has no way to show what it does not reach.
-///
-/// [`JAW_REACH`]: symbios_avatar::plan
-fn jaw_tint(mesh: &PolyMesh, jaw: JawBone) -> Vec<Vec3> {
-    const AMBER: Vec3 = Vec3::new(1.00, 0.62, 0.10);
-    const RED: Vec3 = Vec3::new(0.85, 0.05, 0.10);
-    mesh.skin
-        .iter()
-        .map(|influences| {
-            let hold = held(influences, jaw.pivot);
-            if hold <= 0.5 {
-                Vec3::ONE.lerp(AMBER, hold * 2.0)
-            } else {
-                AMBER.lerp(RED, (hold - 0.5) * 2.0)
-            }
-        })
-        .collect()
-}
-
-/// Grows the clump engine's hair on all five regions, replacing the shipped one.
-///
-/// **A judgement image that goes through the real hair mesh rather than
-/// beside it** — same material, same light, same merge — because a system
-/// shown in a viewer of its own is a system nobody can compare to the one it
-/// replaces.
-///
-/// The shapes and colours here are a REFERENCE rather than a catalogue: one
-/// `Fall` per region at a length that suits it, and two colours off the
-/// record.
-fn grow_clumps(avatar: &mut Avatar, record: &AvatarRecord) {
-    let Some(skull) = Skull::measure(&avatar.parts.body, &avatar.rig) else {
-        eprintln!("this body has no head to grow hair on");
-        return;
-    };
-    let canon = Canon::measure(&avatar.rig, &skull, &record.eyes);
-    let follicles = Follicles::of(&avatar.rig, &skull, &canon, &FollicleParams::default());
-    let mut growth = Growth::default();
-    let mut stream = Pcg64Mcg::seed_from_u64(record.seed as u64);
-    // Roots, tips, clumps and length per region. Dark at the root and lighter
-    // at the tip on every one of them, which is what hair does and what the
-    // owner's two-colour model is for.
-    let plan: [(Follicle, usize, f32, Vec3, Vec3); 5] = [
-        (
-            Follicle::Scalp,
-            900,
-            0.055,
-            Vec3::new(0.09, 0.05, 0.03),
-            Vec3::new(0.42, 0.26, 0.12),
-        ),
-        (
-            Follicle::Brows,
-            90,
-            0.010,
-            Vec3::new(0.07, 0.04, 0.02),
-            Vec3::new(0.24, 0.15, 0.08),
-        ),
-        (
-            Follicle::Moustache,
-            110,
-            0.012,
-            Vec3::new(0.08, 0.05, 0.03),
-            Vec3::new(0.34, 0.21, 0.10),
-        ),
-        (
-            Follicle::Chin,
-            220,
-            0.024,
-            Vec3::new(0.08, 0.05, 0.03),
-            Vec3::new(0.34, 0.21, 0.10),
-        ),
-        (
-            Follicle::Flanks,
-            320,
-            0.018,
-            Vec3::new(0.08, 0.05, 0.03),
-            Vec3::new(0.30, 0.19, 0.09),
-        ),
-    ];
-    let bed = Bed {
-        body: &avatar.parts.body,
-        rig: &avatar.rig,
-        weights: &avatar.parts.weights,
-        follicles: &follicles,
-    };
-    for (follicle, count, length, roots, tips) in plan {
-        growth.grow(
-            &bed,
-            &Sowing {
-                follicle,
-                count,
-                shape: &Fall {
-                    length,
-                    ..Fall::default()
-                },
-                roots,
-                tips,
-            },
-            &mut stream,
-        );
-    }
-    println!("the clump engine grew:");
-    for grown in &growth.grown {
-        println!(
-            "  {:10} {:4} clumps, {:6} triangles",
-            grown.follicle.name(),
-            grown.clumps,
-            grown.tris
-        );
-    }
-    println!(
-        "  {:10} {:4} clumps, {:6} triangles",
-        "all",
-        growth.clumps(),
-        growth.tris()
-    );
-
-    let head = skull.head;
-    let mut placed = growth
-        .mesh
-        .transformed(Mat4::from_translation(avatar.rig.joints[head].position));
-    placed.set_normals(placed.vertex_normals());
-    placed.bind_rigidly(head as u16);
-    match avatar
-        .meshes
-        .iter_mut()
-        .find(|mesh| mesh.kind == MeshKind::Hair)
-    {
-        Some(hair) => hair.mesh = placed,
-        None => avatar.meshes.push(AvatarMesh {
-            kind: MeshKind::Hair,
-            mesh: placed,
-        }),
-    }
-}
-
-/// Which hair region owns each vertex of the skin, as a colour to tint it by.
-///
-/// **The visual half of the follicle audit**: `follicleaudit` says how much of the
-/// head each region holds and how wide its edges are, and this says WHERE — the
-/// one thing a table cannot, and the thing a mask is most often wrong about.
-///
-/// Tinted rather than substituted, for the reason [`scene::Item::tint`] gives:
-/// a flat false colour throws away the shading that says what shape the surface
-/// is, which on a head is most of how a boundary is judged. Each region's own
-/// [`Follicle::colour`] is used, so this sheet and any other instrument showing
-/// the five agree about which is which.
-///
-/// **The hue is the regions' weighted mean and the strength is their SUM, and
-/// the first cut of this had it the other way round**. Showing only the
-/// strongest region drew the chin-to-flank seam as a pale wedge — each of the
-/// two holds about 0.4 there while their sum is 0.8, so the one place both
-/// layers will composite read as a bald patch in the very picture meant to rule
-/// one out. Coverage is the question this instrument answers, so coverage is
-/// what its strength has to mean; the seam shows as a blend of the two hues,
-/// which is what a seam is.
-fn follicle_tint(mesh: &PolyMesh, avatar: &Avatar, eyes: &EyeParams) -> Vec<Vec3> {
-    let Some(follicles) = regions_of(avatar, eyes) else {
-        return vec![Vec3::ONE; mesh.positions.len()];
-    };
-    mesh.positions
-        .iter()
-        .map(|point| {
-            let weights = follicles.weights(*point - follicles.origin());
-            let total: f32 = weights.iter().sum();
-            if total <= f32::EPSILON {
-                return Vec3::ONE;
-            }
-            let hue = Follicle::ALL
-                .into_iter()
-                .zip(weights)
-                .fold(Vec3::ZERO, |sum, (follicle, weight)| {
-                    sum + follicle.colour() * weight
-                })
-                / total;
-            // Held back from the full colour so the shading underneath still
-            // reads: a region at full weight is unmistakably its own hue, and
-            // its fade is visibly a fade.
-            Vec3::ONE.lerp(hue, total.min(1.0) * 0.85)
-        })
-        .collect()
-}
-
-/// The five follicle regions of a built body, measured the way the pipeline does.
-///
-/// **A renderer measuring its own head is a second implementation of the
-/// recipe**, which this file's header is on record about — so this is the one
-/// place it happens, shared by the false-colour overlay and the region close-up.
-/// It answers `None` where the pipeline grows no hair: on a body with no head,
-/// and on a head its plan does not call human (#365) — a quadruped's, which is
-/// measured, and which is not an error.
-fn regions_of(avatar: &Avatar, eyes: &EyeParams) -> Option<Follicles> {
-    if !avatar.rig.anatomy.human_head() {
-        return None;
-    }
-    let skull = Skull::measure(&avatar.parts.body, &avatar.rig)?;
-    let canon = Canon::measure(&avatar.rig, &skull, eyes);
-    Some(Follicles::of(
-        &avatar.rig,
-        &skull,
-        &canon,
-        &FollicleParams::default(),
-    ))
-}
-
-/// How strongly one joint holds one vertex.
-///
-/// Summed over the influence slots rather than searched for, because nothing
-/// forbids a joint appearing twice and a search would silently report the
-/// first.
-///
-/// The `+ 0.0` is not superstition. **Rust sums floats from an identity of
-/// `-0.0`**, because `-0.0 + x == x` for every `x` including `+0.0` while
-/// `+0.0 + -0.0` is `+0.0` — so a joint that appears in no slot at all comes
-/// back as negative zero, `clamp` keeps it (`-0.0 < 0.0` is false), and the
-/// table prints `-0.000` for "not held". That sign cost a real minute of
-/// suspecting a negative weight, which is exactly the tax an instrument is
-/// supposed to not charge.
-fn held(influences: &[Influence; MAX_INFLUENCES], joint: usize) -> f32 {
-    influences
-        .iter()
-        .filter(|influence| influence.joint as usize == joint)
-        .map(|influence| influence.weight)
-        .sum::<f32>()
-        .clamp(0.0, 1.0)
-        + 0.0
-}
-
-/// A band of the face, named by the two landmarks that bound it.
-struct Band {
-    what: &'static str,
-    /// Its floor and ceiling in head-local metres.
-    lo: f32,
-    hi: f32,
-    /// Whether it is confined to the front of the face and to the mouth's own
-    /// width, rather than running right round the head.
-    front: bool,
-}
-
-/// What the jaw overlay claims, as numbers beside it — and what a posed jaw
-/// actually moved.
-///
-/// **Measured on `parts.body` against `parts.weights`**, which is the same data
-/// the shipped binding tests read, so a disagreement between this and
-/// `the_whole_face_turns_with_the_head` is a defect in one of them rather than
-/// two tools measuring two things. The overlay is tinted from the merged skin
-/// mesh, which additionally carries the lids; the vertex counts here are
-/// therefore of the body alone.
-///
-/// The bands are bounded by the crate's own landmarks and nothing else — the
-/// mouth line, the base of the nose, the chin, the throat and the eye line —
-/// and where a band needs to be half of a span, it is the half between two of
-/// them, which is the same construction `rig::skin::owner_of` puts its own
-/// boundary on. No band is a bin of a continuum: each is the region between two
-/// measured heights, and each prints its population so a filter that selects
-/// nothing cannot pass for a result.
-fn report_jaw(avatar: &Avatar, jaw: JawBone, pose: &Pose, opened: Option<f32>) {
-    let rig = &avatar.rig;
-    let body = &avatar.parts.body;
-    let weights = &avatar.parts.weights;
-    let Some(&head) = rig.in_zone(Zone::Head).first() else {
-        return;
-    };
-    let Some(skull) = Skull::measure(body, rig) else {
-        println!("this head has no skull to measure the jaw against");
-        return;
-    };
-    // The eye axis is the only thing `Canon` reads its parameter for, and only
-    // for the pupils' spacing, which nothing below asks about.
-    let canon = Canon::measure(rig, &skull, &EyeParams::default());
-    let centre = rig.joints[head].position;
-    let pivot = rig.joints[jaw.pivot].position;
-    let tip = rig.joints[jaw.tip].position;
-    let reach = SkinConfig::default().reach;
-
-    println!("\nthe mandible, by how strongly it holds the skin");
-    println!("  the bone runs pivot -> tip and is owned by the PIVOT: rotating the pivot opens it");
-    for (what, at, radius) in [
-        ("pivot", pivot, rig.joints[jaw.pivot].radius),
-        ("tip  ", tip, rig.joints[jaw.tip].radius),
-    ] {
-        let local = at - centre;
-        println!(
-            "  {what} at {:+6.1},{:+6.1},{:+6.1} mm from the head joint, marker radius {:5.1} mm, \
-             falloff span {:5.1} mm",
-            local.x * 1000.0,
-            local.y * 1000.0,
-            local.z * 1000.0,
-            radius * 1000.0,
-            radius * reach * 1000.0,
-        );
-    }
-    println!(
-        "  the bone is {:.1} mm long; the head's own radius is {:.1} mm",
-        pivot.distance(tip) * 1000.0,
-        rig.joints[head].radius * 1000.0,
-    );
-    // **The tip claims to sit ON the measured chin, and whether it does is a
-    // parameter of the record rather than a fact.** Printed every run because
-    // the constant is written in head RADII while the chin's height is a share
-    // of the head's reach BELOW ITS JOINT, and `face_length` moves the second
-    // without moving the first.
-    println!(
-        "  the tip sits {:+.1} mm from the measured chin, which is at y {:+.1} mm (positive is BELOW it)",
-        (skull.chin() - (tip.y - centre.y)) * 1000.0,
-        skull.chin() * 1000.0,
-    );
-    println!(
-        "  and {:+.1} mm behind the chin's own projection, which reaches z {:+.1} mm",
-        (skull.depth(skull.chin()) - (tip.z - centre.z)) * 1000.0,
-        skull.depth(skull.chin()) * 1000.0,
-    );
-
-    // The territory, before any band: every vertex the bone reaches at all.
-    let mut lo = Vec3::splat(f32::MAX);
-    let mut hi = Vec3::splat(f32::MIN);
-    let (mut reached, mut dominant, mut strongest) = (0usize, 0usize, 0.0f32);
-    for (vertex, &rest) in body.positions.iter().enumerate() {
-        let hold = held(&weights.vertices[vertex], jaw.pivot);
-        if hold <= 0.01 {
-            continue;
-        }
-        reached += 1;
-        strongest = strongest.max(hold);
-        if weights.dominant(vertex) as usize == jaw.pivot {
-            dominant += 1;
-        }
-        lo = lo.min(rest - centre);
-        hi = hi.max(rest - centre);
-    }
-    println!(
-        "  held at all (over 0.01): {reached:5} of {} body vertices, {dominant} of them dominantly, \
-         strongest {strongest:.3}",
-        body.positions.len(),
-    );
-    if reached > 0 {
-        println!(
-            "  its territory spans x {:+6.1} to {:+6.1}, y {:+6.1} to {:+6.1}, z {:+6.1} to {:+6.1} mm \
-             about the head joint",
-            lo.x * 1000.0,
-            hi.x * 1000.0,
-            lo.y * 1000.0,
-            hi.y * 1000.0,
-            lo.z * 1000.0,
-            hi.z * 1000.0,
-        );
-    }
-
-    // **A marker is rig-only to the CAGE, not to everything.** `nearest_bone`
-    // asks "what part of the body is under this point" and answers it over the
-    // deforming joints — which a marker has to be, or nothing could bind to it
-    // — so the mandible competes for queries its own docstring says a face rig
-    // must never win. Every skull, relief and scalp call site reads only the
-    // hit's ZONE, which is `Head` either way and so cannot move; `paint_skin`
-    // and `rig::Surface` read its RADIUS, which the jaw's reach does move.
-    let (mut stolen, mut lowest, mut highest) = (0usize, f32::MAX, f32::MIN);
-    for &point in &body.positions {
-        let joint = rig.nearest_bone(point).joint;
-        if joint == jaw.pivot || joint == jaw.tip {
-            stolen += 1;
-            lowest = lowest.min(point.y - centre.y);
-            highest = highest.max(point.y - centre.y);
-        }
-    }
-    println!(
-        "  the marker bones win nearest_bone for {stolen} of {} body vertices, spanning y {:+.1} to \
-         {:+.1} mm — zone-only readers cannot see it, paint_skin and rig::Surface can",
-        body.positions.len(),
-        lowest * 1000.0,
-        highest * 1000.0,
-    );
-
-    let bands = face_bands(&skull, &canon);
-    println!(
-        "  bands, in head-local mm: upper lip {:.1} to {:.1}, lower lip {:.1} to {:.1}, chin {:.1} to {:.1}, \
-         throat at {:.1}",
-        bands[0].lo * 1000.0,
-        bands[0].hi * 1000.0,
-        bands[1].lo * 1000.0,
-        bands[1].hi * 1000.0,
-        bands[2].lo * 1000.0,
-        bands[2].hi * 1000.0,
-        skull.throat_and_crown().0 * 1000.0,
-    );
-    println!("               verts   jaw: least   mean    most    head: mean");
-
-    // A posed jaw is the only thing that can show whether the binding works:
-    // dual quaternion blending deforms a bad reach and a good one identically
-    // at rest and under a head turn, which is why nothing has caught this.
-    let moved = opened.map(|_| pose.forward(rig).deform(rig, &body.positions, weights));
-    let field = Field {
-        body,
-        centre,
-        unit: canon.unit,
-        jaw: jaw.pivot,
-        head,
-        pivot,
-        arc: opened.map_or(0.0, |degrees| 2.0 * (degrees.to_radians() * 0.5).sin()),
-    };
-
-    for band in &bands {
-        let Some(read) = field.tally(band, weights, moved.as_deref()) else {
-            println!("  {} : NO VERTICES — the band, not the binding", band.what);
-            continue;
-        };
-        print!(
-            "  {} {:5}      {:.3}  {:.3}  {:.3}        {:.3}",
-            band.what, read.count, read.least, read.mean, read.most, read.head,
-        );
-        if opened.is_some() {
-            print!(
-                "   moved {:6.2} mm mean, {:6.2} worst, {:5.1}% of a rigid mandible's arc",
-                read.travel * 1000.0,
-                read.worst * 1000.0,
-                read.share * 100.0,
-            );
-        }
-        println!();
-    }
-
-    cross_check_jaw(avatar, jaw, head);
-    if let Some(degrees) = opened {
-        println!("  opened {degrees:.0} degrees about the lateral axis at the pivot");
-    } else {
-        println!("  nothing is posed: run with --jaw 20 to see whether any of this articulates");
-    }
-}
-
-/// The bands of a face, bounded by the landmarks the crate itself measures.
-///
-/// Where a band needs half of a span it is the half between two landmarks,
-/// which is the construction `rig::skin::owner_of` puts its own boundary on.
-fn face_bands(skull: &Skull, canon: &Canon) -> [Band; 6] {
-    let chin = skull.chin();
-    let mouth = canon.mouth_line();
-    let nose = canon.nose_base();
-    let (throat, _) = skull.throat_and_crown();
-    [
-        Band {
-            what: "the upper lip",
-            lo: mouth,
-            hi: mouth + (nose - mouth) * 0.5,
-            front: true,
-        },
-        Band {
-            what: "the lower lip",
-            lo: chin + (mouth - chin) * 0.5,
-            hi: mouth,
-            front: true,
-        },
-        Band {
-            what: "the chin     ",
-            lo: chin,
-            hi: chin + (mouth - chin) * 0.5,
-            front: true,
-        },
-        Band {
-            what: "under the jaw",
-            lo: throat,
-            hi: chin,
-            front: true,
-        },
-        Band {
-            what: "the cranium  ",
-            lo: canon.level,
-            hi: f32::MAX,
-            front: false,
-        },
-        Band {
-            what: "the neck     ",
-            lo: f32::MIN,
-            hi: throat,
-            front: false,
-        },
-    ]
-}
-
-/// Everything a band tally needs that does not change between bands.
-struct Field<'a> {
-    body: &'a PolyMesh,
-    /// The head joint: every band bound is head-local.
-    centre: Vec3,
-    /// One eye width, which is the ruler a face's widths are counted in.
-    unit: f32,
-    /// The joint that owns the mandible — the PIVOT, not the tip.
-    jaw: usize,
-    head: usize,
-    /// The hinge's position, for the arc a rigid mandible would carry a vertex
-    /// through.
-    pivot: Vec3,
-    /// Chord over radius at the opened angle, `2 sin(θ/2)`, or zero at rest.
-    arc: f32,
-}
-
-/// What one band reads, at one binding.
-struct Tally {
-    count: usize,
-    /// The jaw's hold over the band: least, mean, most.
-    least: f32,
-    mean: f32,
-    most: f32,
-    /// The head's mean hold, which is the jaw's rival everywhere that matters.
-    head: f32,
-    /// Mean and worst travel under the pose, in METRES — both, so a "worst"
-    /// smaller than its own mean cannot pass for a result. It already did once
-    /// here, and printing one of them scaled and the other raw is how.
-    travel: f32,
-    worst: f32,
-    /// Travel as a share of the arc a rigid mandible would have carried the
-    /// band through. 1.0 is a jaw; 0.0 is a skull.
-    share: f32,
-}
-
-impl Field<'_> {
-    /// Measures one band against one binding, or `None` if the band is empty.
-    ///
-    /// A band that selects nothing passes every assertion after it, which is
-    /// the shape of half the instrument failures this crate has found — so an
-    /// empty band is not a zero, it is an absence, and it says so.
-    fn tally(&self, band: &Band, weights: &SkinWeights, moved: Option<&[Vec3]>) -> Option<Tally> {
-        let mut count = 0usize;
-        let (mut least, mut most, mut sum, mut head_sum) = (f32::MAX, 0.0f32, 0.0f32, 0.0f32);
-        let (mut travel, mut worst, mut rigid) = (0.0f32, 0.0f32, 0.0f32);
-        for (vertex, &rest) in self.body.positions.iter().enumerate() {
-            let local = rest - self.centre;
-            if local.y < band.lo || local.y >= band.hi {
-                continue;
-            }
-            if band.front && (local.z <= 0.0 || local.x.abs() > self.unit) {
-                continue;
-            }
-            count += 1;
-            let hold = held(&weights.vertices[vertex], self.jaw);
-            least = least.min(hold);
-            most = most.max(hold);
-            sum += hold;
-            head_sum += held(&weights.vertices[vertex], self.head);
-            if let Some(moved) = moved {
-                let went = (moved[vertex] - rest).length();
-                travel += went;
-                worst = worst.max(went);
-                rigid += rest.distance(self.pivot) * self.arc;
-            }
-        }
-        if count == 0 {
-            return None;
-        }
-        let n = count as f32;
-        Some(Tally {
-            count,
-            least,
-            mean: sum / n,
-            most,
-            head: head_sum / n,
-            travel: travel / n,
-            worst,
-            share: if rigid > 0.0 { travel / rigid } else { 0.0 },
-        })
-    }
-}
-
-/// Sweeps the mandible's binding reach against the face it has to move.
-///
-/// **`JAW_REACH` shipped declared unsourced and this is what sources it.** The
-/// two marker radii are the only thing that decides which skin the jaw bone
-/// catches, and the plan feeds them nowhere else — `Rig::from_skeleton` copies
-/// them straight onto the joints and the cage never sees a marker at all — so
-/// setting them on a cloned rig and re-running the crate's own `skin::bind` is
-/// exactly what editing the constant would do, to the last bit, without
-/// rebuilding a body per candidate. The mesh cannot change: markers mesh
-/// nothing.
-///
-/// What the sweep is looking for, and it is a pair of opposed requirements:
-/// the chin has to FOLLOW the jaw and the upper lip has to STAY with the head,
-/// and both are read at a real 20-degree open rather than off the weights,
-/// because travel is the thing anybody looks at.
-fn sweep_jaw(avatar: &Avatar, jaw: JawBone, degrees: f32) {
-    let body = &avatar.parts.body;
-    let Some(&head) = avatar.rig.in_zone(Zone::Head).first() else {
-        return;
-    };
-    let Some(skull) = Skull::measure(body, &avatar.rig) else {
-        return;
-    };
-    let canon = Canon::measure(&avatar.rig, &skull, &EyeParams::default());
-    let bands = face_bands(&skull, &canon);
-    let radius = avatar.rig.joints[head].radius;
-    let config = SkinConfig::default();
-
-    println!(
-        "\nsweeping the mandible's binding reach, in head radii, at a {degrees:.0} degree open"
-    );
-    println!("  the chin must follow the jaw; the upper lip must stay with the head");
-    println!(
-        "  pivot   tip |  upper lip: hold  most  moved |  chin: hold  moved   arc |  lower lip moved | \
-         under jaw hold | separation"
-    );
-    for pivot_reach in [0.06f32, 0.10, 0.14, 0.18] {
-        for tip_reach in [0.20f32, 0.23, 0.26, 0.29] {
-            let mut rig = avatar.rig.clone();
-            rig.joints[jaw.pivot].radius = radius * pivot_reach;
-            rig.joints[jaw.tip].radius = radius * tip_reach;
-            let weights = symbios_avatar::rig::skin::bind(body, &rig, &config);
-
-            let mut pose = Pose::rest(&rig);
-            pose.rotations[jaw.pivot] = Quat::from_rotation_x(degrees.to_radians());
-            let moved = pose.forward(&rig).deform(&rig, &body.positions, &weights);
-            let field = Field {
-                body,
-                centre: rig.joints[head].position,
-                unit: canon.unit,
-                jaw: jaw.pivot,
-                head,
-                pivot: rig.joints[jaw.pivot].position,
-                arc: 2.0 * (degrees.to_radians() * 0.5).sin(),
-            };
-            let read = |band: &Band| field.tally(band, &weights, Some(&moved));
-            let (Some(upper), Some(lower), Some(chin), Some(under)) = (
-                read(&bands[0]),
-                read(&bands[1]),
-                read(&bands[2]),
-                read(&bands[3]),
-            ) else {
-                continue;
-            };
-            println!(
-                "  {pivot_reach:5.2} {tip_reach:5.2} |        {:.3} {:.3} {:6.2} mm |     {:.3} {:6.2} mm \
-                 {:4.0}% | {:9.2} mm |          {:.3} | {:6.2} mm",
-                upper.mean,
-                upper.most,
-                upper.travel * 1000.0,
-                chin.mean,
-                chin.travel * 1000.0,
-                chin.share * 100.0,
-                lower.travel * 1000.0,
-                under.mean,
-                (lower.travel - upper.travel) * 1000.0,
-            );
-        }
-    }
-}
-
-/// The one number in [`report_jaw`] that a shipped assertion also computes.
-///
-/// **A new instrument is checked against an existing one before it is
-/// believed.** `rig::skin::the_throat_stays_with_the_neck` finds the throat by
-/// exactly this construction and asserts the neck outholds the head there; if
-/// the numbers printed here do not agree with that verdict, this tool is the
-/// thing that is wrong. The jaw's own hold is printed beside them because the
-/// throat is where a raised reach would first tear.
-fn cross_check_jaw(avatar: &Avatar, jaw: JawBone, head: usize) {
-    let rig = &avatar.rig;
-    let body = &avatar.parts.body;
-    let Some(neck) = rig.joints[head].parent else {
-        return;
-    };
-    let centre = rig.joints[head].position;
-    let floor = body
-        .positions
-        .iter()
-        .filter(|p| rig.joints[rig.nearest_bone(**p).joint].zone == Zone::Head)
-        .fold(f32::MAX, |low, p| low.min(p.y));
-    let throat = body
-        .positions
-        .iter()
-        .enumerate()
-        .filter(|(_, p)| {
-            (p.y - floor).abs() < rig.joints[head].radius * 0.03
-                && (p.x - centre.x).abs() < rig.joints[head].radius * 0.05
-        })
-        .max_by(|a, b| a.1.z.total_cmp(&b.1.z));
-    let Some((throat, _)) = throat else {
-        return;
-    };
-    let influences = &avatar.parts.weights.vertices[throat];
-    println!(
-        "  cross-check, the_throat_stays_with_the_neck's own throat vertex: head {:.2}, neck {:.2}, \
-         jaw {:.2} — the test passes iff neck outholds head",
-        held(influences, head),
-        held(influences, neck),
-        held(influences, jaw.pivot),
-    );
 }
 
 /// Distance from a point to a segment, for naming which bone a vertex lies on.
@@ -4106,7 +3276,7 @@ fn items<'a>(
             MeshKind::Skin => Material::skin(Vec3::ONE),
             MeshKind::Hair => Material::hair(Vec3::ONE),
             MeshKind::Cloth => Material::cloth(Vec3::ONE),
-            MeshKind::Eye => Material::glossy(Vec3::ONE),
+            MeshKind::Eye | MeshKind::Extra | MeshKind::Veil => Material::glossy(Vec3::ONE),
         };
         // The skin takes its atlas, and so does the cloth when the outfit wears
         // a texture (#357) — the cloth atlas is laid out like the skin's, at
@@ -4120,14 +3290,14 @@ fn items<'a>(
                 pixels: albedo,
                 orm: Some(orm),
                 normals: Some(relief),
-                side: atlas,
+                size: [atlas; 2],
             },
             (MeshKind::Cloth, Some(cloth)) => Paint::Atlas {
                 uvs: &drawn.mesh.uvs,
                 pixels: &cloth.albedo,
                 orm: Some(&cloth.roughness),
                 normals: Some(&cloth.normal),
-                side: cloth.width,
+                size: [cloth.width, cloth.height],
             },
             _ => Paint::Vertex(&drawn.mesh.colours),
         };
@@ -4162,6 +3332,7 @@ fn items<'a>(
                 MeshKind::Cloth => Vec3::new(0.62, 0.68, 0.78),
                 MeshKind::Hair => Vec3::new(0.52, 0.47, 0.42),
                 MeshKind::Eye => Vec3::new(0.92, 0.92, 0.92),
+                MeshKind::Extra | MeshKind::Veil => Vec3::new(0.80, 0.70, 0.45),
             }),
         });
     }
@@ -4377,7 +3548,6 @@ fn gallery(
         .map(|(_, record)| {
             let avatar = Avatar::build_with(record, &config)?;
             let show = Show {
-                eyes: record.eyes,
                 pass: pass.clone(),
                 ..Show::default()
             };
@@ -4527,7 +3697,6 @@ fn wing_sheets(record: &AvatarRecord, pass: Option<String>, out: &std::path::Pat
     };
     print_wing_budget(name, &avatar);
     let show = Show {
-        eyes: record.eyes,
         pass,
         ..Show::default()
     };
@@ -4608,7 +3777,6 @@ fn flight_strips(record: &AvatarRecord, pass: Option<String>, out: &std::path::P
         return;
     };
     let show = Show {
-        eyes: record.eyes,
         pass,
         ..Show::default()
     };
@@ -4727,10 +3895,7 @@ fn pose_strips(record: &AvatarRecord, file: &str, out: &std::path::Path, name: &
     };
     let subject = Subject::new(
         avatar,
-        Show {
-            eyes: record.eyes,
-            ..Show::default()
-        },
+        Show { ..Show::default() },
         None,
         Vec::new(),
         Vec::new(),
@@ -4878,7 +4043,6 @@ fn wing_crosses(pass: Option<String>, out: &std::path::Path) {
         };
         print_wing_budget(&format!("{family:?} x {other:?} {blend}"), &avatar);
         let show = Show {
-            eyes: record.eyes,
             pass: pass.clone(),
             ..Show::default()
         };
@@ -5046,10 +4210,7 @@ fn walls(plan: &Archetype, count: i64) {
                     let mut record = AvatarRecord::new("Rendered", plan.clone());
                     record.reroll(seed);
                     if let Some(avatar) = Avatar::build(&record) {
-                        let show = Show {
-                            eyes: record.eyes,
-                            ..Show::default()
-                        };
+                        let show = Show { ..Show::default() };
                         let subject = Subject::new(avatar, show, None, Vec::new(), Vec::new());
                         let pose = subject.standing();
                         let built = subject.deformed(&pose, 0.0);

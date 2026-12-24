@@ -150,10 +150,21 @@ impl CompositePriors {
     /// drawn from since generation 3.
     pub const PERSON: Self = Self {
         frame: true,
-        mass: (0.0, 1.0),
+        mass: (0.0, 0.7),
         body_fat: DEFAULT_BODY_FAT,
-        age: (38.0, 15.0),
+        age: (34.0, 13.0),
     };
+
+    /// How far the rarest draw of the frame and the mass goes. A person's stops
+    /// where a body is still one to meet (#571, owner call), and the sliders go
+    /// on from there; a beast's reaches the whole envelope.
+    fn reach(&self) -> (f32, f32) {
+        if self.frame {
+            (-1.7, 1.7)
+        } else {
+            signed_envelope()
+        }
+    }
 
     /// Moves `composites` from these priors to `to`'s, as unusual for the new
     /// ones as they were for these: what a change of a body's kind does to its
@@ -349,7 +360,7 @@ impl Composites {
                     "composites.mass",
                     priors.mass.0,
                     priors.mass.1,
-                    signed_envelope(),
+                    priors.reach(),
                 );
                 // **The correlated draw the epic was raised for** (#161, #169).
                 // Independent draws made "heavy at 4% body fat" as likely as
@@ -394,7 +405,7 @@ impl Composites {
                     "composites.femininity",
                     FRAME_MODES,
                     FRAME_SIGMA,
-                    signed_envelope(),
+                    priors.reach(),
                 );
             }
             Category::Age => {
@@ -429,7 +440,8 @@ impl Composites {
             | Category::Head
             | Category::Colouring
             | Category::Hair
-            | Category::Outfit => {}
+            | Category::Outfit
+            | Category::Extras => {}
         }
     }
 

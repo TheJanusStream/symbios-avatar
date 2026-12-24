@@ -3,7 +3,7 @@
 //! The mesher's sweep proves every body can be *built*; this one proves every
 //! body can be *posed and dressed*. The two failure modes that matter are silent
 //! ones: a vertex bound to nothing deforms wrongly under animation, and a zone
-//! that never appears means a garment covering it would leave skin showing.
+//! that never appears is a part of the body nothing can address.
 
 use symbios_avatar::{
     Archetype, AvatarRecord, CageConfig, Landmark, Limb, QuadrupedParams, Rig, SkinConfig, Zone,
@@ -192,8 +192,6 @@ fn no_seed_rests_its_feet_touching() {
 
 #[test]
 fn every_zone_a_body_declares_reaches_the_surface() {
-    // A zone with no vertices would be a garment slot that covers nothing, and
-    // the skin beneath it would show through.
     for (label, archetype) in [
         ("biped", Archetype::default()),
         ("beast", Archetype::Quadruped(QuadrupedParams::default())),
@@ -306,35 +304,4 @@ fn every_rerolled_body_offers_the_anchors_a_wardrobe_needs() {
             "seed {seed}: chest fell below the hips"
         );
     }
-}
-
-#[test]
-fn a_garment_and_the_skin_beneath_it_never_share_a_zone() {
-    use symbios_avatar::ZoneSet;
-
-    let shirt: ZoneSet = [
-        Zone::Chest,
-        Zone::Abdomen,
-        Zone::UpperLimb(Limb::ForeLeft),
-        Zone::UpperLimb(Limb::ForeRight),
-    ]
-    .into_iter()
-    .collect();
-
-    let record = AvatarRecord::default();
-    let skeleton = record.skeleton();
-    let cage = build_cage(&skeleton, &CageConfig::default()).expect("meshes");
-    let mesh = catmull_clark(&cage, 1);
-    let rig = Rig::from_skeleton(&skeleton).expect("rigs");
-    let zones = skin::bind(&mesh, &rig, &SkinConfig::default()).zone_map(&mesh, &rig);
-
-    let covered = zones.iter().filter(|zone| shirt.contains(**zone)).count();
-    let bare = zones.len() - covered;
-    assert!(covered > 0, "the shirt must cover something");
-    assert!(bare > 0, "and must not cover everything");
-    assert_eq!(
-        covered + bare,
-        mesh.vertex_count(),
-        "every vertex is decided"
-    );
 }

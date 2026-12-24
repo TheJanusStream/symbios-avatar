@@ -1,18 +1,26 @@
 # symbios-avatar
 
-Parametric humanoid and creature bodies, generated entirely from code — no base
-mesh and no third-party model licences. The engine-agnostic half of the pair;
-[`bevy_symbios_avatar`] binds it to Bevy.
+Parametric humanoid and creature bodies from records of a few kilobytes. The
+engine-agnostic half of the pair; [`bevy_symbios_avatar`] binds it to Bevy.
 
-One asset is shipped, and it is motion rather than geometry: `assets/clips.bin`
-holds twelve animations retargeted from a CC0 reference library. It is a
-development reference rather than a runtime motion source — runtime motion is
-procedural — and it is behind an off-by-default feature. Every body is
-generated. See [`docs/clips.md`](docs/clips.md) for which clip came from where.
+Creatures are generated entirely from code. People grow from one human figure
+the crate carries, `assets/human.bin`: half a megabyte of shape data derived
+from Google's free scan model, and some seventy directions that move it from as
+real as a scan to a cartoon. `assets/wear.bin` holds the cut of 26 garments,
+sculpted for that figure by a tool of ours and fitted to every body it can take.
+Hair, eyes, paint, dyes, weaves and ornaments are generated.
+
+The third asset is motion: `assets/clips.bin` holds twelve animations
+retargeted from a CC0 reference library. It is a development reference rather
+than a runtime motion source — runtime motion is procedural — and it is behind
+an off-by-default feature. See [`docs/clips.md`](docs/clips.md) for which clip
+came from where.
 
 ```text
-Record   ──►  Skeleton  ──►  control cage  ──►  Catmull-Clark  ──►  render mesh
-(~2 KiB)      (capsules)     (quad-dominant)    (smooth, all-quad)
+creature   Record  ──►  Skeleton  ──►  control cage  ──►  Catmull-Clark  ──►  render mesh
+           (~2 KiB)     (capsules)     (quad-dominant)    (smooth, all-quad)
+
+person     Record  ──►  Skeleton  ──►  measured figure, moved by the sliders  ──►  render mesh
 ```
 
 ```rust
@@ -33,27 +41,26 @@ for drawn in avatar.drawn(0.0) {
 }
 ```
 
-The stages are all public — `build_cage`, `catmull_clark`, `skin::bind`,
-`unwrap`, `paint_skin` — but `Avatar::build` is the one recipe, and it is what
+A creature's stages are public - `build_cage`, `catmull_clark`, `skin::bind`,
+`unwrap`, `texture::bake` - but `Avatar::build` is the one recipe, and it is what
 the examples consume.
 
 ## What it does
 
-- **A body is a record, not a mesh.** Fourteen plan axes for a biped
+- **A body is a record, not a mesh.** Fourteen plan axes for a person
   (nineteen for a quadruped, with its pupils, nose and feet as parts, any
   head ornaments, horns, fangs, tusks or antlers, a creator's or a rare roll's, a coat recorded as a breeder would, in coat-genetics loci, and five
   lengths of fur, rolled as a dog, a cat, a horse or a cross of two) plus four
   composites — femininity, mass, body fat, age — with eyes,
-  face, skin, hair and outfit in blocks of their own, about two kilobytes of
+  face, skin, hair, outfit and extras in blocks of their own, a few kilobytes of
   JSON all told. Geometry is derived on demand, so the avatar belongs to the
   identity rather than to whichever app rendered it.
 - **Every point of the space is a body.** Procedural character systems classically
   fail when sliders reach shapes that cannot be built. The constraints live in the
-  body plans, and a sweep over 3,000 random bodies — 1,500 per plan — plus every
-  axis extreme holds them honest.
-- **Humanoids and creatures on one engine.** Only the graph and the anatomy its
-  plan declares differ; a pelvis carrying two legs and a quadruped girdle
-  carrying four are the same code path.
+  body plans, and a sweep over random bodies of every plan plus every axis
+  extreme holds them honest.
+- **People and creatures on one rig.** Whoever the skin came from, the skeleton is
+  a graph its plan declares, and every solver, gait and clip reads that.
 - **Deterministic.** The same record always yields the same vertex layout, so
   geometry caches stay valid and a look reproduces exactly.
 - **Honest failures.** When a joint is too crowded to mesh, the error names the
@@ -124,7 +131,7 @@ Two degeneracies have to be handled rather than wished away:
 ## Debug tooling
 
 ```text
-cargo run --example dump               # every demo body, cage + smoothed mesh
+cargo run --example dump               # demo skeletons, and what two records build
 cargo run --example dump -- humanoid   # just one
 cargo run --example dump -- --rolls 8  # eight rerolled avatar records
 ```
@@ -147,10 +154,10 @@ glTF export.
 
 A meshed body is also a posable one. `Rig` roots the capsule graph into a
 hierarchy ordered parent-before-child — the order glTF wants joints
-written in — and `rig::skin::bind` attaches a mesh to it. Weights are derived
-analytically rather than solved for, because the same code generated both the
-skeleton and the surface, then smoothed across the surface so a torso does not
-crease where two bones' influence meets.
+written in — and `rig::skin::bind` attaches a creature's mesh to it. Weights are
+derived analytically rather than solved for, because the same code generated both
+the skeleton and the surface, then smoothed across the surface so a torso does not
+crease where two bones' influence meets. A person's figure brings its own.
 
 Every node carries a **zone** saying what part of the body it is, which is what
 lets the rest of the system address a body without knowing which plan built it:
@@ -175,17 +182,17 @@ let shoulders = marks.span(
 );
 ```
 
-Garments declare the zones they cover as a `ZoneSet`, and the body suppresses
-those zones underneath — poke-through is avoided by not emitting the geometry
-rather than by hiding it.
-
-An outfit is a top and a pair of trousers, each an sRGB colour, a length and
-optionally a texture. A length is a share of the limb — `0` its root, `0.5` the
-elbow or knee, `1` the wrist or ankle — and the hem is a ring square to the limb
-wherever it lands. A texture is one of `symbios-texture`'s tileable surfaces,
-multiplied by the garment's colour and baked with the rest of the outfit into a
-cloth atlas laid out like the skin's, so a textured outfit still draws in one
-call:
+A person wears a top, something over it, trousers and shoes, each a style of its
+own, an sRGB colour, an accent, a length and optionally a texture. `dress::TOPS`
+and its neighbours name the styles: a tee, a sweater, a tunic or a dress; a jacket,
+a hoodie, a coat, a robe, a cloak, a breastplate or a space suit; jeans, cargo
+trousers or a skirt; sneakers, sandals or tall boots; and `none`. A length is a
+share of the limb: `0` its root, `0.5` the elbow or knee, `1` the wrist or ankle.
+The skin a garment hides is not drawn. What hangs free, a skirt, a robe, a coat's
+tails or a cloak, has joints of its own (`Rig::drapes`) that a driver turns with the
+legs; a body posed by hand calls `Rig::drape` last. A texture is one of `symbios-texture`'s tileable
+surfaces, multiplied by the garment's colour and painted with the rest of the
+outfit into one cloth atlas, so an outfit draws in one call:
 
 ```rust
 use symbios_avatar::{Avatar, AvatarRecord, GarmentTexture, SurfaceConfig};
@@ -203,72 +210,44 @@ assert!(avatar.cloth.is_some(), "a textured outfit paints a cloth atlas");
 
 ## Texture atlas
 
-A body unwraps into charts that follow its own zones, so a chart is *named*: a
-procedural painter addresses "the chest" rather than "island 7". Two conventions
-match what character artists do by hand - the seam runs up the back, and a
-person's face is a chart of its own, laid flat the way its skin runs, so a face is
-one unbroken island paintable as plain 2-D maths; and chart area is weighted by
-importance, so the face and hands get more texels than an equal area of forearm.
+One atlas covers the whole avatar. A person's figure comes with its charts, and
+its two sides share their texels, so what a record paints is painted on both.
 
-```text
-record_biped     unwrap      38 charts    1950 split verts  64% atlas used
-```
+A creature unwraps into charts that follow its own zones, so a chart is *named*: a
+painter addresses "the chest" rather than "island 7". The seam runs out of sight,
+and chart area is weighted by importance, so a face gets more texels than an equal
+area of flank. Its attached parts - ears, jaw, lids, toes - are given regions of
+the same atlas.
 
 Unwrapping duplicates vertices at chart boundaries and seams, so `UvUnwrap`
 carries its own vertex list plus a `source` index back into the mesh — `gather`
 pulls positions, normals, and skin weights through it. `to_obj` writes the
 unwrapped body with texture coordinates, which is the only real way to judge
-whether a chart reads as the body part it covers.
-
-One thing to know before writing a painter: the zones charted are the same for
-every body of a plan, but the *number* of charts is not. A zone can be genuinely
-disconnected — each clavicle is cut off from the torso by the shoulder's own zone
-— so key on `Chart::zone` and expect more than one chart per zone.
+whether a chart reads as the body part it covers. A zone can be genuinely
+disconnected, so key on `Chart::zone` and expect more than one chart per zone.
 
 ## Painting
 
 Painting a body needs the inverse of rendering: for each texel, *where on the
-body is this?* `bake_geometry` answers that once by rasterising the charts into a
-buffer of position, normal, and zone per texel. `paint_skin` is then a pure
-function of one texel's sample, which is what makes a procedural complexion
-tractable — a freckle becomes arithmetic on a position rather than a search
-through geometry.
-
-```rust
-use symbios_avatar::{
-    AvatarRecord, BODY_SUBDIVISIONS, CageConfig, Rig, SkinConfig, UvConfig,
-    build_cage, catmull_clark, rig::skin, texture, unwrap,
-};
-
-// The stages `Avatar::build` runs, spelled out.
-let record = AvatarRecord::default();
-let skeleton = record.skeleton();
-let cage = build_cage(&skeleton, &CageConfig::default()).expect("a default body meshes");
-let mesh = catmull_clark(&cage, BODY_SUBDIVISIONS);
-let rig = Rig::from_skeleton(&skeleton).expect("a meshable skeleton rigs");
-let zones = skin::bind(&mesh, &rig, &SkinConfig::default()).zone_map(&mesh, &rig);
-let uv = unwrap(&mesh, &rig, &zones, &UvConfig::default());
-
-let geometry = texture::bake_geometry(&mesh, &uv, 1024);
-let condition = texture::Condition::of(&record.composites);
-let map = texture::paint_skin(&geometry, &rig, &record.skin, &condition, None);
-```
+body is this?* For a creature, `texture::bake` answers that once by rasterising
+the charts into a buffer of position, normal and zone per texel, and its coat or
+plumage is then a function of one texel's sample: a spot becomes arithmetic on a
+position rather than a search through geometry. A person's texels know their place
+on the figure, whoever wears it, so a lip or a brow is painted where it lies on
+everybody.
 
 The output is a `symbios_texture::generator::TextureMap` — the same container
 every other symbios generator produces — so an avatar's skin travels through the
 ecosystem's existing image-conversion and upload path unchanged.
 
-Two rules the layers follow, both learned the hard way:
+Two rules the painters follow, both learned the hard way:
 
 - **Sample in body space, never atlas space.** Atlas space is discontinuous
   across chart boundaries, so a freckle field sampled there breaks at every seam.
   Body space is continuous by construction.
 - **Shade from smooth geometry, not from zones.** A per-zone weight steps
   abruptly where two zones meet, drawing a visible line across a jaw or a wrist.
-  Subdermal colour therefore comes from how thin the flesh is (the local radius),
-  and cavity shading from how much the surface folds back on itself — both
-  smooth everywhere. Zones stay for masking discrete things, where a step is
-  invisible.
+  Zones stay for masking discrete things, where a step is invisible.
 
 `cargo run --example dump` writes the albedo, normal, and ORM atlases as PNGs
 alongside the OBJs, which is the only real way to judge whether skin reads as
@@ -276,47 +255,59 @@ skin.
 
 ## Hair
 
-Hair is five regions of the head - scalp, brows, moustache, chin, and the
-flanks of the jaw - in two layers that agree about where hair may grow: a
-painted layer in the skin atlas, and low-poly geometry standing off it. The
-follicle masks are measured from the built surface rather than the plan, so a
-beard's boundary lands on the jaw that was actually meshed.
+A person's hair is five regions of the head - scalp, brows, moustache, chin, and
+the flanks of the jaw - in two layers: hair painted into the skin, and locks
+standing off it. The brows are painted alone.
 
-Each region wears a style from its own catalogue, with a cut (length,
-thickness, density, droop) and a root-to-tip sRGB pair faded along the
-geometry as vertex colour, so grey and dyed hair cost no texture and no draw.
-The catalogue has two families:
+Each region wears a style from its own catalogue, with a cut (length, thickness,
+density, droop) and a root-to-tip sRGB pair faded along the lock as vertex
+colour, so grey and dyed hair cost no texture and no draw. A cut is a drawing of
+some tens of tapering locks, laid on this person's own skull: long ones run down
+over the shoulders and whatever is worn there, none hangs before the eyes, and
+all of them make room for a crown or a pair of horns. A length runs from cropped
+to below the hips. On a person a re-roll leans the style gently with the frame,
+every style possible on either, and the editor reaches all of them.
 
-- **Cards** - crop, bob, long, tied-back or curly on a scalp; natural or thick
-  brows; chevron, handlebar or pencil moustaches; goatee, full or braided
-  chins; sideburns or full-connect flanks. Flat cards rooted on the mask, each
-  cut out of one shared strand mask so its end frays into strands.
-- **Helmets** - deliberately stylised closed solids: cap, slick-back, bell,
-  bun, crest, afro and braids on a scalp, and a sculpted brow, moustache, chin
-  and flanks on a face. A scalp helmet may break its rim with a few cards.
+A build can also grow a **far tier** (`AvatarConfig::far_hair`): the hair a
+renderer swaps in past about twelve metres, handed back as `Avatar::far_hair`
+beside the meshes rather than among them. It costs less than the near tier it
+replaces, and the near tier is the same bytes whether or not it is asked for.
 
-A re-roll draws a card style nine times in ten and a helmet the tenth, and
-never a sculpted face; the editor reaches every style. On a person the card
-style leans gently with the frame: the long styles up to twice as likely on a
-feminine body and a crop on a masculine one, every style possible on either.
-
-A build can also grow a **far tier** (`AvatarConfig::far_hair`): the head of
-hair a renderer swaps in past about twelve metres, handed back as
-`Avatar::far_hair` beside the meshes rather than among them. Its scalp is the
-style's helmet twin on a coarse grid and its face is the near tier's own
-cards; it never costs more than the near tier it replaces, and the near tier
-is the same bytes whether or not it is asked for.
-
-The whole catalogue at its greediest is costed by the budget suite, which
-re-measures its ceiling rather than quoting it. A record that asks for more
-hair than the budget holds is thinned to fit - its cards, since a helmet's
-solid is a fixed grid - and a rolled head builds bit for bit as asked (the
-suite and a 600-body survey find none that is thinned).
+A beast grows a mane, a ruff, a brush, feathering and ear tufts instead, and a
+bird its contour feathers, cut out of the same mask.
 
 Style names are additive on the wire. A reader that does not know a name draws
 nothing in that region and writes the name back unchanged; **clients before
 0.9.0 refuse the whole record instead**, so an avatar wearing any helmet or
 sculpted style does not load on a 0.8 client.
+
+## Extras
+
+What nobody is born with, for people who want to be more than human: horns,
+antlers, crowns, halos, wings, tails, fangs, claws, hooves and talons, capes, hair
+of fire, spells round the hands, small companions, machines - and what is painted
+into the skin, such as scales, stone, lava, stripes and glowing marks.
+
+```rust
+use symbios_avatar::{Avatar, AvatarRecord, Extra, extras};
+
+let mut record = AvatarRecord::default();
+let mut horns = Extra::new("horns", "ram");
+horns.size = 1.0;
+record.extras.push(horns);
+record.extras.push(Extra::new("wings", "raven"));
+
+// The catalogue is data, so an editor can offer all of it without knowing any.
+for kind in extras::kinds() {
+    println!("{}: {} styles", kind.name, kind.styles.len());
+}
+assert!(Avatar::build(&record).is_some());
+```
+
+A record holds up to twelve pieces, each a kind, a style, nine sliders, two
+colours and a glow. Some move by themselves: `Rig::stir` beats a wing and swings a
+tail, and the `Driver` does it for a driven body. However many pieces a person
+wears, there is an end to what is drawn.
 
 ## Motion
 
@@ -417,22 +408,22 @@ Both are off by default:
   `ClipLibrary::read` without this feature.
 - **`serde-avatar`** makes a built `Avatar` serialisable, so one can cross a
   process or worker boundary. A round-tripped avatar is drawable, not
-  rebuildable: it keeps its measured surface, eyes and handedness, and drops
-  the intermediates the build was made from.
+  rebuildable: it keeps its measured surface and its eyes, and drops the
+  intermediates the build was made from.
 
 ## Status
 
-Early, but a body can now be described, built, given a face, eyes and hair,
+Early, but a body can be described, built, given a face, eyes and hair,
 dressed in its own skin and clothes, rigged, and walked. Records, body plans,
-the mesher, rigging, skinning, zones, landmarks, UV charting, procedural skin,
-hair, tight garments, the bone-driven face layer (expressions, blink, talk and
-visemes), and motion (pose, IK, foot placement, inertialization, gait,
+the measured figure and the mesher, rigging, skinning, zones, landmarks, UV
+charting, painted skin, hair, garments, extras, the face (expressions, blink, talk
+and visemes), and motion (pose, IK, foot placement, inertialization, gait,
 goal-space clips, baked-clip playback, gaze) are in place and tested. So are
 four-legged bodies (#364) - dogs, cats, horses and their crosses - from coat
-and fur to gaits, swimming and emotes.
+and fur to gaits, swimming and emotes, and winged ones.
 
 Still ahead: a GLB writer (the glTF module only *reads*, for clip import),
-loose garments and accessories, and creature variety —
+and creature variety —
 see [`docs/plan.md`](docs/plan.md). [`docs/budget.md`](docs/budget.md) is the
 triangle economy and how to measure a proposal against it;
 [`docs/instruments.md`](docs/instruments.md) is the measurement fleet and the
@@ -441,6 +432,11 @@ rules for trusting an instrument.
 ## Licence
 
 MIT, for the code.
+
+`assets/human.bin`, the human figure, derives from Google's [GNM](https://google.github.io/GNM/) and is under the
+Apache License 2.0: [`assets/NOTICE-GNM.md`](assets/NOTICE-GNM.md) says what was taken and what was changed.
+
+`assets/wear.bin`, the garments, is our own design, cut to fit that figure.
 
 `assets/clips.bin` is derived from [mesh2motion](https://github.com/scottpetrovic/mesh2motion-app)'s
 animations, which are CC0 1.0 — a public-domain dedication that asks for nothing,

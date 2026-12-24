@@ -15,7 +15,7 @@ was found and why the decisions below were made.
 | Decision | Choice |
 | --- | --- |
 | Visual target | Stylized semi-realistic (Fortnite / Overwatch / Sea-of-Thieves class) |
-| Geometry | Fully procedural — no shipped mesh assets, records stay tiny |
+| Geometry | Creatures fully procedural; people from one shipped figure of half a megabyte that derives from Google's GNM (owner decision, 2026-12-24; until 0.26 they were procedural too). Records stay tiny |
 | Scope | Humanoid + creatures from day one (goal-space animation mandatory) |
 | Interop | Native atproto records are canonical; **GLB export only** — VRM 1.0 was considered and dropped; research-05 stays as the record of what conformance would have cost |
 | Lexicon root | `network.symbios.avatar.*` (symbios ecosystem, outside overlands) |
@@ -41,11 +41,14 @@ hardest to hold. Bones cost neither, and the eyelids become a pose rather than
 geometry. This is pose space deformation (Lewis et al., 2000) as shipped by
 Maya, Houdini and Unreal's MetaHuman: a facial joint hierarchy first, corrective
 shapes only where measurement demands them. This crate is better placed than the
-studios that invented the technique, because `skull::reshape` is an analytic
-parametric head deformation — a corrective is that function evaluated at another
-parameter and subtracted, not a hand sculpt.
+studios that invented the technique: a person's face is a weighted sum of
+directions already, so a corrective is one more of them.
 
 ## Headline research findings
+
+What was found before the work began. Findings 2, 3 and 6 describe how creatures
+are built; since 0.26 a person comes from the measured figure and wears a
+wardrobe sculpted on it.
 
 1. **First-of-kind.** No parametric 3D avatar lexicon exists on atproto;
    rpg.actor is the only shipped parametric-avatar-on-PDS system and it is 2D
@@ -144,26 +147,29 @@ The published schemas live in [lexicons/](../lexicons/).
 
 - `record/` — lexicon types + serde, seed + category-lock model, share-code
   codec.
-- `plan/` — body plans (humanoid, quadruped), the composite axes and the
-  derivation layer that turns them into skeleton parameters, zones and zone
-  sets.
+- `plan/` - body plans (humanoid, quadruped, winged), the composite axes and
+  the derivation layer that turns them into skeleton parameters, and zones.
 - `skeleton`, `cage/`, `subdiv`, `hull`, `mesh`, `prim` — the mesher: capsule
   graph → B-Mesh quad cage → Catmull-Clark, with `PolyMesh` carrying positions,
   normals, UVs, skin weights and vertex colours.
 - `rig/` — joint hierarchy with roles and zones, analytic skin binding,
   landmarks, the measured `Surface`, named prop sockets, patches.
-- `face/` — skull shaping and refinement, features, eyes, the bone-driven
-  expression layer, blink, talk, visemes.
-- `extremity/` — hands and feet.
-- `hair/` — five follicle regions measured from the built surface, style
-  catalogues, card geometry, the painted layer.
-- `dress/` — tight garments as re-evaluated body surface with zone suppression.
+- `human/` - people: the measured figure, its sliders, its hair, clothes,
+  paint and what else they wear, on the rig the plan declares.
+- `face/` - eyes, the bone-driven expression layer, blink, talk, visemes, and a
+  beast's or a bird's head.
+- `extremity/` - paws, hooves and toes.
+- `hair/` - what a record says about hair (five regions, style catalogues, the
+  painted layer), the strand mask, and a beast's fur.
+- `dress/` - what a record says about an outfit: the styles, the dyes, the
+  textures.
 - `anim/` — pose, two-bone + FABRIK IK, foot placement, gait, speed/heading/
   turn, idle, swim, leap, inertialization, spring chains, goal-space clips,
   baked-clip playback, look-at, blink/gaze drivers. Pure math, no engine deps.
-- `texture/` — geometry bake (position/normal/zone per texel) and the
-  procedural skin painter, atop symbios-texture.
-- `uv/` — zone-driven unwrap into named charts, importance-weighted packing.
+- `texture/` - geometry bake (position/normal/zone per texel) and the coats and
+  plumages painted from it, atop symbios-texture.
+- `uv/` - a beast's or a bird's unwrap into named charts, driven by its zones,
+  importance-weighted packing.
 - `avatar` — `Avatar::build`, the one record-to-renderable recipe.
 - `gltf` + `retarget` — the clip *import* path (reader only; the GLB writer is
   still ahead).
@@ -193,8 +199,6 @@ Still ahead, in rough order:
 
 - **GLB export** — a writer for baked avatar artifacts; the glTF module only
   reads today.
-- **Loose garments and accessories** — swept panels and sockets; tight garments
-  ship, loose ones do not.
 - **Creature variety** — part generators, patterns, fur, and the constraint
   system over them; the quadruped proves the engine, the variety is unbuilt.
   Under way as epic #364: dog-, cat- and horse-like families, hybrids and
@@ -210,7 +214,7 @@ Still ahead, in rough order:
   at sites of its own, its `build` and `muscle` retired into them. The third
   (#367) gives it a beast's face and feet. The head is shaped onto a skull
   its plan declares (`BeastHead`: a braincase, a muzzle set in at a stop,
-  the lip's lobes, cheeks, a nose) rather than measured as a person's; the
+  the lip's lobes, cheeks, a nose); the
   eyes are seated with it, turned out by `eyeSet`, with the family's pupils;
   cupped ears ride joints of their own, pricked through rose to dropped; a
   hinged jaw and tongue are parts of their own; the nose is a leather pad or
@@ -266,13 +270,10 @@ Still ahead, in rough order:
    art-direction iteration. The two-renderer rule exists to attribute defects
    while closing it.
 3. **WebGL2 constraints** — draw-per-skinned-mesh, no SSAO/TAA; tiers degrade
-   by omission; WebGPU improves everything later. Both halves are currently met
-   and held by `tests/budget.rs`: triangles inside the 30,000 target, and four
-   draws — skin, hair, cloth, eye — each justified by a material the others
-   cannot provide.
+   by omission; WebGPU improves everything later. Both halves are held by
+   `tests/budget.rs`; [budget.md](budget.md) has the figures.
 4. **Bevy animation API churn** — thin bridge, engine-agnostic core.
 5. **A budget that only holds for the default record.** A record can move a
    body's cost — a head of hair ranges over more than a factor of five — so any
    axis whose cost a record can move needs a ceiling enforced in the generator,
-   not a number asserted about one body. The hair catalogue has this treatment;
-   anything new and expensive owes the same.
+   not a number asserted about one body.

@@ -14,7 +14,7 @@ use glam::Vec3;
 
 use crate::mesh::PolyMesh;
 use crate::plan::Zone;
-use crate::rig::Rig;
+use crate::rig::{Rig, Socket};
 
 /// Where the measured radius sits in each joint's spread of surface distances.
 ///
@@ -39,6 +39,11 @@ const SAMPLES: usize = 5;
 #[cfg_attr(feature = "serde-avatar", derive(serde::Serialize, serde::Deserialize))]
 pub struct Surface {
     profiles: Vec<[f32; SAMPLES]>,
+    /// Where a worn thing first sits on a person and which way is out of the
+    /// body there, in the order of [`Socket::ALL`]: measured on the skin and
+    /// the clothes. None on every other body, which goes by the profiles.
+    #[cfg_attr(feature = "serde-avatar", serde(default))]
+    pub(crate) seats: [Option<[Vec3; 2]>; Socket::ALL.len()],
 }
 
 impl Surface {
@@ -74,7 +79,10 @@ impl Surface {
             })
             .collect();
 
-        Self { profiles }
+        Self {
+            profiles,
+            seats: Default::default(),
+        }
     }
 
     /// How far the body's surface stands from a bone, `along` its length in

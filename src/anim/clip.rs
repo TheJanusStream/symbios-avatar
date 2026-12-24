@@ -866,6 +866,11 @@ impl Clip {
                 let held = stood_world
                     .filter(|_| track.foot == Foot::Stood)
                     .and_then(|stood| Some(stood.rotations[rig.limb_chain(limb)?[2]]));
+                // A person's arm is taken from wherever it hangs, and given
+                // back there: sent from its place on the rig as built, it was
+                // flung out to the side first.
+                let hand = super::hands::of(rig, limb);
+                let hung = hand.map(|hand| hand.chain.map(|joint| pose.rotations[joint]));
                 let reached = if track.foot == Foot::Laid {
                     solve_contact_laid_by(rig, pose, limb, goal, frame.at(pole), engaged)
                 } else if let Some(held) = held {
@@ -879,7 +884,30 @@ impl Clip {
                 if let Some(toward) = track.facing {
                     face_extremity(rig, pose, limb, frame.rotation * toward, engaged);
                 }
+                if let (Some(hand), Some(hung)) = (hand, hung) {
+                    let taken = super::person::ease(engaged / 0.7);
+                    for (joint, hung) in hand.chain.into_iter().zip(hung) {
+                        pose.rotations[joint] = det::slerp(hung, pose.rotations[joint], taken);
+                    }
+                    super::hands::settle(rig, pose, limb, true);
+                    if track.facing.is_some() {
+                        super::hands::open(rig, pose, limb, taken);
+                    }
+                }
             }
+        }
+        if rig.build.is_some() {
+            // Sat down, a person's hands go to their thighs.
+            let at = |target: Target| {
+                self.tracks
+                    .iter()
+                    .find(|track| track.target == target)
+                    .and_then(|track| track.offset_at(time, self.looping))
+            };
+            let sat = at(Target::Root).map_or(0.0, |root| -root.y / super::gesture::SEAT);
+            let over = at(Target::Tilt).map_or(0.0, |tilt| tilt.z.abs());
+            let much = super::person::ease(sat) * (1.0 - super::person::ease(over * 1.5));
+            super::hands::on_thighs(rig, pose, much);
         }
 
         straining
@@ -1188,17 +1216,29 @@ fn face_extremity(rig: &Rig, pose: &mut Pose, limb: Limb, toward: Vec3, engaged:
     if toward == Vec3::ZERO || engaged <= f32::EPSILON {
         return;
     }
-    let Some(&contact) = rig.in_zone(Zone::Extremity(limb)).first() else {
+    // A person's hand hangs from the wrist and carries the contact with it, and
+    // its palm is where the hand is built with it.
+    let hand = super::hands::of(rig, limb);
+    let Some(contact) = hand
+        .map(|hand| hand.chain[2])
+        .or_else(|| rig.in_zone(Zone::Extremity(limb)).first().copied())
+    else {
         return;
     };
     let Some(parent) = rig.joints[contact].parent else {
         return;
     };
-    let out = (rig.joints[contact].position - rig.joints[parent].position).normalize_or_zero();
+    let out = hand.map_or_else(
+        || (rig.joints[contact].position - rig.joints[parent].position).normalize_or_zero(),
+        |hand| hand.along,
+    );
     if out == Vec3::ZERO {
         return;
     }
-    let Some(flat) = extremity_flat(rig, limb) else {
+    let Some(flat) = hand
+        .map(|hand| hand.palm)
+        .or_else(|| extremity_flat(rig, limb))
+    else {
         return;
     };
 

@@ -7,8 +7,7 @@
 //! gait that already carry a beast carry this one. The fore limb is the arm a
 //! wing hangs from: the shoulder blade and the shoulder inside the trunk, the
 //! humerus, the forearm, the wrist and a placeholder hand. The digits that
-//! will carry a membrane or a fan of feathers are the wing part's own (#421),
-//! as a person's hand brings its own fingers (`extremity::hand`).
+//! will carry a membrane or a fan of feathers are the wing part's own (#421).
 //!
 //! **A family moves lengths and radii; the posture is the leading family's.**
 //! Every bone and ring is a share of the trunk, blended between a cross's two
@@ -871,7 +870,8 @@ impl BodyPlan for WingedParams {
             | Category::Frame
             | Category::Hair
             | Category::Age
-            | Category::Outfit => {}
+            | Category::Outfit
+            | Category::Extras => {}
         }
     }
 

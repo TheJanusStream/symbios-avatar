@@ -1,0 +1,18 @@
+[package]
+name = "tailor"
+version = "0.0.0"
+edition = "2024"
+publish = false
+
+# Turns finished clothing sculpts into the light garments `assets/wear.bin`
+# carries: reduced, unwrapped, baked and bound to the body. See `src/main.rs`.
+[workspace]
+
+[dependencies]
+glam = "0.33"
+rayon = "1"
+symbios-avatar = { path = "../.." }
+
+[profile.release]
+debug = false
+incremental = true

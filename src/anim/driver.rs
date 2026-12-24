@@ -342,6 +342,17 @@ impl Source {
     }
 }
 
+/// A person's landing taken in their stride.
+#[derive(Clone, Copy, Debug)]
+struct Landing {
+    /// Seconds since the foot came down.
+    since: f32,
+    /// How far it sinks the body at most, in metres.
+    deep: f32,
+    /// The leap it ends.
+    air: Airborne,
+}
+
 /// A body that is off the ground, and the leap describing it.
 ///
 /// **Built twice, and that is the shape of the problem rather than a
@@ -966,6 +977,8 @@ pub struct Driver {
     current: Option<Pose>,
     /// The transition in progress, if any.
     transition: Option<Inertializer>,
+    /// A person's feet through it, where it is one between a walk and a run.
+    stepped: Option<super::person::Stepped>,
     /// The blink timer.
     blink: crate::face::Blink,
     /// The idle driver: breath, sway, weight shift and fidget scheduling.
@@ -991,6 +1004,8 @@ pub struct Driver {
     /// Whether this frame's airborne step came down onto the ground (#414),
     /// where what the trunk rides takes the height it comes down on at once.
     touched_down: bool,
+    /// A landing a person is running on out of, while it lasts.
+    landing: Option<Landing>,
     /// The pitch the flight came down in, which the landing sets off from
     /// (#414): see [`Leap::drive`]. Kept for the landing it was taken for, and
     /// forgotten once the body is no longer in the air or landing.
@@ -999,6 +1014,12 @@ pub struct Driver {
     /// joint of them was. [`None`] until the first frame finds them on the
     /// rig it is given.
     springs: Option<Springs>,
+    /// The chains of what a person wears (#573), its ears and antennae first
+    /// and its tail after them, found as [`Self::springs`] are.
+    worn: Option<[Springs; 2]>,
+    /// How far along what moves by itself on this body is: see
+    /// [`Rig::moving`].
+    stirring: crate::rig::Stirring,
     /// What a beast's rests solve from its rig alone, kept while the rig is
     /// the same (#377): a held sit costs what an idle frame does.
     rests: super::rest::Rests,
@@ -1083,7 +1104,72 @@ const EARS: SpringConfig = SpringConfig {
     clearance: 0.01,
 };
 
+/// How the tail somebody chose to wear follows their hips (#573): loose enough
+/// to arrive late in a turn and to be thrown up by a landing, and home within a
+/// second of standing still. Provenance: **chosen by render**.
+const WORN_TAIL: SpringConfig = SpringConfig {
+    stiffness: 95.0,
+    drag: 5.0,
+    gravity: Vec3::ZERO,
+    clearance: 0.01,
+};
+
+/// What a worn tail feels of its body's own movement, which the pose it is
+/// stepped in does not hold: for each radian a second the body turns, and for
+/// each metre a second it travels, so many metres per second squared. It
+/// swings wide in a turn and streams out behind a runner.
+/// Provenance: **chosen by render**.
+const TAIL_FEELS: [f32; 2] = [3.0, 1.6];
+
 impl Driver {
+    /// Moves what a person wears and nobody animates (#573): what goes by
+    /// itself, wings that beat while the body is `airborne`, and the loose
+    /// ends of ears, antennae and tails, which arrive late.
+    ///
+    /// The chains stepped are those that hang from a joint of [`Rig::moving`],
+    /// which only what is worn has: any other chain is whoever hung it's own
+    /// to step.
+    fn stir_worn(
+        &mut self,
+        rig: &Rig,
+        posed: &mut Pose,
+        inputs: &Inputs<'_>,
+        delta: f32,
+        airborne: bool,
+    ) {
+        self.stirring.advance(delta, airborne);
+        if rig.moving.is_empty() {
+            rig.drape(posed);
+            self.worn = None;
+            return;
+        }
+        rig.stir(posed, &self.stirring);
+        let mut worn = match self.worn.take() {
+            Some(worn) if worn.iter().all(|springs| springs.fits(rig)) => worn,
+            _ => [true, false].map(|on_head| {
+                Springs::of(rig).only(|anchor| {
+                    rig.moving.iter().any(|moving| moving.joint == anchor)
+                        && (rig.joints[anchor].zone == crate::plan::Zone::Head) == on_head
+                })
+            }),
+        };
+        let ahead = inputs.velocity.x * inputs.facing.det_sin()
+            + inputs.velocity.z * inputs.facing.det_cos();
+        let [turning, pace] = TAIL_FEELS;
+        let tail = SpringConfig {
+            gravity: Vec3::new(
+                turning * inputs.turn.clamp(-6.0, 6.0),
+                -inputs.velocity.y.clamp(-6.0, 6.0),
+                -pace * ahead.clamp(-8.0, 8.0),
+            ),
+            ..WORN_TAIL
+        };
+        for (springs, config) in worn.iter_mut().zip([&EARS, &tail]) {
+            springs.advance(rig, posed, None, delta, config);
+        }
+        self.worn = Some(worn);
+    }
+
     /// A driver whose idle and blink are seeded from `seed`.
     #[must_use]
     pub fn seeded(seed: u64) -> Self {
@@ -1100,6 +1186,7 @@ impl Driver {
             previous: None,
             current: None,
             transition: None,
+            stepped: None,
             blink: crate::face::Blink::seeded(seed),
             idler: Idle::seeded(seed),
             footholds: Footholds::new(),
@@ -1108,8 +1195,11 @@ impl Driver {
             elapsed: 0.0,
             blend_asked: false,
             touched_down: false,
+            landing: None,
             landing_from: None,
             springs: None,
+            worn: None,
+            stirring: crate::rig::Stirring::default(),
             rests: super::rest::Rests::default(),
             grounded: None,
             ridden: None,
@@ -1151,9 +1241,16 @@ impl Driver {
     }
 
     /// What carried the body on the last frame that was driven.
+    ///
+    /// [`Source::Leap`] for as long as a landing lasts, also where a person
+    /// runs on out of it: see [`Self::airborne`].
     #[must_use]
     pub fn source(&self) -> Source {
-        self.source
+        if self.landing.is_some() && self.source == Source::Gait {
+            Source::Leap
+        } else {
+            self.source
+        }
     }
 
     /// Where in the locomotion cycle the body is, `0..1`.
@@ -1182,9 +1279,13 @@ impl Driver {
     }
 
     /// The leap in progress, or [`None`] while the body is on the ground.
+    ///
+    /// Its landing is part of it. A person who comes down still going takes the
+    /// landing in their stride, on the gait's own feet; to a caller that is a
+    /// landing like any other, for as long as one lasts.
     #[must_use]
     pub fn airborne(&self) -> Option<Airborne> {
-        self.airborne
+        self.airborne.or(self.landing.map(|landing| landing.air))
     }
 
     /// What a flying body was posed doing on the last frame driven, or
@@ -1246,6 +1347,7 @@ impl Driver {
             return false;
         };
         self.transition = None;
+        self.stepped = None;
         self.blend_asked = false;
         // Put where it is with no way down: no plane to go on from (#400).
         self.rests.unlay();
@@ -1326,7 +1428,11 @@ impl Driver {
         }
         self.paced = None;
         self.turning = 0.0;
-        if let Some(springs) = &mut self.springs {
+        for springs in self
+            .springs
+            .iter_mut()
+            .chain(self.worn.iter_mut().flatten())
+        {
             springs.settle();
         }
     }
@@ -1443,7 +1549,7 @@ impl Driver {
             }
         } else {
             self.aloft = None;
-            self.advance_airborne(rig, vertical, delta, swimming);
+            self.advance_airborne(rig, vertical, planar, delta, swimming);
         }
         let aloft = self.aloft.is_some();
         let airborne = self.airborne.is_some();
@@ -1712,6 +1818,13 @@ impl Driver {
         ) || matches!(
             (self.gaiting, effort),
             (Some(before), Some(now)) if before.hops_on(rig) != now.hops_on(rig)
+        ) || matches!(
+            // And a person built from a measured figure breaking into a run or
+            // dropping out of one: their arms fold for a run and hang for a
+            // walk, which switched is a hand half a metre off in a frame.
+            (self.gaiting, effort),
+            (Some(before), Some(now)) if rig.build.is_some()
+                && (before.duty_on(rig) < 0.5) != (now.duty_on(rig) < 0.5)
         );
         //
         // **What a frame gains, a second gains at any rate** (#415): a pivot's
@@ -1879,6 +1992,10 @@ impl Driver {
                     self.walk_frame(rig, inputs, &gait, &stride, advanced, &mut pose, ground);
                 count_straining(&mut straining, &walked.steps.straining);
                 steps = walked.steps;
+                if let Some(landing) = self.landing {
+                    let whole = super::leap::contact_time(rig);
+                    steps.landed = super::person::landed(landing.since, whole, landing.deep);
+                }
                 walking = Some((gait, stride));
             }
             Source::Swim => {
@@ -1920,6 +2037,10 @@ impl Driver {
                         Some(super::leap::Riding {
                             took_off: self.grounded,
                             landing_from,
+                            going: super::person::Going {
+                                over: inputs.velocity,
+                                lead: self.leading(rig),
+                            },
                         }),
                     );
                     count_straining(&mut straining, &leapt.straining);
@@ -2147,15 +2268,32 @@ impl Driver {
                 delta
             };
             self.transition = Some(Inertializer::start(previous, current, &pose, over, blend));
+            self.stepped = if repatterned && rig.build.is_some() {
+                super::person::Stepped::between(rig, [previous, current], &pose, delta / over)
+            } else {
+                None
+            };
         }
         self.source = source;
         let mut posed = match &mut self.transition {
             Some(transition) if !transition.finished() => {
                 transition.advance(delta);
-                transition.apply(&pose)
+                let mut blended = transition.apply(&pose);
+                if let Some(stepped) = &mut self.stepped {
+                    if let Some(gait) = self.gaiting.map(|speed| speed.gait(rig)) {
+                        for (index, &limb) in gait.limbs.iter().enumerate() {
+                            if let super::gait::Phase::Swing(t) = gait.phase(index, self.cycle) {
+                                stepped.swing(limb, t);
+                            }
+                        }
+                    }
+                    stepped.settle(rig, &pose, &mut blended, transition.progress());
+                }
+                blended
             }
             _ => {
                 self.transition = None;
+                self.stepped = None;
                 pose.clone()
             }
         };
@@ -2242,6 +2380,7 @@ impl Driver {
         };
         springs.advance(rig, &mut posed, None, delta, &EARS);
         self.springs = Some(springs);
+        self.stir_worn(rig, &mut posed, inputs, delta, flying);
 
         // The blink rides AFTER the blend — see `Inputs::eyes`.
         let closure = self.closure(inputs, delta);
@@ -2267,7 +2406,7 @@ impl Driver {
         Some(Driven {
             pose: posed,
             closure,
-            source,
+            source: self.source(),
             strained: !straining.is_empty(),
             straining: straining.len(),
             lift,
@@ -2462,18 +2601,46 @@ impl Driver {
         }
     }
 
+    /// Which leg a person leaps off the ground with ahead: the one swinging as
+    /// they left it.
+    fn leading(&self, rig: &Rig) -> usize {
+        match (rig.build, self.gaiting) {
+            (Some(_), Some(speed)) => super::person::leading(&speed.gait(rig), self.cycle),
+            _ => 0,
+        }
+    }
+
     /// Moves the airborne state on by one frame.
     ///
     /// **Two ways in and one way out.** A body launches when something pushes
     /// it up faster than the ground can, or falls when nothing is holding it
     /// up; it lands when a body that HAS been falling stops falling, which the
     /// apex cannot imitate because at the apex it is still on its way down.
-    fn advance_airborne(&mut self, rig: &Rig, vertical: f32, delta: f32, swimming: bool) {
+    fn advance_airborne(
+        &mut self,
+        rig: &Rig,
+        vertical: f32,
+        planar: f32,
+        delta: f32,
+        swimming: bool,
+    ) {
         let config = self.config;
         self.touched_down = false;
         let launched = vertical > config.launch_speed;
         let dropped = vertical < -config.fall_speed;
         let mut relaunched = false;
+        let mut runs_on = false;
+        if let Some(landing) = self.landing.as_mut() {
+            landing.since += delta;
+            landing.air.elapsed += delta;
+            if landing.since >= super::leap::contact_time(rig)
+                || planar < config.idle_below
+                || launched
+                || swimming
+            {
+                self.landing = None;
+            }
+        }
         match self.airborne.as_mut() {
             Some(air) if !air.landed => {
                 // Held inside the flight, because whatever carries the body
@@ -2503,6 +2670,18 @@ impl Driver {
                     air.elapsed = leap.wind_up(rig) + leap.flight();
                     air.landed = true;
                     self.touched_down = true;
+                    // **A person still going runs on out of the landing**: a
+                    // squat on both feet slid along the ground for as long as
+                    // it lasted. The leg that was ahead comes down first, and
+                    // the stride is sunk by what the landing takes up.
+                    if rig.build.is_some() && planar >= config.idle_below {
+                        self.landing = Some(Landing {
+                            since: 0.0,
+                            deep: leap.squash(rig) * 0.55,
+                            air: *air,
+                        });
+                        runs_on = true;
+                    }
                 }
             }
             Some(air) => {
@@ -2513,7 +2692,13 @@ impl Driver {
             }
             None => {}
         }
-        if relaunched {
+        if runs_on {
+            if let Some(speed) = self.gaiting {
+                let gait = speed.gait(rig);
+                self.cycle = super::person::comes_down(&gait, self.leading(rig));
+            }
+            self.airborne = None;
+        } else if relaunched {
             self.airborne = None;
         } else if self.airborne.is_none() && !swimming && (launched || dropped) {
             // **Always symmetric, and never a drop.** A leap's `drop` says the
@@ -2719,6 +2904,7 @@ impl Driver {
         }
         self.source = Source::Rest;
         self.transition = None;
+        self.stepped = None;
         self.ridden = None;
         self.previous = self.current.take();
         self.drawn_over = delta;

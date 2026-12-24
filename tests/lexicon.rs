@@ -572,6 +572,15 @@ fn every_hair_style_the_crate_can_write_is_declared_with_its_axis() {
                 json(ScalpStyle::Crest { height: 0.8 }),
                 json(ScalpStyle::Afro { size: 0.8 }),
                 json(ScalpStyle::Braids { rows: 0.8 }),
+                json(ScalpStyle::Tucked),
+                json(ScalpStyle::Tousled),
+                json(ScalpStyle::SidePart),
+                json(ScalpStyle::Locs),
+                json(ScalpStyle::Pixie),
+                json(ScalpStyle::Undercut),
+                json(ScalpStyle::Coily),
+                json(ScalpStyle::Fringe),
+                json(ScalpStyle::TopKnot),
             ],
         ),
         (
@@ -999,13 +1008,22 @@ fn the_outfit_matches_its_schema_in_every_direction() {
         ))
     };
     let mut dressed = OutfitParams::default();
-    dressed.top.texture = woven();
-    dressed.trousers.texture = woven();
+    for garment in [
+        &mut dressed.top,
+        &mut dressed.over,
+        &mut dressed.trousers,
+        &mut dressed.shoes,
+    ] {
+        garment.texture = woven();
+        garment.accent = Some([0.5; 3]);
+    }
     let written = serde_json::to_value(&dressed).expect("serialises");
     for (fragment, value) in [
         ("outfit", &written),
         ("top", &written["top"]),
+        ("over", &written["over"]),
         ("trousers", &written["trousers"]),
+        ("shoes", &written["shoes"]),
         ("garmentTexture", &written["top"]["texture"]),
     ] {
         let declared = property_names(&defs["defs"][fragment]);
@@ -1037,7 +1055,7 @@ fn the_outfit_matches_its_schema_in_every_direction() {
 
     // The scalar defaults a reader that omits a field is promised.
     let plain = serde_json::to_value(OutfitParams::default()).expect("serialises");
-    for fragment in ["top", "trousers"] {
+    for fragment in ["top", "over", "trousers", "shoes"] {
         for (field, value) in plain[fragment].as_object().expect("an object") {
             assert_eq!(
                 &defs["defs"][fragment]["properties"][field]["default"], value,

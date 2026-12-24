@@ -87,6 +87,26 @@ pub const MAX_NAME_CHARS: usize = 64;
 /// the others, so this should move rarely — but when it does, a reader carrying
 /// an older number knows the body it rebuilds is not the body that was rolled.
 ///
+/// **13** - people are rolled anew (#571, owner call: "starting from very good
+/// looking seeded defaults"), with the figure that draws them (#565). A roll is
+/// somebody good to look at, and what lies further out is what the sliders are
+/// for:
+///
+/// - the frame's and the mass's rarest draws stop at 1.7, and the mass's bell is
+///   0.7 wide where it was 1. Age is 34 with a sigma of 13. A grown person is
+///   between 1.45 and 2.08 m, and a body's offsets reach 1.4 at most.
+/// - the face and the eyes draw the figure's own axes, each a bell round the
+///   middle.
+/// - hair, brows and beards draw from the new cuts, and clothes are a whole
+///   outfit of one palette (#568). Now and then somebody has an extra or a few
+///   that go together, on NEW streams (#573).
+///
+/// Every person seed is a different person. **A beast and a winged body are
+/// what they were**: their own axes, eyes and colouring draw as in generation
+/// 12, and the clothes and the face in their records dress nothing. No
+/// migration: a saved person keeps every axis it stored, and looks other than
+/// it did because the figure under them is another.
+///
 /// **12** - a person's roll is drawn as a population of people (#486,
 /// Overlands #1953, owner calls). Six changes, batched, every one on the
 /// stream it always drew from:
@@ -253,8 +273,7 @@ pub const MAX_NAME_CHARS: usize = 64;
 ///   frame axis.
 ///
 /// `humanoid.build` and `humanoid.muscle` are gone for good with it, their
-/// share-code slots removed in the version-6 payload, and
-/// `face::HeadTraits` is what `face::Dimorphism` was called. Stream NAMES are
+/// share-code slots removed in the version-6 payload. Stream NAMES are
 /// otherwise untouched, so axis independence survives the bump exactly as it
 /// did the last one.
 ///
@@ -270,7 +289,7 @@ pub const MAX_NAME_CHARS: usize = 64;
 /// categories in sequence from one stream, so any seed rolled by an earlier
 /// build reproduces a different person here. That break is taken deliberately
 /// and once, while the lexicon is unpublished and nothing depends on it.
-pub const GENERATOR_VERSION: u32 = 12;
+pub const GENERATOR_VERSION: u32 = 13;
 
 /// The generation whose hair a record has to be re-rolled to reach.
 ///
@@ -381,6 +400,18 @@ pub struct AvatarRecord {
     /// What it is wearing.
     #[serde(default)]
     pub outfit: OutfitParams,
+    /// What it wears that no body grows: horns, wings, a halo (#573).
+    ///
+    /// Drawn on people. A piece whose kind or style this build does not know
+    /// draws nothing and is kept for the rewrite, as a hair style is. An entry
+    /// that is no piece at all is left out: it does not cost somebody the
+    /// whole avatar.
+    #[serde(
+        default,
+        deserialize_with = "crate::extras::legible",
+        skip_serializing_if = "Vec::is_empty"
+    )]
+    pub extras: Vec<crate::extras::Extra>,
     /// Seed of the last re-roll, kept so a look can be reproduced.
     ///
     /// Signed because AT Protocol integers are signed 64-bit — but **written
@@ -454,6 +485,7 @@ impl Default for AvatarRecord {
             face: FaceParams::default(),
             hair: HairRecord::default(),
             outfit: OutfitParams::default(),
+            extras: Vec::new(),
             seed: 0,
             locks: LockSet::NONE,
             generator: GENERATOR_VERSION,
@@ -532,6 +564,10 @@ impl AvatarRecord {
         self.face.sanitize();
         self.hair.sanitize();
         self.outfit.sanitize();
+        self.extras.truncate(crate::extras::MOST);
+        for extra in &mut self.extras {
+            extra.sanitize();
+        }
         self.migrate();
     }
 
@@ -563,7 +599,12 @@ impl AvatarRecord {
         // hair the lock was protecting is not representable any more. Breaking
         // it loudly in one place beats keeping a default head of hair that
         // nobody chose and calling it the locked one.
-        reroll_hair(&mut self.hair, &Rolls::new(self.seed), &self.composites);
+        reroll_hair(
+            &mut self.hair,
+            &Rolls::new(self.seed),
+            &self.composites,
+            self.skin.melanin,
+        );
         self.hair.sanitize();
         self.generator = GENERATOR_VERSION;
     }
@@ -634,6 +675,13 @@ impl AvatarRecord {
         // was carrying rather than drawing ones nothing will build. Every
         // stream is named, so skipping one moves no other draw on any seed.
         let anatomy = self.archetype.anatomy();
+        // Eyes and hair are coloured to go with the skin, which is drawn after
+        // the eyes: this is the depth it will have, or has under its lock.
+        let melanin = if self.locks.is_locked(Category::Colouring) {
+            self.skin.melanin
+        } else {
+            rolled_melanin(&rolls)
+        };
         for category in Category::ALL {
             if self.locks.is_locked(category) {
                 continue;
@@ -649,18 +697,36 @@ impl AvatarRecord {
                     if anatomy.human_head() {
                         reroll_face(&mut self.face, &rolls);
                     }
-                    reroll_eyes(&mut self.eyes, &rolls, &self.archetype);
+                    let depth = anatomy.human_trunk().then_some(melanin);
+                    reroll_eyes(&mut self.eyes, &rolls, &self.archetype, depth);
                 }
                 Category::Colouring => {
                     reroll_skin(&mut self.skin, &rolls, anatomy.human_trunk());
                 }
                 Category::Hair if anatomy.human_head() => {
-                    reroll_hair(&mut self.hair, &rolls, &self.composites);
+                    reroll_hair(&mut self.hair, &rolls, &self.composites, melanin);
                 }
                 // Last in `Category::ALL`, so the complexion it keeps clear
                 // of is the one this roll just drew — or the locked one.
                 Category::Outfit if anatomy.human_trunk() => {
-                    crate::dress::roll::reroll_outfit(&mut self.outfit, &rolls, &self.skin);
+                    // Horns and wings ask for clothes that go with them: the
+                    // extras this roll is about to give, or the locked ones.
+                    let extras = if self.locks.is_locked(Category::Extras) {
+                        self.extras.clone()
+                    } else {
+                        crate::extras::kin::roll(&rolls, self.hair.scalp.roots)
+                    };
+                    crate::dress::roll::reroll_outfit(
+                        &mut self.outfit,
+                        &rolls,
+                        &self.skin,
+                        self.composites.femininity,
+                        &extras,
+                    );
+                }
+                // A human figure is the only one they are made for.
+                Category::Extras if anatomy.human_trunk() => {
+                    self.extras = crate::extras::kin::roll(&rolls, self.hair.scalp.roots);
                 }
                 _ => {}
             }
@@ -864,47 +930,76 @@ fn is_record_key(key: &str) -> bool {
 /// right one is what somebody would keep on purpose, and a face is kept while
 /// its colouring is rolled all the time.
 fn reroll_face(face: &mut FaceParams, rolls: &Rolls) {
-    // Shape axes draw [`Rolls::shape`] (#160): a Gaussian on each axis's own
-    // default with sigma half the old uniform fence — so a typical seed still
-    // lands where it always did — plus the wildcard tail over the whole
-    // exploration envelope. Stream names are unchanged; the distribution
-    // change is `GENERATOR_VERSION` 2's.
-    use crate::plan::explore_range;
-    let unit = |d: f32| explore_range(d, (0.0, 1.0));
-    face.nose = rolls.shape("face.nose", 0.5, 0.375, unit(0.5));
-    face.brow = rolls.shape("face.brow", 0.5, 0.4, unit(0.5));
-    face.mouth = rolls.shape("face.mouth", 0.5, 0.4, unit(0.5));
-    face.ears = rolls.shape("face.ears", 0.5, 0.375, unit(0.5));
-    face.nose_width = rolls.shape("face.noseWidth", 0.5, 0.35, unit(0.5));
-    face.mouth_width = rolls.shape("face.mouthWidth", 0.5, 0.375, unit(0.5));
+    // **A roll is somebody good to look at, and the sliders go everywhere
+    // else** (#571, owner call). Each axis is a bell on its own default that
+    // stays inside what faces do: the rare wide draw ends at `FACE_REACH`
+    // rather than at the end of the slider, where a face is a caricature
+    // somebody should have asked for. With fourteen axes on a face, a draw in
+    // thirty from the whole slider made one of every two or three.
+    //
+    // Provenance: **chosen by render**, over sheets of 24 rolled people.
+    let share = |axis: &str| rolls.shape(axis, 0.5, 0.19, (-0.2, 1.2));
+    face.nose = share("face.nose");
+    face.brow = share("face.brow");
+    face.mouth = rolls.shape("face.mouth", 0.55, 0.19, (0.0, 1.2));
+    face.ears = rolls.shape("face.ears", 0.4, 0.17, (-0.2, 1.0));
+    face.nose_width = share("face.noseWidth");
+    face.mouth_width = share("face.mouthWidth");
+    let offset = |axis: &str| rolls.shape(axis, 0.0, 0.40, (-FACE_REACH, FACE_REACH));
+    face.nose_length = offset("face.noseLength");
+    face.brow_height = offset("face.browHeight");
+    face.jaw = offset("face.jaw");
+    face.chin = offset("face.chin");
+    face.chin_length = offset("face.chinLength");
+    face.cheekbones = offset("face.cheekbones");
+    face.cheeks = offset("face.cheeks");
+    face.style = rolls.shape("face.style", 0.0, 0.25, (-0.6, 1.0));
+    face.likeness = rolls.shape("face.likeness", 1.0, 0.2, (0.5, 1.5));
 }
+
+/// How far from a face's middle its rarest rolled shape lies, on the axes
+/// that run `-3` to `3`.
+const FACE_REACH: f32 = 1.4;
 
 /// Draws a fresh pair of eyes: their shape axes and their colour.
 ///
 /// Split from [`reroll_face`] by #365 because every head has eyes and only
 /// a human skull has that face. The streams are the ones both always drew
 /// from, so a person's roll is what it was.
-fn reroll_eyes(eyes: &mut EyeParams, rolls: &Rolls, plan: &Archetype) {
-    // The eyes draw Gaussian like every shape axis but stay inside the CLASSIC
-    // range rather than the envelope: an eye is the one feature whose extremes
-    // read as broken rather than stylised — a spacing past ±1 runs the iris
-    // into the skin of the nose and `an_eye_shows_white_on_both_sides_of_its_iris`
-    // fails on the population, which is the guard saying a rolled body stopped
-    // reading as inhabited. The editor's sliders still reach the envelope;
-    // a broken-looking eye should be a choice somebody made, never a roll.
-    eyes.size = rolls.shape("eyes.size", 0.5, 0.3, (0.0, 1.0));
-    eyes.spacing = rolls.shape("eyes.spacing", 0.0, 0.6, (-1.0, 1.0));
-    eyes.depth = rolls.shape("eyes.depth", 0.0, 0.6, (-1.0, 1.0));
-    eyes.aperture = rolls.shape("eyes.aperture", 0.8, 0.225, (0.0, 1.0));
+///
+/// `melanin` is a person's, whose iris is as a rule the darker the deeper the
+/// skin round it; a beast's eyes are its kind's.
+fn reroll_eyes(eyes: &mut EyeParams, rolls: &Rolls, plan: &Archetype, melanin: Option<f32>) {
+    // Bells inside what eyes do, as a face's axes are and tighter: an eye is
+    // the feature whose extremes read as broken first. The sliders still reach
+    // the envelope; a strange eye should be a choice somebody made.
+    if melanin.is_some() {
+        eyes.size = rolls.shape("eyes.size", 0.5, 0.16, (0.15, 1.1));
+        eyes.spacing = rolls.shape("eyes.spacing", 0.0, 0.30, (-1.0, 1.0));
+        eyes.depth = rolls.shape("eyes.depth", 0.0, 0.35, (-1.0, 1.0));
+        eyes.aperture = rolls.shape("eyes.aperture", 0.8, 0.10, (0.45, 1.0));
+        eyes.tilt = rolls.shape("eyes.tilt", 0.1, 0.40, (-1.3, 1.3));
+    } else {
+        // A beast's are drawn as they always were: its kinds differ more.
+        eyes.size = rolls.shape("eyes.size", 0.5, 0.3, (0.0, 1.0));
+        eyes.spacing = rolls.shape("eyes.spacing", 0.0, 0.6, (-1.0, 1.0));
+        eyes.depth = rolls.shape("eyes.depth", 0.0, 0.6, (-1.0, 1.0));
+        eyes.aperture = rolls.shape("eyes.aperture", 0.8, 0.225, (0.0, 1.0));
+    }
 
     // Colour, on named streams like hair's, drawn on every roll whatever the
     // branches do (#203's rule) so adding it moved no other axis on any seed.
-    // The square bias makes brown the population's home the way DARK_BIAS
-    // does for hair; the periphery is the same pigment darkened — life's
+    // The square bias makes brown the population's home; the periphery is the same pigment darkened — life's
     // irises run darker at the rim — and the ring is the periphery well down
     // in value, which is exactly what the old constant ring was to the old
     // constant iris (#229).
     let shade = rolls.range("eyes.shade", 0.0, 1.0).powi(2);
+    let shade = match melanin {
+        Some(depth) if !rolls.chance("eyes.unusual", PALE_ON_DEEP) => {
+            shade * (1.0 - 0.9 * crate::plan::ramp(0.25, 0.60, depth))
+        }
+        _ => shade,
+    };
     let fade = rolls.range("eyes.fade", 0.10, 0.35);
     paint_iris(eyes, plan, shade, fade);
 }
@@ -931,12 +1026,6 @@ const WINGED_EYE_SHADE: f32 = 0.33;
 /// of what a roll draws (`eyes.fade`, 0.10 to 0.35).
 const WINGED_EYE_FADE: f32 = 0.22;
 
-/// The share of re-rolled heads that wear a helmet scalp style.
-///
-/// Drawn on its own stream, before and apart from the card styles' weights;
-/// see `reroll_hair` (#351, owner call).
-const HELMET_SHARE: f64 = 0.10;
-
 /// Draws a fresh head of hair.
 ///
 /// Its own category. Hair is the loudest thing about a head and the
@@ -946,7 +1035,7 @@ const HELMET_SHARE: f64 = 0.10;
 /// **Five regions**, drawn from the streams their own names give
 /// them. The composites keep their say: a beard is strongly sexed, a haircut
 /// leans gently with the frame axis (#486), and a hairline recedes with age.
-fn reroll_hair(hair: &mut HairRecord, rolls: &Rolls, composites: &crate::Composites) {
+fn reroll_hair(hair: &mut HairRecord, rolls: &Rolls, composites: &crate::Composites, melanin: f32) {
     // **A style is drawn uniformly and a body trait as a bell** (#486,
     // Overlands #1953, owner call). Through generation 11 every hair axis kept
     // a uniform draw, on the argument that hair is a style and not a shape, as
@@ -973,91 +1062,25 @@ fn reroll_hair(hair: &mut HairRecord, rolls: &Rolls, composites: &crate::Composi
     // Provenance: **looked up for the direction and the sex ratio, sized to
     // the axis** (#169).
     let recession = ageing * (0.4 + 0.15 * masculinity);
-    hair.regions.scalp.line = rolls.range("hair.line", -0.8 - recession, 0.8 - recession);
+    hair.regions.scalp.line = rolls.range("hair.line", -0.5 - recession, 0.5 - recession);
     // The temples go back on their own, which is what recession IS — see the
     // axis's own docstring for why one number cannot draw both.
     hair.regions.scalp.temples =
         (rolls.range("hair.temples", 0.0, 0.5) + recession).clamp(0.0, 1.0);
     hair.regions.scalp.nape = rolls.range("hair.nape", -1.0, 1.0);
 
-    let (roots, tips) = rolled_colour(rolls, ageing);
+    let RolledColour { own, roots, tips } = rolled_colour(rolls, ageing, melanin);
 
-    // **The scalp draws its style from the catalogue, with a gentle lean on
-    // the frame axis** (#486, Overlands #1953, owner call). History: from
-    // generation 5 (#203, owner call) the pick was deliberately UNCOUPLED from
-    // the frame axis, on the argument that a haircut is culture where the
-    // hairline and the beard are anatomy, and that the editor is where a
-    // deliberate look is set. The owner revisited that at #1953: a rolled
-    // population is meant to read as people, and in most of the references
-    // people come from a feminine body wears its hair long more often than a
-    // masculine one does. So the lean is a lean and not a rule: at the
-    // feminine reference Bob, Long and TiedBack each weigh double, and at the
-    // masculine one Crop does, rising linearly from nothing at neutral. Curly
-    // and the helmet coin do not lean. Every style stays possible on every
-    // body: at the feminine reference the long styles are about 71% of card
-    // picks and crops 23%, at the masculine one crops 52% and the long styles
-    // 41%, and a neutral body draws exactly the table it drew before.
-    //
-    // Weighted toward the short end anyway, because a crop is what most heads
-    // in most references are and a population of curtains reads as a costume
-    // department.
-    //
-    // Provenance: **owner call** for the lean and its size (#1953), and
-    // before it for the uncoupled table (#203); **sized by eye** against the
-    // render sheet of a rolled population.
-    //
-    // **A tenth of a rolled population wears a helmet** (#351, owner call), and
-    // the coin is on a stream of its own. Appending the seven helmets to the
-    // card table would have re-drawn every seed: `pick` scales one draw by the
-    // table's total, so measured over 100,000 seeds a tenth of helmets that way
-    // changed the style of 36% of them, a quarter to ANOTHER CARD, and moved
-    // control seed 7. The coin changes exactly the seeds it lands on - none of
-    // seeds 0, 1, 7, 23, 29, 42 or 99 - and every other seed keeps the hair it
-    // had to the byte. Which helmet is an even pick, and its axis is uniform,
-    // for the reason a card style's is. Uncoupled from the frame axis, where
-    // the card pick leans.
-    //
-    // Provenance: **owner call** for the share, the evenness and the coin,
-    // on #351's measurement of what a rolled helmet costs (about 50 triangles
-    // of mean hair per tenth; the dearest measured rolled helmet head, 3,276,
-    // set `hair::clump::MAX_TRIANGLES`).
-    hair.scalp.style = if rolls.chance("hair.helmet", HELMET_SHARE) {
-        let axis = rolls.range("hair.helmet.axis", 0.0, 1.0);
-        match rolls.pick("hair.helmet.style", &[1.0; 7]) {
-            0 => ScalpStyle::Cap { fringe: axis },
-            1 => ScalpStyle::SlickBack { volume: axis },
-            2 => ScalpStyle::Bell { length: axis },
-            3 => ScalpStyle::Bun { height: axis },
-            4 => ScalpStyle::Crest { height: axis },
-            5 => ScalpStyle::Afro { size: axis },
-            _ => ScalpStyle::Braids { rows: axis },
-        }
-    } else {
-        let lean = composites.femininity.clamp(-1.0, 1.0);
-        let (long, short) = (1.0 + lean.max(0.0), 1.0 + (-lean).max(0.0));
-        match rolls.pick(
-            "hair.style",
-            &[35.0 * short, 20.0 * long, 20.0 * long, 15.0 * long, 10.0],
-        ) {
-            1 => ScalpStyle::Bob {
-                fringe: rolls.range("hair.fringe", 0.0, 1.0),
-            },
-            2 => ScalpStyle::Long {
-                weight: rolls.range("hair.weight", 0.0, 1.0),
-            },
-            3 => ScalpStyle::TiedBack {
-                tail: rolls.range("hair.tail", 0.0, 1.0),
-            },
-            4 => ScalpStyle::Curly {
-                curl: rolls.range("hair.curl", 0.2, 1.0),
-            },
-            _ => ScalpStyle::Crop,
-        }
-    };
-    hair.scalp.cut.length = rolls.range("hair.length", 0.0, 1.0);
-    hair.scalp.cut.density = rolls.shape("hair.density", 0.68, 0.13, (0.35, 1.0));
-    hair.scalp.cut.thickness = rolls.shape("hair.thickness", 0.55, 0.14, (0.2, 0.9));
-    hair.scalp.cut.droop = rolls.range("hair.droop", 0.3, 0.9);
+    // **The scalp draws its style from the whole catalogue, with a gentle lean
+    // on the frame axis** (#486, Overlands #1953, owner call): a lean and not a
+    // rule, so that every style stays possible on every body.
+    hair.scalp.style = rolled_scalp(rolls, composites.femininity);
+    // Bells close about the cut as it is drawn, which is where every design is
+    // at its best; the far ends of the sliders are a person's own to find.
+    hair.scalp.cut.length = rolls.shape("hair.length", 0.36, 0.08, (0.18, 0.62));
+    hair.scalp.cut.density = rolls.shape("hair.density", 0.62, 0.09, (0.42, 0.90));
+    hair.scalp.cut.thickness = rolls.shape("hair.thickness", 0.50, 0.09, (0.28, 0.78));
+    hair.scalp.cut.droop = rolls.shape("hair.droop", 0.51, 0.04, (0.42, 0.66));
     hair.scalp.roots = roots;
     hair.scalp.tips = tips;
     // Painted under the grown layer, always: it is what stops a thin crop
@@ -1083,11 +1106,12 @@ fn reroll_hair(hair: &mut HairRecord, rolls: &Rolls, composites: &crate::Composi
     hair.brows.cut.density = rolls.shape("brow.density", 0.75, 0.10, (0.5, 1.0));
     hair.brows.cut.thickness = rolls.shape("brow.thickness", 0.65, 0.14, (0.3, 1.0));
     hair.brows.cut.length = rolls.range("brow.length", 0.4, 0.9);
-    hair.brows.roots = roots;
-    hair.brows.tips = roots;
+    // Brows and beards keep the hair's own colour under a dye.
+    hair.brows.roots = own;
+    hair.brows.tips = own;
     hair.brows.skin = crate::hair::Paint {
         density: 0.9,
-        colour: roots,
+        colour: own,
     };
 
     // **Facial hair is gated on the composites, as the stubble coin was**
@@ -1134,8 +1158,8 @@ fn reroll_hair(hair: &mut HairRecord, rolls: &Rolls, composites: &crate::Composi
         &mut hair.chin.cut,
         &mut hair.flanks.cut,
     ] {
-        cut.density = full;
-        cut.length = full;
+        cut.density = 0.40 + 0.40 * full;
+        cut.length = 0.15 + 0.40 * full;
         cut.thickness = coarse;
     }
     // **The shadow of a shaved jaw, painted only where a beard could be**
@@ -1147,10 +1171,18 @@ fn reroll_hair(hair: &mut HairRecord, rolls: &Rolls, composites: &crate::Composi
     // none from neutral to feminine. Through generation 11 every face under a
     // femininity of 0.4 was painted, bearded or not, which put a stubble
     // shadow on bodies the owner wants clean-faced.
-    let shadow = if grows { 1.0 } else { rise };
+    //
+    // **A shaved jaw is a shade, and stubble a day or two of it** (#571): what
+    // is painted under a grown beard is its ground and nearly covers, and what
+    // is painted where none grows stays well short of that.
+    let density = if grows && full > 0.25 {
+        0.35 + 0.65 * full
+    } else {
+        (0.12 + 0.30 * full) * if grows { 1.0 } else { rise }
+    };
     let beard = crate::hair::Paint {
-        density: (0.25 + 0.75 * full) * shadow,
-        colour: roots,
+        density,
+        colour: own,
     };
     for tress in [
         &mut hair.moustache.skin,
@@ -1165,9 +1197,9 @@ fn reroll_hair(hair: &mut HairRecord, rolls: &Rolls, composites: &crate::Composi
         (&mut hair.flanks.roots, &mut hair.flanks.tips),
     ] {
         // A beard is short enough that its tips are the same age as its roots,
-        // so it takes one colour rather than a fade.
-        *start = roots;
-        *end = roots;
+        // so it only lightens a little toward them.
+        *start = own;
+        *end = own.map(|channel| (channel * 1.25).min(1.0));
     }
     let (moustache, chin, flanks) = if grows && full > 0.25 {
         rolled_beard(rolls)
@@ -1183,101 +1215,199 @@ fn reroll_hair(hair: &mut HairRecord, rolls: &Rolls, composites: &crate::Composi
     hair.flanks.style = flanks;
 }
 
-/// How far toward the dark end the natural shade draw is pulled.
+/// The style a rolled head wears: by weight, the ones people wear most the
+/// heaviest.
 ///
-/// **Real hair is overwhelmingly dark and a uniform draw is not a population.**
-/// A uniform shade puts as many blondes on the street as black-haired people,
-/// which nowhere on earth has ever looked like. Raising a unit draw to this
-/// power lands about half the population in the darkest fifth of the ramp and
-/// about a sixth past its middle.
-///
-/// Deliberately kinder to the light end than any real population is: globally,
-/// blonde and red together are a couple of percent, and a character generator
-/// that produced one blonde in fifty rolls would read as broken rather than as
-/// accurate. The ramp reddens through its middle on the way, so red is drawn by
-/// the same number.
-///
-/// Provenance: **looked up** for the direction and the ordering, **sized by
-/// eye** against a sheet of rolled heads.
-const DARK_BIAS: f32 = 2.2;
+/// The second number is which way a style leans, one toward a feminine frame
+/// and less than nothing toward a masculine one: at the reference body a
+/// style leaning its way weighs a little over double, and one leaning the
+/// other way a little under half.
+fn rolled_scalp(rolls: &Rolls, femininity: f32) -> ScalpStyle {
+    const WORN: [(f32, f32); 21] = [
+        (12.0, -1.0), // crop
+        (12.0, -1.0), // side part
+        (8.0, -0.4),  // tousled
+        (5.0, -0.8),  // undercut
+        (5.0, -0.8),  // slicked back
+        (6.0, -0.2),  // coily
+        (5.0, 0.8),   // pixie
+        (8.0, 1.0),   // bob
+        (11.0, 1.0),  // tucked
+        (8.0, 0.8),   // long
+        (5.0, 1.0),   // fringe
+        (4.0, 1.0),   // bell
+        (8.0, 0.8),   // tied back
+        (5.0, 0.8),   // bun
+        (3.0, 0.0),   // top knot
+        (8.0, 0.5),   // curly
+        (4.0, 0.2),   // afro
+        (4.0, 0.0),   // locs
+        (4.0, 0.0),   // braids
+        (1.5, -0.2),  // crest
+        (1.5, 0.0),   // cap
+    ];
+    let frame = femininity.clamp(-1.0, 1.0);
+    let weights = WORN.map(|(weight, lean)| {
+        let own = frame * lean;
+        weight
+            * if own > 0.0 {
+                1.0 + 1.2 * own
+            } else {
+                1.0 + 0.6 * own
+            }
+    });
+    let axis = |name: &str, low: f32, high: f32| rolls.range(name, low, high);
+    match rolls.pick("hair.style", &weights) {
+        1 => ScalpStyle::SidePart,
+        2 => ScalpStyle::Tousled,
+        3 => ScalpStyle::Undercut,
+        4 => ScalpStyle::SlickBack {
+            volume: axis("hair.volume", 0.05, 0.85),
+        },
+        5 => ScalpStyle::Coily,
+        6 => ScalpStyle::Pixie,
+        7 => ScalpStyle::Bob {
+            fringe: axis("hair.fringe", 0.0, 0.9),
+        },
+        8 => ScalpStyle::Tucked,
+        9 => ScalpStyle::Long {
+            weight: axis("hair.weight", 0.1, 0.9),
+        },
+        10 => ScalpStyle::Fringe,
+        11 => ScalpStyle::Bell {
+            length: axis("hair.bell", 0.1, 1.0),
+        },
+        12 => ScalpStyle::TiedBack {
+            tail: axis("hair.tail", 0.1, 1.0),
+        },
+        13 => ScalpStyle::Bun {
+            height: axis("hair.bun", 0.1, 1.0),
+        },
+        14 => ScalpStyle::TopKnot,
+        15 => ScalpStyle::Curly {
+            curl: axis("hair.curl", 0.1, 1.0),
+        },
+        16 => ScalpStyle::Afro {
+            size: axis("hair.afro", 0.1, 0.8),
+        },
+        17 => ScalpStyle::Locs,
+        18 => ScalpStyle::Braids {
+            rows: axis("hair.rows", 0.0, 1.0),
+        },
+        19 => ScalpStyle::Crest {
+            height: axis("hair.crest", 0.2, 0.9),
+        },
+        20 => ScalpStyle::Cap {
+            fringe: axis("hair.cap", 0.3, 1.0),
+        },
+        _ => ScalpStyle::Crop,
+    }
+}
 
-/// How often a rolled head is dyed rather than grown.
-///
-/// One in fifty. Grey and fantasy come free from the record's sRGB pairs, and
-/// DELIBERATE fantasy belongs in a creator's colour pickers; what a roll owes
-/// is the occasional surprise, not a parade. At one in fifty a creator flipping through re-rolls meets one every
-/// page or two, which is what "rare" has to mean to be worth having at all.
-///
-/// Provenance: **owner brief** ("rare outlier chance for the fantasy end"),
-/// **sized by eye**.
-const DYED: f64 = 0.02;
+/// The colours a head of hair grows in, sRGB at the roots, and how often:
+/// mostly dark, and kinder to the light end than any real population is, so
+/// that somebody leafing through rolls meets every one of them.
+const GROWN: [([f32; 3], f32); 9] = [
+    ([0.125, 0.100, 0.090], 22.0), // black
+    ([0.200, 0.140, 0.110], 24.0), // darkest brown
+    ([0.300, 0.190, 0.130], 18.0), // brown
+    ([0.400, 0.250, 0.160], 10.0), // chestnut
+    ([0.440, 0.330, 0.230], 6.0),  // ash brown
+    ([0.420, 0.170, 0.100], 5.0),  // auburn
+    ([0.610, 0.310, 0.140], 5.0),  // ginger
+    ([0.620, 0.450, 0.260], 6.0),  // honey
+    ([0.740, 0.610, 0.420], 4.0),  // pale blond
+];
 
-/// The two colours one rolled head of hair fades between.
+/// The dyes a roll may pick, roots and tips.
+const BOLD: [[[f32; 3]; 2]; 8] = [
+    [[0.560, 0.180, 0.330], [0.860, 0.450, 0.560]], // rose
+    [[0.080, 0.300, 0.340], [0.200, 0.600, 0.600]], // teal
+    [[0.270, 0.160, 0.430], [0.560, 0.400, 0.720]], // violet
+    [[0.090, 0.150, 0.380], [0.220, 0.400, 0.720]], // blue
+    [[0.480, 0.060, 0.080], [0.740, 0.170, 0.130]], // crimson
+    [[0.620, 0.600, 0.660], [0.840, 0.820, 0.880]], // silver
+    [[0.260, 0.420, 0.300], [0.540, 0.740, 0.560]], // moss
+    [[0.760, 0.350, 0.240], [0.930, 0.620, 0.420]], // peach
+];
+
+/// How often a rolled head is dyed rather than grown: about one in sixteen, so
+/// that a street has one and not a parade.
+const DYED: f64 = 0.06;
+
+/// How often pale eyes or pale hair are drawn whatever the skin is.
 ///
-/// Every draw here happens on every roll whatever the branches do, which is not
-/// an accident and is not free-standing tidiness: [`Rolls`] keys a stream on the
-/// axis's own NAME, so a draw that is skipped costs nothing and a draw that is
-/// added moves no other axis on any seed. What that buys is that greying and
-/// dyeing could be added at all without re-rolling every stored record's
-/// haircut.
-fn rolled_colour(rolls: &Rolls, ageing: f32) -> ([f32; 3], [f32; 3]) {
-    let shade = rolls.range("hair.shade", 0.0, 1.0).powf(DARK_BIAS);
-    // Tips are the same hair further from the scalp: lighter, never a different
-    // colour. A random second colour reads as costume. The fade is drawn rather
-    // than fixed because how far a head lightens toward its ends is a thing
-    // heads differ in, and at a fixed step every rolled head had the same one.
-    let fade = rolls.range("hair.fade", 0.05, 0.26);
-    let (roots, tips) = (
-        crate::hair::style::melanin(shade),
-        crate::hair::style::melanin((shade + fade).min(1.0)),
-    );
+/// Provenance: **chosen**: rare, and never impossible.
+const PALE_ON_DEEP: f64 = 0.03;
 
-    // **Greying is age-coupled, and it is the one hair axis that could not
-    // exist before the free colours did** (#169 left it open; #203 closes it).
-    // The melanin ramp's light end is a warm blonde — pale hair WITH pigment —
-    // and grey is hair with the pigment gone, so no point on that line could
-    // ever have said it.
-    //
-    // How fast a head greys is its own draw rather than a function of age
-    // alone: people at fifty run from black to white, and a rolled population
-    // where everybody the same age has the same amount of grey reads as a
-    // uniform. The multiplier reaches past one so that the top of the age ramp
-    // can be fully white for some bodies and merely salted for others.
-    //
-    // **And it takes the SQUARE ROOT of the shared age ramp, which nothing else
-    // here does.** `Composites::ageing` is quadratic on purpose: it is built for
-    // the changes that accelerate late, and the recession above it is one of
-    // them. Greying is the opposite kind of age marker — it is among the first
-    // to show and it shows gradually, typically from the thirties. Read through
-    // the raw ramp, a rolled forty-five-year-old was at most a tenth grey and a
-    // population of them had no grey hair in it at all; through the root, that
-    // body reaches a third and a sixty-year-old is mostly there, which is what
-    // a room full of them looks like.
-    //
-    // It is still ZERO below `plan::AGE_PIVOT`, because the root of nothing is
-    // nothing — the coupling is real rather than merely correlated, and nobody
-    // rolls grey at twenty-two.
-    //
-    // **The rate is a bell since generation 12** (#486, Overlands #1953): see
-    // [`greying_rate`].
-    let grey = (ageing.sqrt() * greying_rate(rolls)).clamp(0.0, 1.0);
-    let (roots, tips) = (
-        crate::hair::style::greyed(roots, grey),
-        crate::hair::style::greyed(tips, grey),
-    );
+/// How often hair is bleached toward its tips.
+const LIGHTENED: f64 = 0.14;
 
-    if rolls.chance("hair.dyed", DYED) {
-        // A dye covers what is under it, grey included — which is most of why
-        // people dye their hair, and why this replaces the pair rather than
-        // mixing into it.
-        let hue = rolls.range("hair.hue", 0.0, 1.0);
-        let vivid = rolls.range("hair.vivid", 0.30, 0.85);
-        return (
-            crate::hair::style::dyed(hue, vivid),
-            crate::hair::style::dyed(hue, (vivid + 0.12).min(1.0)),
+/// The colours of one rolled head of hair.
+struct RolledColour {
+    /// What grows, under any dye: the brows' and the beard's.
+    own: [f32; 3],
+    roots: [f32; 3],
+    tips: [f32; 3],
+}
+
+/// Every draw here has a stream of its own name, so a draw that is skipped
+/// costs nothing and one that is added moves no other axis on any seed.
+///
+/// `melanin` is the skin's: pale hair grows on pale skin as a rule, and the
+/// deeper the skin the darker the hair (#571).
+fn rolled_colour(rolls: &Rolls, ageing: f32, melanin: f32) -> RolledColour {
+    let mix = |a: [f32; 3], b: [f32; 3], share: f32| {
+        std::array::from_fn::<f32, 3, _>(|at| a[at] + (b[at] - a[at]) * share)
+    };
+    // Light hair is rarer the darker the skin, and never impossible.
+    let deep = if rolls.chance("hair.unusual", PALE_ON_DEEP) {
+        0.0
+    } else {
+        crate::plan::ramp(0.30, 0.65, melanin)
+    };
+    let mut weights = GROWN.map(|(_, weight)| weight);
+    // Chestnut belongs to them: in daylight, on deep skin, it reads as red.
+    for (weight, kept) in weights.iter_mut().zip([1.0, 1.0, 0.45, 0.08]) {
+        *weight *= 1.0 - (1.0 - kept) * deep;
+    }
+    for weight in &mut weights[4..] {
+        *weight *= 1.0 - 0.97 * deep;
+    }
+    let shade = rolls.shape("hair.shade", 1.0, 0.09, (0.75, 1.30));
+    let own = GROWN[rolls.pick("hair.colour", &weights)]
+        .0
+        .map(|channel| (channel * shade).min(1.0));
+    // Tips are the same hair further from the scalp: lighter, and now and then
+    // bleached by a summer or a brush.
+    let fade = rolls.range("hair.fade", 1.15, 1.45);
+    let mut tips = own.map(|channel| (channel * fade).min(1.0));
+    if rolls.chance("hair.lightened", LIGHTENED) {
+        tips = mix(
+            tips,
+            [0.800, 0.620, 0.400],
+            rolls.range("hair.bleach", 0.35, 0.75),
         );
     }
-    (roots, tips)
+
+    // **Greying is age-coupled.** Grey is hair with the pigment gone. How fast
+    // a head greys is its own draw, and it takes the square root of the shared
+    // age ramp: greying is among the first signs of age to show, and shows
+    // gradually. It is still zero below `plan::AGE_PIVOT`.
+    let grey = (ageing.sqrt() * greying_rate(rolls)).clamp(0.0, 1.0);
+    let own = crate::hair::style::greyed(own, grey);
+    let tips = crate::hair::style::greyed(tips, grey);
+
+    if rolls.chance("hair.dyed", DYED) {
+        // A dye covers what is under it, grey included.
+        let [roots, tips] = BOLD[rolls.pick("hair.dye", &[1.0; 8])];
+        return RolledColour { own, roots, tips };
+    }
+    RolledColour {
+        own,
+        roots: own,
+        tips,
+    }
 }
 
 /// How fast a rolled head greys: the factor on the root of the age ramp that
@@ -1372,7 +1502,7 @@ fn reroll_skin(skin: &mut SkinParams, rolls: &Rolls, painted: bool) {
     // owner call worth restating): a Gaussian centred on the default would
     // make every complexion far from it a "rare extreme", and a skin tone is
     // not an extreme of anything.
-    skin.melanin = rolls.range("skin.melanin", 0.0, 1.0);
+    skin.melanin = rolled_melanin(rolls);
     skin.undertone = rolls.range("skin.undertone", -1.0, 1.0);
     // **Blush is not a complexion and is a bell on a person** (#486,
     // Overlands #1953, owner call): how readily a face flushes is a trait with
@@ -1406,6 +1536,11 @@ fn reroll_skin(skin: &mut SkinParams, rolls: &Rolls, painted: bool) {
     };
 }
 
+/// How deep a rolled skin is: even from the palest to the deepest.
+fn rolled_melanin(rolls: &Rolls) -> f32 {
+    rolls.range("skin.melanin", 0.0, 1.0)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1434,7 +1569,7 @@ mod tests {
         // "by how much".
         let size = record.serialized_size().expect("serialises");
         assert!(
-            size < 1900,
+            size < 2400,
             "a fresh record is {size} bytes; a body is a couple of kilobytes, not tens"
         );
     }
@@ -1521,13 +1656,17 @@ mod tests {
         );
         assert_eq!(
             drawn,
-            "femininity -1.325000 mass -0.298000 fat 0.079000 age 30 height 1.675000 melanin 0.933000"
+            "femininity -1.325000 mass -0.209000 fat 0.087000 age 27 height 1.675000 melanin 0.933000"
         );
         // Re-pinned at generation 12 (#486): the frame axis is two bells on the
         // references, so seed 42's frame went from 1.340 to -1.325; its body fat
         // follows the frame (0.212 -> 0.079) and its stature the frame and the
         // measured means (1.482 -> 1.675). Mass, age and melanin draw as they
         // did and hold to the digit.
+        //
+        // Again at generation 13 (#571): mass is a bell 0.7 wide where it was
+        // 1, so -0.298 is -0.209, and age 34 with 13 where it was 38 with 15,
+        // so 30 is 27; the body fat follows both. The rest holds.
     }
 
     #[test]
@@ -1687,7 +1826,12 @@ mod tests {
                 // first cut of these tests set them afterwards and measured a
                 // population of neutral thirty-year-olds five times over.
                 record.locks = LockSet::NONE;
-                reroll_hair(&mut record.hair, &Rolls::new(seed), &record.composites);
+                reroll_hair(
+                    &mut record.hair,
+                    &Rolls::new(seed),
+                    &record.composites,
+                    record.skin.melanin,
+                );
                 record
             })
             .collect()
@@ -1695,123 +1839,18 @@ mod tests {
 
     #[test]
     fn a_rolled_population_wears_the_whole_scalp_catalogue() {
-        // The scalp was `Crop` on every rolled body from the catalogue landing
-        // at #204 until this issue: five styles shipped and a re-roll could
-        // reach one of them.
-        let mut worn = [0usize; 5];
-        let mut helmets = [0usize; 7];
-        for record in population(600, 0.0, 30) {
-            let slot = match record.hair.scalp.style {
-                ScalpStyle::Crop => 0,
-                ScalpStyle::Bob { .. } => 1,
-                ScalpStyle::Long { .. } => 2,
-                ScalpStyle::TiedBack { .. } => 3,
-                ScalpStyle::Curly { .. } => 4,
-                ScalpStyle::None => panic!("a re-roll shaved a head"),
-                // **And a tenth wear a helmet** (#351, owner call). Written out
-                // rather than caught by a wildcard, so the next style added
-                // has to answer here too.
-                ScalpStyle::Cap { .. } => {
-                    helmets[0] += 1;
-                    continue;
-                }
-                ScalpStyle::SlickBack { .. } => {
-                    helmets[1] += 1;
-                    continue;
-                }
-                ScalpStyle::Bell { .. } => {
-                    helmets[2] += 1;
-                    continue;
-                }
-                ScalpStyle::Bun { .. } => {
-                    helmets[3] += 1;
-                    continue;
-                }
-                ScalpStyle::Crest { .. } => {
-                    helmets[4] += 1;
-                    continue;
-                }
-                ScalpStyle::Afro { .. } => {
-                    helmets[5] += 1;
-                    continue;
-                }
-                ScalpStyle::Braids { .. } => {
-                    helmets[6] += 1;
-                    continue;
-                }
-            };
-            worn[slot] += 1;
+        let mut worn = std::collections::BTreeMap::<String, usize>::new();
+        for record in population(1_500, 0.0, 30) {
+            let style = serde_json::to_value(record.hair.scalp.style).expect("a style writes");
+            *worn
+                .entry(style["name"].as_str().expect("a name").to_owned())
+                .or_default() += 1;
         }
-        for (slot, count) in worn.iter().enumerate() {
+        assert!(!worn.contains_key("none"), "a re-roll shaved a head");
+        for name in ScalpStyle::NAMES.iter().filter(|name| **name != "none") {
             assert!(
-                *count > 20,
-                "style {slot} turned up {count} times in 600 rolls: {worn:?}"
-            );
-        }
-        // And a crop is the commonest, which is the one thing the weighting
-        // says out loud.
-        assert!(
-            worn[0] == *worn.iter().max().expect("five styles"),
-            "a crop is no longer the commonest rolled style: {worn:?}"
-        );
-        // A tenth of 600 is 60, with a two-sigma band of about 15; written
-        // wide. Every helmet turns up, since each is a seventieth.
-        let helmeted: usize = helmets.iter().sum();
-        assert!(
-            (35..=90).contains(&helmeted),
-            "{helmeted} of 600 rolls wore a helmet, against a share of a tenth: {helmets:?}"
-        );
-        assert!(
-            helmets.iter().all(|count| *count > 0),
-            "a helmet style never turned up in 600 rolls: {helmets:?}"
-        );
-    }
-
-    #[test]
-    fn a_helmet_coin_leaves_every_other_seed_as_it_was() {
-        // The coin's whole claim (#351): the seeds it misses draw exactly the
-        // card style and axis the card table alone would draw. Read against a
-        // copy of that table, since the claim is about what the table would
-        // have done.
-        let mut missed = 0;
-        for seed in 0..2_000 {
-            let rolls = Rolls::new(seed);
-            let mut hair = HairRecord::default();
-            reroll_hair(&mut hair, &rolls, &Composites::default());
-            if rolls.chance("hair.helmet", HELMET_SHARE) {
-                continue;
-            }
-            missed += 1;
-            let alone = match rolls.pick("hair.style", &[35.0, 20.0, 20.0, 15.0, 10.0]) {
-                1 => ScalpStyle::Bob {
-                    fringe: rolls.range("hair.fringe", 0.0, 1.0),
-                },
-                2 => ScalpStyle::Long {
-                    weight: rolls.range("hair.weight", 0.0, 1.0),
-                },
-                3 => ScalpStyle::TiedBack {
-                    tail: rolls.range("hair.tail", 0.0, 1.0),
-                },
-                4 => ScalpStyle::Curly {
-                    curl: rolls.range("hair.curl", 0.2, 1.0),
-                },
-                _ => ScalpStyle::Crop,
-            };
-            assert_eq!(
-                hair.scalp.style, alone,
-                "seed {seed} changed style without its coin"
-            );
-        }
-        assert!(
-            missed > 1_500,
-            "the coin landed on {} of 2,000 seeds",
-            2_000 - missed
-        );
-        // And the named control seeds the whole suite leans on are among them.
-        for seed in [0, 1, 7, 23, 29, 42, 99] {
-            assert!(
-                !Rolls::new(seed).chance("hair.helmet", HELMET_SHARE),
-                "control seed {seed} now rolls a helmet"
+                worn.get(*name).is_some_and(|count| *count > 3),
+                "{name} is as good as never rolled: {worn:?}"
             );
         }
     }
@@ -1889,7 +1928,7 @@ mod tests {
                 ScalpStyle::Bun { height } | ScalpStyle::Crest { height } => height,
                 ScalpStyle::Afro { size } => size,
                 ScalpStyle::Braids { rows } => rows,
-                ScalpStyle::Crop | ScalpStyle::None => continue,
+                _ => continue,
             };
             seen.push((axis * 1000.0).round() as i32);
         }
@@ -1914,7 +1953,7 @@ mod tests {
         for record in population(600, 0.0, 30) {
             let [r, g, b] = record.hair.scalp.roots;
             let luminance = 0.2126 * r + 0.7152 * g + 0.0722 * b;
-            if luminance < 0.10 {
+            if luminance < 0.24 {
                 dark += 1;
             }
             if luminance > 0.45 {
@@ -1928,11 +1967,11 @@ mod tests {
         // And not so dark that the light end never turns up: a generator that
         // produced one blonde in fifty rolls would read as broken rather than
         // as accurate, which is the deliberate departure from a real
-        // population `DARK_BIAS` documents.
+        // population [`GROWN`] documents.
         assert!(
             pale > 15,
             "only {pale} of 600 rolled heads are fair-haired, which is fewer \
-             than DARK_BIAS claims"
+             than GROWN claims"
         );
     }
 
@@ -2077,15 +2116,15 @@ mod tests {
 
         // Each mode's core, so the frame's wildcard does not drown it, and
         // stature's own wildcard trimmed at 0.3 m (four sigma) from the
-        // measured mean. The core's deviation is under the whole mode's 7.6
-        // and 6.4 cm, as the frame carries less of the spread inside the core
-        // than across its whole bell. A Monte Carlo of this exact draw (the
-        // bimodal frame and its wildcard, the centre on `between`, the clamped
-        // sigma, the trim) puts it at 7.31 and 6.17 cm, the uniform tail inside
-        // the trim adding about 1 and 2 mm of that. Drawn at the whole-mode
-        // sigmas with the frame's share not subtracted, the core would read
-        // 7.82 and 6.79 cm, which the 2.5 mm window refuses (#486's critic).
-        for (side, mean, deviation) in [(-1.0f32, 1.757f32, 0.0731f32), (1.0, 1.618, 0.0617)] {
+        // measured mean. A Monte Carlo of this exact draw (the bimodal frame
+        // and its wildcard, the centre on `between`, the clamped sigma, the
+        // trim) puts the core's deviation at 7.70 and 6.37 cm. That is some
+        // 4 mm more than in generation 12, whose wildcard was spread over the
+        // whole envelope and lay mostly outside the trim. Drawn at the
+        // whole-mode sigmas with the frame's share not subtracted, the core
+        // would read 8.17 and 6.90 cm, which the 2.5 mm window refuses (#486's
+        // critic).
+        for (side, mean, deviation) in [(-1.0f32, 1.757f32, 0.0770f32), (1.0, 1.618, 0.0637)] {
             let heights: Vec<f32> = persons
                 .iter()
                 .filter(|p| (p.composites.femininity - side).abs() < 0.4)
@@ -2173,39 +2212,31 @@ mod tests {
 
     #[test]
     fn a_haircut_leans_gently_on_the_frame_axis() {
-        // #486, superseding #203's uncoupled table: Bob, Long and TiedBack
-        // weigh double at the feminine reference, Crop at the masculine one,
-        // and a neutral body draws the old table. Read among card picks, since
-        // the helmet coin does not lean. Expected, of card picks: at the
-        // feminine reference 71% long and 23% crop, at the masculine one 52%
-        // crop and 41% long, at neutral 35% and 55%.
+        // #486, on the whole catalogue: long styles are worn more on a feminine
+        // frame and short ones on a masculine one, and neither ever only there.
         let shares = |femininity: f32| {
-            let (mut crop, mut long, mut cards) = (0usize, 0usize, 0usize);
+            let (mut short, mut long) = (0usize, 0usize);
             for record in population(3_000, femininity, 30) {
                 match record.hair.scalp.style {
-                    ScalpStyle::Crop => crop += 1,
+                    ScalpStyle::Crop
+                    | ScalpStyle::SidePart
+                    | ScalpStyle::Undercut
+                    | ScalpStyle::SlickBack { .. } => short += 1,
                     ScalpStyle::Bob { .. }
+                    | ScalpStyle::Tucked
                     | ScalpStyle::Long { .. }
-                    | ScalpStyle::TiedBack { .. } => long += 1,
-                    ScalpStyle::Curly { .. } => {}
-                    _ => continue,
+                    | ScalpStyle::TiedBack { .. }
+                    | ScalpStyle::Fringe => long += 1,
+                    _ => {}
                 }
-                cards += 1;
             }
-            (crop as f32 / cards as f32, long as f32 / cards as f32)
+            (short as f32 / 3_000.0, long as f32 / 3_000.0)
         };
-        for (femininity, crop, long) in [
-            (1.0f32, 0.226f32, 0.710f32),
-            (-1.0, 0.519, 0.407),
-            (0.0, 0.35, 0.55),
-        ] {
-            let (got_crop, got_long) = shares(femininity);
-            println!("haircut at {femininity:+}: crop {got_crop:.3}, long {got_long:.3}");
-            assert!(
-                (got_crop - crop).abs() < 0.04 && (got_long - long).abs() < 0.04,
-                "at {femininity}: crop {got_crop}, long {got_long}, against {crop} and {long}"
-            );
-        }
+        let [her, neither, his] = [1.0, 0.0, -1.0].map(shares);
+        println!("short and long at +1 {her:?}, at 0 {neither:?}, at -1 {his:?}");
+        assert!(his.0 > neither.0 * 1.3 && neither.0 > her.0 * 1.5);
+        assert!(her.1 > neither.1 * 1.3 && neither.1 > his.1 * 1.5);
+        assert!(her.0 > 0.04 && his.1 > 0.04);
     }
 
     #[test]
@@ -2221,12 +2252,12 @@ mod tests {
         let traits: [(&str, (f32, f32), Vec<f32>); 8] = [
             (
                 "hair.density",
-                (0.35, 1.0),
+                (0.42, 0.90),
                 persons.iter().map(|p| p.hair.scalp.cut.density).collect(),
             ),
             (
                 "hair.thickness",
-                (0.2, 0.9),
+                (0.28, 0.78),
                 persons.iter().map(|p| p.hair.scalp.cut.thickness).collect(),
             ),
             (
@@ -2242,7 +2273,7 @@ mod tests {
             // Before its grown-in factor, which is one from thirty.
             (
                 "beard.full",
-                (0.0, 1.0),
+                (0.40, 0.80),
                 persons
                     .iter()
                     .filter(|p| p.composites.age >= 30)
@@ -2313,7 +2344,7 @@ mod tests {
         let fullness = |age: u32| {
             let all = population(300, -1.0, age);
             all.iter()
-                .map(|record| record.hair.chin.cut.density)
+                .map(|record| (record.hair.chin.cut.density - 0.40) / 0.40)
                 .sum::<f32>()
                 / all.len() as f32
         };
@@ -2684,7 +2715,7 @@ mod tests {
         // fails, every stored seed now names a different avatar, and
         // GENERATOR_VERSION has to move with it.
         assert_eq!(
-            GENERATOR_VERSION, 12,
+            GENERATOR_VERSION, 13,
             "bump the table below with the version"
         );
         let quantised = |seed: i64| {
@@ -2751,9 +2782,12 @@ mod tests {
         // melanin and hair length hold to the digit on all three seeds: the
         // shoulders are an offset whose own draw did not change, the tone
         // stays uniform (#160), and `hair.length` is still a uniform draw.
-        assert_eq!(quantised(1), (1804, -13, 594, 238));
-        assert_eq!(quantised(42), (1675, 49, 933, 973));
-        assert_eq!(quantised(-7), (1783, 86, 513, 903));
+        //
+        // Generation 13 (#571) moves the last column alone: a hair's length is a
+        // bell round the cut as it is drawn, no longer a uniform draw.
+        assert_eq!(quantised(1), (1804, -13, 594, 209));
+        assert_eq!(quantised(42), (1675, 49, 933, 333));
+        assert_eq!(quantised(-7), (1783, 86, 513, 354));
     }
 
     #[test]
@@ -2924,14 +2958,23 @@ mod tests {
         assert_eq!(beast.outfit, untouched.outfit, "a beast drew an outfit");
         assert_ne!(beast.eyes, untouched.eyes, "a beast's eyes were not rolled");
 
-        // The eyes are drawn from the streams a person's are - the same
-        // shape on the same seed - and painted from the beast's own palette
-        // (#368), not a person's ramp. A person still draws everything.
+        // The eyes are drawn from the streams a person's are, in the wide bells
+        // both had until generation 13 (#571) gave a person narrower ones, and
+        // painted from the beast's own palette (#368), not a person's ramp. A
+        // person still draws everything.
         let mut person = AvatarRecord::new("Person", Archetype::default());
         let blank = person.clone();
         person.reroll(11);
-        let shape = |eyes: &EyeParams| (eyes.size, eyes.spacing, eyes.depth, eyes.aperture);
-        assert_eq!(shape(&beast.eyes), shape(&person.eyes));
+        let off = |eyes: &EyeParams| (eyes.size - 0.5, eyes.depth);
+        let ((size, depth), (own_size, own_depth)) = (off(&beast.eyes), off(&person.eyes));
+        assert!(
+            size * own_size > 0.0 && size.abs() > own_size.abs(),
+            "sizes {size} and {own_size} off the middle"
+        );
+        assert!(
+            depth * own_depth > 0.0 && depth.abs() > own_depth.abs(),
+            "depths {depth} and {own_depth}"
+        );
         assert_ne!(
             beast.eyes.inner, person.eyes.inner,
             "a beast's iris is its family's"
@@ -3027,12 +3070,22 @@ mod tests {
 
     #[test]
     fn the_coins_of_generation_9_move_nothing_else_on_any_seed() {
-        // The fingerprint is generation 8's, taken on the tree before the coins with
-        // this same reading: a coin that shares a stream, or a draw that touches
-        // anything else on the seeds it lands on, moves it.
+        // The fingerprint is of generation 12's tree (#571), whose whole record
+        // gave generation 8's, taken before the coins: a coin that shares a
+        // stream, or a draw that touches anything else on the seeds it lands on,
+        // moves it. Read off what a beast is made of; the face, the hair and the
+        // clothes in its record are a person's and dress nothing.
         let mut text = String::new();
         for seed in 0..400 {
-            let record = serde_json::to_value(untouched_by_the_coins(seed)).expect("writes");
+            let mut record = serde_json::to_value(untouched_by_the_coins(seed)).expect("writes");
+            let parts = record.as_object_mut().expect("a record is a map");
+            parts.retain(|key, _| {
+                ["archetype", "composites", "skin", "eyes"].contains(&key.as_str())
+            });
+            if let Some(eyes) = parts.get_mut("eyes").and_then(|eyes| eyes.as_object_mut()) {
+                // A person's axis, which no beast draws.
+                eyes.remove("tilt");
+            }
             coarse(&record, &mut text);
         }
         let mut hash = 0xcbf2_9ce4_8422_2325u64;
@@ -3040,7 +3093,7 @@ mod tests {
             hash ^= u64::from(byte);
             hash = hash.wrapping_mul(0x0000_0100_0000_01b3);
         }
-        assert_eq!(hash, 0x55bd_4406_a0c7_ff0f, "over {} bytes", text.len());
+        assert_eq!(hash, 0x6339_a877_941a_b667, "over {} bytes", text.len());
     }
 
     #[test]
@@ -3082,7 +3135,7 @@ mod tests {
         let person = AvatarRecord::rolled("Person", Archetype::default(), 7);
         let text = serde_json::to_string(&person).expect("writes");
         assert!(
-            !text.contains("\"ornaments\"") && !text.contains("\"coat\""),
+            !text.contains("\"ornaments\"") && !text.contains("\"coat\":"),
             "{text}"
         );
         // A stored beast rolled by generation 8 reads as it was saved: its stamp stays,
@@ -3113,7 +3166,7 @@ mod tests {
         // this fails, every stored quadruped seed now names a different
         // animal, and GENERATOR_VERSION has to move with it.
         assert_eq!(
-            GENERATOR_VERSION, 12,
+            GENERATOR_VERSION, 13,
             "bump the table below with the version"
         );
         let rolled = |seed: i64| {

@@ -370,6 +370,21 @@ impl Leap {
             return leapt;
         }
         leapt.height = self.height_at(rig, elapsed);
+        // A person built from a measured figure leaps with their arms and
+        // their back as well.
+        if rig.build.is_some() {
+            leapt.straining = super::person::leapt(
+                rig,
+                pose,
+                leapt.stage,
+                leapt.height,
+                self.squash(rig),
+                self.impact() / 3.0,
+                riding.map(|riding| riding.going).unwrap_or_default(),
+                &ground,
+            );
+            return leapt;
+        }
 
         // The arms hang throughout (#267): a leap says nothing about them, and
         // a body that jumps in the bind pose's splay reads as a thrown
@@ -388,6 +403,7 @@ impl Leap {
             Some(Riding {
                 took_off,
                 landing_from,
+                ..
             }) => (true, took_off, landing_from),
             None => (false, None, None),
         };
@@ -771,6 +787,8 @@ fn stand_square(
 pub(crate) struct Riding {
     pub(crate) took_off: Option<super::quadruped::Girdles>,
     pub(crate) landing_from: Option<f32>,
+    /// Which way the body goes and which leg first: read for a person only.
+    pub(crate) going: super::person::Going,
 }
 
 /// How far a beast's leap steps a paw up onto the ground under it, in metres
@@ -813,7 +831,7 @@ const MAX_SQUASH: f32 = 0.45;
 /// Half the period of the spring it is: `π·sqrt(m/k)`, which in the
 /// dimensionless [`LEG_STIFFNESS`] is `π·sqrt(L/(k̃·g))`. On a 0.71 m leg that
 /// is about 270 ms, which is the order a countermovement takes.
-fn contact_time(rig: &Rig) -> f32 {
+pub(crate) fn contact_time(rig: &Rig) -> f32 {
     let leg = leg_of(rig);
     if leg <= f32::EPSILON {
         return 0.0;

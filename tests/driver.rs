@@ -24,7 +24,7 @@ use symbios_avatar::anim::driver::{
 };
 use symbios_avatar::anim::gait;
 use symbios_avatar::anim::heading::Heading;
-use symbios_avatar::anim::{Lead, Pattern};
+use symbios_avatar::anim::{Lead, Pattern, Posed};
 use symbios_avatar::anim::{emote, gesture};
 use symbios_avatar::{
     Archetype, Avatar, AvatarConfig, AvatarRecord, Leap, Limb, Pose, QuadrupedParams, Rig, Role,
@@ -280,6 +280,20 @@ fn the_procedural_walk_lands_toe_up_and_leaves_toe_down() {
         lowest < -10.0,
         "the foot never left toe-down: lowest pitch {lowest:.1} deg — the ankle roll is not running"
     );
+}
+
+/// The point of the sole under `joint`, in the pose's own space: the joint's
+/// rest position dropped to the ground the body was built standing on.
+///
+/// Carried by the ankle on a foot that is one rigid piece, and by the joint
+/// itself on a person's, whose toes bend at the ball: carried by the ankle, the
+/// point under the toe tip was read swinging through the floor as the heel
+/// lifted, while the toes lay still on it.
+fn sole_under(rig: &Rig, posed: &Posed, ankle: usize, joint: usize) -> Vec3 {
+    let by = if rig.build.is_some() { joint } else { ankle };
+    let rest = rig.joints[joint].position;
+    posed.positions[by]
+        + posed.rotations[by] * (Vec3::new(rest.x, 0.0, rest.z) - rig.joints[by].position)
 }
 
 /// Walks one body at a fixed speed and reports the widest fore-and-aft split
@@ -1073,12 +1087,7 @@ fn skate_through(
                 .iter()
                 .map(|(ankle, sole)| {
                     sole.iter()
-                        .map(|&joint| {
-                            let rest = rig.joints[joint].position;
-                            at + posed.positions[*ankle]
-                                + posed.rotations[*ankle]
-                                    * (Vec3::new(rest.x, 0.0, rest.z) - rig.joints[*ankle].position)
-                        })
+                        .map(|&joint| at + sole_under(rig, &posed, *ankle, joint))
                         .collect()
                 })
                 .collect(),
@@ -2174,15 +2183,7 @@ impl Reader {
             feet: [into_world(left), into_world(right)],
             soles: self.soles.clone().map(|(ankle, sole)| {
                 sole.iter()
-                    .map(|&joint| {
-                        let at_rest = rig.joints[joint].position;
-                        into_world(
-                            posed.positions[ankle]
-                                + posed.rotations[ankle]
-                                    * (Vec3::new(at_rest.x, 0.0, at_rest.z)
-                                        - rig.joints[ankle].position),
-                        )
-                    })
+                    .map(|&joint| into_world(sole_under(rig, &posed, ankle, joint)))
                     .collect()
             }),
             down: limbs.map(|limb| {
@@ -2878,9 +2879,14 @@ fn held<'a>(frames: &'a [Stance], script: &Looking) -> Vec<&'a Stance> {
 
 /// The nearest a body's feet may come to each other: half the width they
 /// stand at, the gait's own clearance contract (`SHUFFLE_CLEARANCE`).
+///
+/// Two fifths for a person built from a measured figure, who walks on a
+/// narrower track than they stand on, as people do: a foot passes the other
+/// with about a thumb's breadth between them.
 fn clearance(rig: &Rig) -> f32 {
     let feet = feet(rig);
-    (rig.joints[feet[0]].position.x - rig.joints[feet[1]].position.x).abs() * 0.5
+    let share = if rig.build.is_some() { 0.4 } else { 0.5 };
+    (rig.joints[feet[0]].position.x - rig.joints[feet[1]].position.x).abs() * share
 }
 
 #[test]
@@ -3473,6 +3479,44 @@ fn a_body_with_no_heading_steps_the_ground_it_covers_too() {
 }
 
 #[test]
+fn a_foot_goes_round_the_other_in_a_sharp_turn() {
+    // A swinging foot takes the shortest way to where it lands next, and in a
+    // sharp turn that way led through the foot that stands: at the worst
+    // moment of a walk the two ankles came within 15 mm of each other, where
+    // a straight walk keeps 98 between them.
+    let rig = stop_test_body().rig;
+    let walk = Speed::from_froude(WALK_FROUDE).metres_per_second(&rig);
+    let nearest = |first: (Vec3, bool), second: (Vec3, bool)| {
+        swept_orbit(first, second)
+            .map(|spans| {
+                let script = Script {
+                    name: "a turn",
+                    spans: &spans,
+                };
+                turned_at(&rig, &script, walk, DriverConfig::default())
+                    .iter()
+                    .filter(|frame| frame.t >= STAND_SECS)
+                    .map(|frame| (frame.feet[0] - frame.feet[1]) * Vec3::new(1.0, 0.0, 1.0))
+                    .map(Vec3::length)
+                    .fold(f32::MAX, f32::min)
+            })
+            .collect::<Vec<f32>>()
+    };
+    for (name, first, second, least) in [
+        ("straight on", (W, false), (W, false), 0.095),
+        ("a quarter turn", (W, false), (D, false), 0.045),
+        ("about turn", (W, false), (S, false), 0.045),
+        ("a quarter turn at a run", (W, true), (D, true), 0.045),
+    ] {
+        let came = nearest(first, second);
+        assert!(
+            came.iter().all(|&apart| apart > least),
+            "{name}: the ankles came within {came:.3?} m, against {least}"
+        );
+    }
+}
+
+#[test]
 fn a_jittering_velocity_is_stepped_at_its_mean() {
     // A heading's stance covers the ground the body covers, read off the
     // velocity it is handed (#362) — and a velocity differenced from a peer's
@@ -3961,8 +4005,10 @@ fn a_standing_person_s_head_turns_to_a_glance_rather_than_snapping() {
 }
 
 /// See [`a_standing_person_s_head_turns_to_a_glance_rather_than_snapping`]. Set after
-/// reading it: the worst is .0011 of a person's height, and .0147 with the fix undone.
-const PERSON_HEAD_JUMP: f32 = 0.0015;
+/// reading it: the worst is .0019 of a person's height, 3 mm in a frame as they
+/// shift from one leg to the other while they look round, and .0147 with the fix
+/// undone. It was .0011 while a standing person never moved their weight.
+const PERSON_HEAD_JUMP: f32 = 0.0025;
 
 /// See [`a_standing_beast_s_head_turns_to_a_glance_rather_than_snapping`]. Set after
 /// reading it: the worst is .0123, on a rolled beast.

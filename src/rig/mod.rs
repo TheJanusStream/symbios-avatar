@@ -38,10 +38,10 @@
 //! # Ok::<(), symbios_avatar::RigError>(())
 //! ```
 
+pub mod drape;
 pub(crate) mod junction;
 pub mod landmark;
 pub mod outline;
-pub mod patch;
 pub mod skin;
 pub mod socket;
 pub mod surface;
@@ -53,9 +53,9 @@ use thiserror::Error;
 use crate::plan::{Limb, Zone};
 use crate::skeleton::{Skeleton, SkeletonError};
 
+pub use drape::{Drape, Panel};
 pub use landmark::{Anchor, Landmark, Landmarks};
 pub use outline::Outline;
-pub use patch::{Footprint, Patch};
 pub use skin::{Influence, MAX_INFLUENCES, SkinConfig, SkinWeights};
 pub use socket::Socket;
 pub use surface::Surface;
@@ -172,9 +172,7 @@ pub struct Joint {
     /// reach is `radius * section.x` and reading it as `radius` puts a broad
     /// skull's surface outside its own node and a narrow one's well inside.
     /// Mirrored here rather than looked up in the skeleton because the rig is
-    /// what everything downstream is handed: `refine_face` selects by the angle
-    /// round the head, and on a sectioned head that angle is not the angle on
-    /// the cage's own ring.
+    /// what everything downstream is handed.
     ///
     /// `Vec2::ONE` for a joint attached after the fact, which has no node behind
     /// it and no section either.
@@ -260,6 +258,194 @@ pub struct Rig {
         serde(default, skip_serializing_if = "Option::is_none")
     )]
     pub wings: Option<crate::wing::Wings>,
+    /// How far this body's arms drop from the pose it was built in to hang at
+    /// its sides, in radians: as near as its own hips and belly let them.
+    ///
+    /// Measured on the skin where a body is built from one, so a heavy person
+    /// carries their arms further out than a slender one. A rig rooted straight
+    /// from a skeleton, and one written before this was, has the drop that
+    /// skeleton's own proportions want.
+    #[cfg_attr(feature = "serde-avatar", serde(default = "plain_drop"))]
+    pub arm_drop: f32,
+    /// Joints that move by themselves whatever the body does (#573): a halo
+    /// that turns, antennae that waver. Written into a pose by
+    /// [`Self::stir`]. Empty on nearly everybody, and then left out of a sent
+    /// rig.
+    #[cfg_attr(
+        feature = "serde-avatar",
+        serde(default, skip_serializing_if = "Vec::is_empty")
+    )]
+    pub moving: Vec<Moving>,
+    /// The cloth this body wears that hangs free, a skirt or a cloak, turned
+    /// by [`Self::drape`]. Empty on everybody else, and then left out of a
+    /// sent rig.
+    #[cfg_attr(
+        feature = "serde-avatar",
+        serde(default, skip_serializing_if = "Vec::is_empty")
+    )]
+    pub drapes: Vec<Drape>,
+    /// What this person's build asks of the way they stand and move, measured
+    /// where a body is built from a figure. `None` on every other body and on a
+    /// rig rooted straight from a skeleton, which move as they always did.
+    ///
+    /// Left out of a sent rig that has none.
+    #[cfg_attr(
+        feature = "serde-avatar",
+        serde(default, skip_serializing_if = "Option::is_none")
+    )]
+    pub build: Option<Build>,
+}
+
+/// A joint that moves by itself: round and round, or to and fro.
+#[derive(Clone, Copy, Debug, PartialEq)]
+#[cfg_attr(feature = "serde-avatar", derive(serde::Serialize, serde::Deserialize))]
+pub struct Moving {
+    /// The joint.
+    pub joint: usize,
+    /// What it turns about, in the body's resting frame.
+    pub axis: Vec3,
+    /// How often it goes round, or to and fro, in a second.
+    pub rate: f32,
+    /// How far it swings to either side, in radians; `None` goes round.
+    pub swing: Option<f32>,
+    /// Where in its round it starts, `0` to `1`.
+    pub phase: f32,
+    /// What it does while the body is off the ground, over what it does
+    /// anyway: a wing's strokes. `None` for whatever does not care.
+    pub beat: Option<Beat>,
+}
+
+/// A stroke made in the air. See [`Moving::beat`].
+#[derive(Clone, Copy, Debug, PartialEq)]
+#[cfg_attr(feature = "serde-avatar", derive(serde::Serialize, serde::Deserialize))]
+pub struct Beat {
+    /// How many strokes a second.
+    pub rate: f32,
+    /// How far one goes to either side, in radians.
+    pub swing: f32,
+}
+
+/// How far along a body's self-moving joints are: what [`Rig::stir`] poses
+/// them by. One is kept per body and advanced by a frame's time.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Stirring {
+    /// Seconds since it began.
+    pub seconds: f32,
+    /// Seconds since the body last left the ground, running on until its
+    /// strokes have died away.
+    pub aloft: f32,
+    /// How fully it is in the air, `0` to `1`: eased at both ends, so that
+    /// neither a jump nor a landing snaps a wing.
+    pub air: f32,
+}
+
+impl Stirring {
+    /// How long a body has to be off the ground until its wings beat fully,
+    /// and on it until they are still, in seconds. Provenance: **chosen by
+    /// render**: a jump lasts about 0.7 s and has to show a stroke.
+    const EASE: [f32; 2] = [0.12, 0.40];
+
+    /// A body that stands on the ground, `seconds` in.
+    #[must_use]
+    pub fn at(seconds: f32) -> Self {
+        Self {
+            seconds,
+            ..Self::default()
+        }
+    }
+
+    /// One frame on.
+    pub fn advance(&mut self, delta: f32, airborne: bool) {
+        self.seconds += delta;
+        self.air = if airborne {
+            (self.air + delta / Self::EASE[0]).min(1.0)
+        } else {
+            (self.air - delta / Self::EASE[1]).max(0.0)
+        };
+        self.aloft = if self.air > 0.0 {
+            self.aloft + delta
+        } else {
+            0.0
+        };
+    }
+}
+
+impl Moving {
+    /// A joint that goes round, `rate` times a second.
+    #[must_use]
+    pub fn turning(joint: usize, axis: Vec3, rate: f32) -> Self {
+        Self {
+            joint,
+            axis: axis.normalize_or(Vec3::Y),
+            rate,
+            swing: None,
+            phase: 0.0,
+            beat: None,
+        }
+    }
+
+    /// A joint that swings by `swing` radians to either side.
+    #[must_use]
+    pub fn swinging(joint: usize, axis: Vec3, rate: f32, swing: f32, phase: f32) -> Self {
+        Self {
+            joint,
+            axis: axis.normalize_or(Vec3::Y),
+            rate,
+            swing: Some(swing),
+            phase,
+            beat: None,
+        }
+    }
+
+    /// A joint that is still until the body leaves the ground, and then makes
+    /// `rate` strokes a second of `swing` radians to either side.
+    #[must_use]
+    pub fn beating(joint: usize, axis: Vec3, rate: f32, swing: f32, phase: f32) -> Self {
+        Self {
+            beat: Some(Beat { rate, swing }),
+            ..Self::swinging(joint, axis, 0.0, 0.0, phase)
+        }
+    }
+
+    /// How it stands.
+    #[must_use]
+    pub fn turn(&self, at: &Stirring) -> glam::Quat {
+        use crate::det::{DetMath, Rot};
+        let round = |rate: f32, seconds: f32| {
+            (rate * seconds + self.phase).rem_euclid(1.0) * std::f32::consts::TAU
+        };
+        let own = round(self.rate, at.seconds);
+        let own = self.swing.map_or(own, |swing| swing * own.det_sin());
+        let beat = self.beat.map_or(0.0, |beat| {
+            let eased = at.air * at.air * (3.0 - 2.0 * at.air);
+            beat.swing * eased * round(beat.rate, at.aloft).det_sin()
+        });
+        Rot::axis_angle(self.axis, own + beat)
+    }
+}
+
+/// What has to be known of a person's body beyond where its joints are, to
+/// move it and to look out of it. See [`Rig::build`].
+#[derive(Clone, Copy, Debug, PartialEq)]
+#[cfg_attr(feature = "serde-avatar", derive(serde::Serialize, serde::Deserialize))]
+pub struct Build {
+    /// From a man's at `-1` to a woman's at `1`: how far the hips sway and turn
+    /// against the shoulders, and how near each other the feet fall.
+    pub femininity: f32,
+    /// How heavy, from nought for anybody lean or ordinary to `1`: a heavy
+    /// person stands and walks wider, and swings less.
+    pub heft: f32,
+    /// How far the heel reaches behind the ankle's joint, in metres.
+    pub heel: f32,
+    /// How far the foot reaches in toward the midline from its ankle, in metres.
+    pub instep: f32,
+    /// Half way between the two eyes, off the head's joint.
+    pub eyes: Vec3,
+}
+
+/// The arm drop of a body nobody measured.
+fn plain_drop() -> f32 {
+    crate::anim::ARM_DROP
 }
 
 impl Rig {
@@ -319,15 +505,9 @@ impl Rig {
                 scale: source.scale,
                 zone: source.zone,
                 role: Role::Deform,
-                // Carried through so the binding can treat marker joints
-                // specially without needing the skeleton back: since #152 the
-                // jaw's pivot and tip take their skin from
-                // `face::skull::mandible_hold`, written into the weights
-                // directly, and the generic falloff must not also bind them.
-                // They stay [`Role::Deform`] because the deform path composes
-                // only deforming joints — a role change here was measured to
-                // leave their skin behind entirely (0.09 mm of lip travel on a
-                // 20-degree open).
+                // Carried through so a consumer can tell a rig-only joint from
+                // one the surface was swept round without the skeleton back.
+                // It stays [`Role::Deform`], because skin is held by it.
                 marker: source.marker,
             });
             let here = joints.len() - 1;
@@ -353,7 +533,32 @@ impl Rig {
             anatomy: skeleton.anatomy,
             outline: None,
             wings: None,
+            arm_drop: plain_drop(),
+            moving: Vec::new(),
+            drapes: Vec::new(),
+            build: None,
         })
+    }
+
+    /// Writes what moves by itself into a pose ([`Self::moving`]), and hangs
+    /// the free cloth as the pose has it ([`Self::drape`]). Those
+    /// joints belong to nothing else, so what stood there is replaced; a joint
+    /// listed twice makes both of its movements, the first one outermost.
+    ///
+    /// A [`Driver`](crate::anim::Driver) does this in every frame it drives:
+    /// this is for a body posed by hand.
+    pub fn stir(&self, pose: &mut crate::anim::Pose, at: &Stirring) {
+        for moving in &self.moving {
+            if let Some(rotation) = pose.rotations.get_mut(moving.joint) {
+                *rotation = glam::Quat::IDENTITY;
+            }
+        }
+        for moving in &self.moving {
+            if let Some(rotation) = pose.rotations.get_mut(moving.joint) {
+                *rotation *= moving.turn(at);
+            }
+        }
+        self.drape(pose);
     }
 
     /// Hangs a joint off an existing one, and returns its index.
@@ -456,27 +661,14 @@ impl Rig {
     ///
     /// Only bones the body is actually made of. This answers "what part of the
     /// body lies under this point", which everything that measures a surface
-    /// asks — the scalp profile, the garment shells, the skin shading — and a
+    /// asks, and a
     /// joint with no geometry behind it has no answer to give. A face rig would
     /// otherwise put a dozen bones inside the skull and win every one of those
     /// queries.
     ///
-    /// **That paragraph is a working filter, not a statement of intent**, and
-    /// the jaw markers are what force it: a marker has to be [`Role::Deform`]
-    /// or the skin could not be bound to it, so an unfiltered loop sees it,
-    /// and the mandible runs
-    /// diagonally through the middle of the skull where it is nearer to most of
-    /// the face than any bone the head is actually made of. Measured on the
-    /// default body, the two markers would win **6,425 of 8,965 body vertices**
-    /// — essentially the whole head, since `refine_face` puts most of the mesh
-    /// there.
-    ///
-    /// Nothing that reads only the hit's ZONE can tell the difference: a
-    /// marker's zone is `Head`, and so is the head's.
-    /// [`crate::texture::paint_skin`] and [`Surface::measure`] read more than
-    /// the zone — the first takes `radius` as a thinness and the second credits
-    /// `distance` to `joint` — so both would quietly be answered by a bone
-    /// with no surface of its own.
+    /// Markers are left out for that reason: a jaw's bone runs through the
+    /// middle of the skull, nearer to most of the face than any bone the head
+    /// is made of.
     #[must_use]
     pub fn nearest_bone(&self, point: Vec3) -> BoneHit {
         self.nearest_bone_where(point, |_| true)
@@ -956,40 +1148,34 @@ mod tests {
 
     #[test]
     fn a_foot_has_a_length_and_it_runs_the_way_the_foot_points() {
-        // **The crate had no notion of this and used the swing's toe clearance
-        // instead** (#259). Both are lengths of about the right order on a
-        // human, which is exactly what let the proxy sit there: 85 mm against a
-        // real 257 on a BUILT body. A gait needs the real one to choose how
-        // finely to probe ground a foot is about to swing over, and to know
-        // whether a swing that clears a riser with the joint it seats also
-        // clears it with the toe that is a quarter of a metre in front.
-        let avatar = crate::Avatar::build(&crate::AvatarRecord::new(
-            "Ref",
-            crate::plan::Archetype::default(),
-        ))
-        .expect("the default record builds");
+        // A gait needs a foot's real length (#259), to choose how finely to
+        // probe ground it is about to swing over, and to know whether a swing
+        // that clears a riser with the joint it seats also clears it with the
+        // toe out in front.
+        let avatar = crate::Avatar::build_for_shape(&crate::AvatarRecord::default())
+            .expect("the default record builds");
         let rig = &avatar.rig;
-
         let (behind, ahead) = rig
             .extremity_extent(Limb::HindRight, Vec3::Z)
             .expect("a biped has a hind foot");
+        // Against the skin on the ground: the toes run on past their joint.
+        let (heel, toe) = avatar
+            .parts
+            .body
+            .positions
+            .iter()
+            .filter(|at| at.y < 0.05)
+            .fold((f32::MAX, f32::MIN), |(low, high), at| {
+                (low.min(at.z), high.max(at.z))
+            });
+        let share = (behind + ahead) / (toe - heel);
+        println!("the joints span {share:.3} of a foot {} m long", toe - heel);
         assert!(
-            (behind + ahead - 0.257).abs() < 0.02,
-            "the foot spanned {:.0} mm along the way it points",
-            (behind + ahead) * 1000.0,
+            (0.75..=1.0).contains(&share),
+            "the foot's joints span {share} of its skin"
         );
-        // **Mostly in front of the joint being seated, and not entirely**,
-        // which is both halves of what a swing needs to know: the toe is a
-        // quarter of a metre out in front, and that is the part that drags
-        // through a riser.
-        //
-        // The 14 mm behind is this plan's own heel and it sits in the extremity
-        // zone, so the two joint lists agree here and nothing in this test can
-        // tell them apart. Reading [`Rig::extremity_joints`] is still the right
-        // choice and its reason is that list's own: a rig whose heel hangs off
-        // the ankle — the reference mannequins do — reports no back to its foot
-        // through the zone alone. That is a property of other rigs, so it is
-        // said rather than guarded.
+        // Mostly in front of the joint being seated, and not entirely: the toe
+        // is the part that drags through a riser.
         assert!(
             ahead > behind * 4.0 && behind > 0.005,
             "the foot reached {:.0} mm ahead of its contact and {:.0} mm behind",
@@ -1189,60 +1375,6 @@ mod tests {
             after.is_normalized(1e-4),
             "the weights stopped summing to one"
         );
-    }
-
-    #[test]
-    fn the_body_does_not_bind_to_a_finger() {
-        // A digit joint is the one kind that deforms real geometry and still
-        // must be kept away from the body's own surface: it sits *inside* the
-        // wrist's reach, so a bind that considered it would attach a patch of
-        // forearm to a fingertip and the sleeve would follow a curling hand
-        // (#113). This is the same claim as the spring-bone test above, and it
-        // matters more, because unlike a spring bone a finger has a mesh and so
-        // looks like something worth binding to.
-        use crate::extremity::Extremities;
-        use crate::rig::skin;
-        use crate::subdiv::catmull_clark;
-        use crate::{Archetype, AvatarRecord, CageConfig, build_cage};
-
-        let record = AvatarRecord::new("Fingered", Archetype::default());
-        let skeleton = record.skeleton();
-        let mesh = catmull_clark(
-            &build_cage(&skeleton, &CageConfig::default()).expect("meshes"),
-            crate::BODY_SUBDIVISIONS,
-        );
-        let mut rig = Rig::from_skeleton(&skeleton).expect("rigs");
-        let plain = rig.clone();
-        let surface = Surface::measure(&mesh, &rig);
-        let _ = Extremities::build(&mut rig, &surface, 0.0);
-
-        let digits: Vec<usize> = (0..rig.len())
-            .filter(|&joint| rig.joints[joint].role == Role::Digit)
-            .collect();
-        assert!(!digits.is_empty(), "the body grew no fingers to check");
-
-        let before = skin::bind(&mesh, &plain, &SkinConfig::default());
-        let after = skin::bind(&mesh, &rig, &SkinConfig::default());
-        assert_eq!(
-            before, after,
-            "hanging fingers on the rig changed how the body is skinned"
-        );
-        for vertex in &after.vertices {
-            for influence in vertex {
-                assert!(
-                    !digits.contains(&(influence.joint as usize)),
-                    "a body vertex was bound to a finger"
-                );
-            }
-        }
-        // And the same for the query everything that measures a surface asks.
-        for &joint in &digits {
-            assert_ne!(
-                rig.nearest_bone(rig.joints[joint].position).joint,
-                joint,
-                "a finger answered for the point it sits on"
-            );
-        }
     }
 
     #[test]

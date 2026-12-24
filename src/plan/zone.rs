@@ -1,13 +1,8 @@
 //! Semantic regions of a body.
 //!
 //! Every skeleton node carries a [`Zone`] saying what part of the body it is.
-//! That one tag does a surprising amount of work downstream:
+//! That one tag does a good deal of work downstream:
 //!
-//! * **Garments** declare the zones they cover, and the body suppresses the
-//!   faces underneath — poke-through is avoided by not emitting the geometry
-//!   rather than by hiding it. Whole faces, since the cut takes whole faces —
-//!   the hem row included, because the garment's rim closes over the hem edge
-//!   exactly (`Outfit::covered`).
 //! * **Landmarks** are found by zone rather than by node index, so hats and
 //!   belts fit any body without the fitting code knowing which plan built it.
 //! * **Animation** can pose semantic queries — every ground contact, every
@@ -206,9 +201,6 @@ impl Default for Zone {
     }
 }
 
-/// How many distinct zones exist.
-pub const ZONE_COUNT: usize = 18;
-
 impl Zone {
     /// What a zone this build does not know reads as: see [`Zone`].
     pub const FALLBACK: Zone = Zone::Abdomen;
@@ -236,7 +228,7 @@ impl Zone {
         zones
     }
 
-    /// This zone's position in a [`ZoneSet`] bitmask, below [`ZONE_COUNT`].
+    /// The byte a baked clip writes for this zone.
     #[must_use]
     pub fn index(self) -> u8 {
         match self {
@@ -250,12 +242,6 @@ impl Zone {
             Zone::LowerLimb(limb) => 10 + limb as u8,
             Zone::Extremity(limb) => 14 + limb as u8,
         }
-    }
-
-    /// The bit this zone occupies in a [`ZoneSet`].
-    #[must_use]
-    pub fn bit(self) -> u32 {
-        1 << self.index()
     }
 
     /// The limb this zone belongs to, if it is part of one.
@@ -274,136 +260,15 @@ impl Zone {
     }
 }
 
-/// A set of zones, as a bitmask.
-///
-/// Garments declare their coverage this way, and the body consults it to decide
-/// which surface to emit — so a shirt and the skin beneath it can never occupy
-/// the same space.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(transparent)]
-pub struct ZoneSet {
-    /// One bit per zone, as given by [`Zone::bit`].
-    pub bits: u32,
-}
-
-impl ZoneSet {
-    /// The empty set.
-    pub const NONE: ZoneSet = ZoneSet { bits: 0 };
-
-    /// Every zone.
-    #[must_use]
-    pub fn all() -> ZoneSet {
-        Zone::all().into_iter().fold(ZoneSet::NONE, ZoneSet::with)
-    }
-
-    /// Whether `zone` is in the set.
-    #[must_use]
-    pub fn contains(self, zone: Zone) -> bool {
-        self.bits & zone.bit() != 0
-    }
-
-    /// The set with `zone` added.
-    #[must_use]
-    pub fn with(mut self, zone: Zone) -> Self {
-        self.bits |= zone.bit();
-        self
-    }
-
-    /// The set with `zone` removed.
-    #[must_use]
-    pub fn without(mut self, zone: Zone) -> Self {
-        self.bits &= !zone.bit();
-        self
-    }
-
-    /// Every zone in the set, in [`Zone::all`]'s order.
-    pub fn iter(self) -> impl Iterator<Item = Zone> {
-        Zone::all()
-            .into_iter()
-            .filter(move |zone| self.contains(*zone))
-    }
-
-    /// Every zone in either set.
-    #[must_use]
-    pub fn union(self, other: ZoneSet) -> Self {
-        ZoneSet {
-            bits: self.bits | other.bits,
-        }
-    }
-
-    /// Every zone in both sets.
-    #[must_use]
-    pub fn intersection(self, other: ZoneSet) -> Self {
-        ZoneSet {
-            bits: self.bits & other.bits,
-        }
-    }
-
-    /// Whether the set holds no zones.
-    #[must_use]
-    pub fn is_empty(self) -> bool {
-        self.bits == 0
-    }
-
-    /// The zones in the set, in head-to-tail order.
-    #[must_use]
-    pub fn zones(self) -> Vec<Zone> {
-        Zone::all()
-            .into_iter()
-            .filter(|&zone| self.contains(zone))
-            .collect()
-    }
-}
-
-impl FromIterator<Zone> for ZoneSet {
-    fn from_iter<I: IntoIterator<Item = Zone>>(iter: I) -> Self {
-        iter.into_iter().fold(ZoneSet::NONE, ZoneSet::with)
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
 
     #[test]
-    fn every_zone_has_a_distinct_bit_within_a_u32() {
-        let zones = Zone::all();
-        assert_eq!(zones.len(), ZONE_COUNT);
-
-        let mut seen = 0u32;
-        for zone in zones {
-            assert!(
-                (zone.index() as usize) < ZONE_COUNT,
-                "{zone:?} indexes past the zone count"
-            );
-            assert_eq!(seen & zone.bit(), 0, "{zone:?} collides with another zone");
-            seen |= zone.bit();
-        }
-    }
-
-    #[test]
-    fn a_garment_covers_the_zones_it_declares() {
-        let shirt: ZoneSet = [
-            Zone::Chest,
-            Zone::Abdomen,
-            Zone::UpperLimb(Limb::ForeLeft),
-            Zone::UpperLimb(Limb::ForeRight),
-        ]
-        .into_iter()
-        .collect();
-
-        assert!(shirt.contains(Zone::Chest));
-        assert!(!shirt.contains(Zone::Pelvis));
-        assert_eq!(shirt.zones().len(), 4);
-
-        let trousers: ZoneSet = [Zone::Pelvis, Zone::UpperLimb(Limb::HindLeft)]
-            .into_iter()
-            .collect();
-        assert!(
-            shirt.intersection(trousers).is_empty(),
-            "layers do not fight"
-        );
-        assert_eq!(shirt.union(trousers).zones().len(), 6);
+    fn every_zone_writes_its_own_byte() {
+        let mut bytes: Vec<u8> = Zone::all().into_iter().map(Zone::index).collect();
+        bytes.sort_unstable();
+        assert_eq!(bytes, (0..18).collect::<Vec<u8>>());
     }
 
     #[test]

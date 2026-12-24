@@ -26,7 +26,7 @@ use glam::Quat;
 
 use crate::anim::Pose;
 use crate::rig::Rig;
-use crate::rig::skin::{brow_joints, jaw_pivot, mouth_corners};
+use crate::rig::skin::{brow_joints, jaw_pivot, turn_corners};
 
 /// Degrees of whole-brow raise at `brows = 1.0`, and of lowering at `-1.0`.
 ///
@@ -207,11 +207,7 @@ impl Expression {
                 *rotation = Quat::from_rotation_x(-(this.brows * BROW_GAIN).to_radians());
             }
         }
-        for (corner, sign, _) in mouth_corners(rig) {
-            if let Some(rotation) = pose.rotations.get_mut(corner) {
-                *rotation = Quat::from_rotation_z(sign * (this.corners * CORNER_GAIN).to_radians());
-            }
-        }
+        turn_corners(rig, pose, this.corners * CORNER_GAIN);
         if let Some(pivot) = jaw_pivot(rig)
             && let Some(rotation) = pose.rotations.get_mut(pivot)
         {
@@ -269,10 +265,10 @@ mod tests {
     #[test]
     fn an_expression_touches_exactly_the_face_bones() {
         // #217's P4, as the guard: the layer is a POSE layer, so the whole of
-        // what it may do is rotate the five face joints it names — two brows,
-        // two corners, the jaw's pivot. A sixth joint moving under an
-        // expression is a body that shrugs when it smiles, and the failure
-        // names it.
+        // what it may do is rotate the face joints it names: two brows, two
+        // corners and the lower lip's own two, and the jaw's pivot. Another
+        // joint moving under an expression is a body that shrugs when it
+        // smiles, and the failure names it.
         let (avatar, rest, posed) = applied(Expression::HAPPY);
         let rig = &avatar.rig;
         let expected: Vec<usize> = crate::rig::skin::brow_joints(rig)
@@ -283,9 +279,14 @@ mod tests {
                     .into_iter()
                     .map(|(joint, _, _)| joint),
             )
+            .chain(
+                crate::rig::skin::jaw_corners(rig)
+                    .into_iter()
+                    .map(|(joint, _)| joint),
+            )
             .chain(crate::rig::skin::jaw_pivot(rig))
             .collect();
-        assert_eq!(expected.len(), 5, "the macro face rig is five joints");
+        assert_eq!(expected.len(), 7, "the macro face rig is seven joints");
 
         let moved: Vec<usize> = (0..rig.len())
             .filter(|&joint| posed.rotations[joint] != rest.rotations[joint])
@@ -297,7 +298,7 @@ mod tests {
                 sorted.sort_unstable();
                 sorted
             },
-            "HAPPY moved joints other than the five face bones"
+            "HAPPY moved joints other than the face's"
         );
     }
 

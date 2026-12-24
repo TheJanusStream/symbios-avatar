@@ -1,9 +1,7 @@
 //! A beast's lower jaw and its tongue (#367): parts of their own, hinged so
 //! the mouth can open.
 //!
-//! **A part, not a cut.** A person's mouth is a parting cut through one
-//! closed surface (`face::mouth`) along a line across the front of the face.
-//! A beast's runs back along both sides of the muzzle to the cheeks, and its
+//! **A part, not a cut.** A beast's mouth runs back along both sides of the muzzle to the cheeks, and its
 //! lower jaw is most of its lower face, so the jaw is built as a closed solid
 //! of its own, standing up into the head from below, and the head's surface
 //! stops at the upper lip. Shut, the line where the two surfaces cross is the
@@ -300,7 +298,6 @@ mod tests {
             &skeleton,
             &crate::CageConfig::default(),
             crate::BODY_SUBDIVISIONS,
-            &crate::face::HeadTraits::default(),
         )
         .expect("the body meshes");
         let mut jaw = Jaw::build(&rig, head, &beast, &body);

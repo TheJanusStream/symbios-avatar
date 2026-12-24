@@ -2398,7 +2398,6 @@ pub(crate) mod tests {
             &skeleton,
             &crate::CageConfig::default(),
             crate::BODY_SUBDIVISIONS,
-            &crate::face::HeadTraits::of(&composites),
         )
         .expect("a beast meshes");
         let mut rig = Rig::from_skeleton(&skeleton).expect("rigs");

@@ -42,7 +42,6 @@
 use symbios_avatar::{
     Archetype, AvatarRecord, BODY_SUBDIVISIONS, CageConfig, Limb, QuadrupedParams, Skeleton, Vec2,
     Vec3, Zone, build_body,
-    face::HeadTraits,
     mesh::PolyMesh,
     plan::{Composites, DEFAULT_BODY_FAT, Family},
 };
@@ -105,12 +104,7 @@ fn main() {
                     seed,
                 );
                 let skeleton = record.skeleton();
-                match build_body(
-                    &skeleton,
-                    &CageConfig::default(),
-                    BODY_SUBDIVISIONS,
-                    &HeadTraits::default(),
-                ) {
+                match build_body(&skeleton, &CageConfig::default(), BODY_SUBDIVISIONS) {
                     Ok(body) => {
                         open += usize::from(!body.is_closed_manifold());
                         split += usize::from(pieces(&body) > 1);
@@ -202,13 +196,7 @@ impl Section {
 
 fn measure(record: &AvatarRecord) {
     let skeleton = record.skeleton();
-    let traits = HeadTraits::of(&record.composites);
-    let mesh = match build_body(
-        &skeleton,
-        &CageConfig::default(),
-        BODY_SUBDIVISIONS,
-        &traits,
-    ) {
+    let mesh = match build_body(&skeleton, &CageConfig::default(), BODY_SUBDIVISIONS) {
         Ok(mesh) => mesh,
         Err(error) => {
             println!("DOES NOT MESH: {error}");
@@ -586,12 +574,7 @@ fn cuts(seed: i64) {
         seed,
     );
     let skeleton = record.skeleton();
-    let Ok(mesh) = build_body(
-        &skeleton,
-        &CageConfig::default(),
-        BODY_SUBDIVISIONS,
-        &HeadTraits::default(),
-    ) else {
+    let Ok(mesh) = build_body(&skeleton, &CageConfig::default(), BODY_SUBDIVISIONS) else {
         return;
     };
     let fore = leg(&skeleton, Limb::ForeLeft);
@@ -631,12 +614,7 @@ fn gaps(count: i64) {
             None => format!("{:?}", params.family),
         };
         let skeleton = record.skeleton();
-        let Ok(mesh) = build_body(
-            &skeleton,
-            &CageConfig::default(),
-            BODY_SUBDIVISIONS,
-            &HeadTraits::default(),
-        ) else {
+        let Ok(mesh) = build_body(&skeleton, &CageConfig::default(), BODY_SUBDIVISIONS) else {
             continue;
         };
         let spine = trunk_line(&skeleton);

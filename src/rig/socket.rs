@@ -233,9 +233,16 @@ impl Socket {
     /// default placement of a prop starts visible rather than embedded in a
     /// chest. `margin` is in metres, and is the gap left between prop origin
     /// and skin.
+    ///
+    /// On a person it lies on what they wear there, straight out from the
+    /// place, and a hand's in the middle of its grip.
     #[must_use]
     pub fn seat(self, rig: &Rig, surface: &Surface, margin: f32) -> Option<Anchor> {
         let anchor = self.anchor(rig)?;
+        if let Some([at, out]) = surface.seats[self as usize] {
+            let position = at + out * margin;
+            return Some(Anchor { position, ..anchor });
+        }
         let position = surface.clear(rig, anchor.offset(1.0), margin);
         Some(Anchor { position, ..anchor })
     }

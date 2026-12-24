@@ -1,10 +1,12 @@
 [package]
 name = "symbios-avatar"
-version = "0.26.2"
+version = "0.27.0"
 edition = "2024"
 authors = ["Janus"]
 description = "Engine-agnostic parametric avatar engine: procedural humanoid and creature bodies from small records."
-license = "MIT"
+# The code is MIT; the human figure in `assets/human.bin` derives from Google's
+# GNM and is Apache-2.0 (`assets/NOTICE-GNM.md`).
+license = "MIT AND Apache-2.0"
 readme = "README.md"
 repository = "https://github.com/TheJanusStream/symbios-avatar"
 keywords = ["avatar", "procedural", "character", "mesh", "generative"]
@@ -55,10 +57,10 @@ builtin-clips = []
 #
 # Off by default because it is a contract, not a convenience. A round-tripped
 # `Avatar` is **drawable, not rebuildable**: `Parts` carries its measured
-# surface, its eyes and its handedness, and drops the intermediates the merge
-# was made from (the un-charted body mesh, the weights, the zone list, the
-# unwrap, the face features, the hair growth, the extremities, the outfit and
-# the mouth). Those exist so a caller can ask how the body was made; nothing
+# surface, its eyes and a beast's whiskers and ornaments, and drops the
+# intermediates the merge was made from (the un-charted body mesh, the weights,
+# the zone list, the unwrap, a beast's face and fur, a bird's feet and wings).
+# Those exist so a caller can ask how the body was made; nothing
 # that DRAWS one reads them, and carrying them would roughly double a payload
 # already dominated by an atlas.
 serde-avatar = ["dep:serde_bytes"]
@@ -121,26 +123,12 @@ name = "render"
 path = "examples/render/main.rs"
 test = true
 
-# The chest ruler's own tests, for the same reason (#294): its rays once
-# bisected over their whole length and read an arm as a chest.
-[[example]]
-name = "chestsection"
-path = "examples/chestsection.rs"
-test = true
-
 # The test profile, measured (#332).
 #
-# There was no `[profile]` section here at all, so CI's bare `cargo test` ran
-# the suite at opt-level 0, and this crate's tests build whole bodies: about a
-# hundred face, hair and budget tests carried 95% of a 247 serial-CPU-minute
-# run, at a measured 27-50x penalty against release (the worst single test,
-# `the_eye_opens_on_the_gaze`, 568.6 s debug against 13.0 s release). On a
-# 4-vCPU runner that is the CI hour, per matrix entry, before compile.
-#
-# Same suite, same bare-`cargo test` semantics, with release codegen:
-# 247 -> 24 CPU-minutes, a 75 s run behind a 1m16s crate compile, all 895
-# green — the `det` goldens and locomotion digests included, because IEEE ops
-# do not change with opt level and rustc keeps strict FP.
+# This crate's tests build whole bodies, which is 27 to 50 times slower at
+# opt-level 0. The results are the same, the `det` goldens and locomotion digests
+# included, because IEEE ops do not change with opt level and rustc keeps strict
+# FP.
 #
 # `debug-assertions` and `overflow-checks` stay ON, because `test` inherits
 # `dev`. That is overlands' #1147 lesson mirrored: their `test-release` adds

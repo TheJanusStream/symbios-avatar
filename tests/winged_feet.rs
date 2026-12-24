@@ -348,7 +348,7 @@ fn the_toes_rest_on_the_ground_and_not_in_it() {
             None => built(lineage),
         };
         let rig = &avatar.rig;
-        for part in &avatar.parts.extremities.feet {
+        for part in &avatar.parts.feet {
             let at = rig.joints[part.joint].position;
             let lowest = part
                 .mesh
@@ -382,11 +382,11 @@ fn every_family_and_cross_builds_its_feet_clean() {
         let rig = &avatar.rig;
         let drawn = lineage.leading() != WingedFamily::Glider;
         assert_eq!(
-            avatar.parts.extremities.feet.len(),
+            avatar.parts.feet.len(),
             if drawn { 2 } else { 0 },
             "{name}: drawn feet"
         );
-        for part in &avatar.parts.extremities.feet {
+        for part in &avatar.parts.feet {
             assert!(part.mesh.is_closed_manifold(), "{name}: a toe has a hole");
             assert!(
                 part.mesh.positions.iter().all(|point| point.is_finite()),
@@ -405,7 +405,7 @@ fn every_family_and_cross_builds_its_feet_clean() {
                 );
             }
         }
-        if let [left, right] = &avatar.parts.extremities.feet[..] {
+        if let [left, right] = &avatar.parts.feet[..] {
             let place = |part: &symbios_avatar::extremity::Attached| -> Vec<Vec3> {
                 let at = rig.joints[part.joint].position;
                 part.mesh
@@ -554,7 +554,7 @@ fn the_atlas_paints_talons_horn_and_toes_bare() {
             .expect("a winged body builds");
         let rig = &avatar.rig;
         let (mut horn, mut claws, mut bare, mut toes_read) = (0, 0, 0, 0);
-        for part in &avatar.parts.extremities.feet {
+        for part in &avatar.parts.feet {
             assert_eq!(
                 part.mesh.uvs.len(),
                 part.mesh.vertex_count(),

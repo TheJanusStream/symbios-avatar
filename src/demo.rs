@@ -22,19 +22,13 @@
 //! warning is therefore repeated on each function, and `tests/topology.rs`
 //! pins the property rather than trusting the prose.
 //!
-//! **The right fix was to keep these as mesher fixtures, not to zone them**, and
-//! the deciding evidence is structural rather than a matter of effort. A zone
-//! tag is not a label — it is what `face::skull::shape` and `face::refine`
-//! dispatch on, and they expect the head the *plan* builds, which is two nodes:
-//! a head joint with a crown above it. [`humanoid`] has one node above the neck
-//! and [`quadruped`] likewise, so tagging either `Zone::Head` would run the
-//! skull profiles down a single capped tube whose dome collapses under
-//! subdivision. That does not produce a body the whole pipeline can be
-//! exercised on; it produces a *second* misleading fixture, one that fails
-//! quietly with a deformed head instead of loudly with no head at all. The
-//! honest fixture is the one that cannot be mistaken for anatomy.
+//! **They stay untagged on purpose.** A zone tag is what the build dispatches
+//! on, and it expects the head a *plan* builds, two nodes and their markers.
+//! [`humanoid`] has one node above the neck and [`quadruped`] likewise, so
+//! tagging either would make a second misleading fixture that fails quietly
+//! instead of one that cannot be mistaken for anatomy.
 //!
-//! Nothing was lost by deciding this way: every caller of these skeletons in
+//! Every caller of these skeletons in
 //! the crate is a topology test or `examples/dump`, and the parametric bodies
 //! already carry every zone-driven test there is.
 

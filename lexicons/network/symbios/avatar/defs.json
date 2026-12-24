@@ -1143,6 +1143,13 @@
           "maximum": 1400,
           "default": 800
         },
+        "tilt": {
+          "type": "integer",
+          "description": "How the eyes slant: above zero the outer corner is the higher. Thousandths; -1000 to 1000 is where most faces are, and readers clamp to these bounds.",
+          "minimum": -3000,
+          "maximum": 3000,
+          "default": 0
+        },
         "inner": {
           "type": "array",
           "description": "The iris beside the pupil, in sRGB. Two colours with a gradient between them, the way hair fades from roots to tips: this one at the pupil's edge, 'outer' at the periphery. Three channels, thousandths. Free rather than a point on a pigment ramp, so fantasy eyes need no special case.",
@@ -1193,26 +1200,161 @@
         }
       }
     },
+    "extra": {
+      "type": "object",
+      "description": "One piece a body wears that no body grows: its kind, one of that kind's designs, and a handful of sliders and colours every design understands in its own way.",
+      "required": [
+        "kind"
+      ],
+      "properties": {
+        "kind": {
+          "type": "string",
+          "description": "What it is: 'horns', 'wings', 'scales'. An open set: a reader that does not know a kind draws nothing for it and keeps the piece as it was written.",
+          "maxLength": 64
+        },
+        "style": {
+          "type": "string",
+          "description": "Which design of its kind: 'ram' for horns. Absent, or unknown to the reader, means the kind's first design.",
+          "maxLength": 64
+        },
+        "size": {
+          "type": "integer",
+          "description": "How large it is altogether. Thousandths; 0 is the piece as it was designed, -1000 to 1000 an ordinary difference, and readers clamp to these bounds. What a slider does is the design's own, and one that means nothing to it is ignored.",
+          "minimum": -3000,
+          "maximum": 3000,
+          "default": 0
+        },
+        "length": {
+          "type": "integer",
+          "description": "How long it is for its size. Thousandths; 0 is the piece as it was designed, -1000 to 1000 an ordinary difference, and readers clamp to these bounds. What a slider does is the design's own, and one that means nothing to it is ignored.",
+          "minimum": -3000,
+          "maximum": 3000,
+          "default": 0
+        },
+        "width": {
+          "type": "integer",
+          "description": "How thick or broad it is for its size. Thousandths; 0 is the piece as it was designed, -1000 to 1000 an ordinary difference, and readers clamp to these bounds. What a slider does is the design's own, and one that means nothing to it is ignored.",
+          "minimum": -3000,
+          "maximum": 3000,
+          "default": 0
+        },
+        "curve": {
+          "type": "integer",
+          "description": "How much it bends. Thousandths; 0 is the piece as it was designed, -1000 to 1000 an ordinary difference, and readers clamp to these bounds. What a slider does is the design's own, and one that means nothing to it is ignored.",
+          "minimum": -3000,
+          "maximum": 3000,
+          "default": 0
+        },
+        "twist": {
+          "type": "integer",
+          "description": "How much it winds. Thousandths; 0 is the piece as it was designed, -1000 to 1000 an ordinary difference, and readers clamp to these bounds. What a slider does is the design's own, and one that means nothing to it is ignored.",
+          "minimum": -3000,
+          "maximum": 3000,
+          "default": 0
+        },
+        "spread": {
+          "type": "integer",
+          "description": "How far a pair stands apart, or how wide a set is opened. Thousandths; 0 is the piece as it was designed, -1000 to 1000 an ordinary difference, and readers clamp to these bounds. What a slider does is the design's own, and one that means nothing to it is ignored.",
+          "minimum": -3000,
+          "maximum": 3000,
+          "default": 0
+        },
+        "lean": {
+          "type": "integer",
+          "description": "How far it leans, forward above zero. Thousandths; 0 is the piece as it was designed, -1000 to 1000 an ordinary difference, and readers clamp to these bounds. What a slider does is the design's own, and one that means nothing to it is ignored.",
+          "minimum": -3000,
+          "maximum": 3000,
+          "default": 0
+        },
+        "place": {
+          "type": "integer",
+          "description": "Where it sits, higher or further forward above zero. Thousandths; 0 is the piece as it was designed, -1000 to 1000 an ordinary difference, and readers clamp to these bounds. What a slider does is the design's own, and one that means nothing to it is ignored.",
+          "minimum": -3000,
+          "maximum": 3000,
+          "default": 0
+        },
+        "detail": {
+          "type": "integer",
+          "description": "How rich it is: more branches, feathers, spikes, rings. Thousandths; 0 is the piece as it was designed, -1000 to 1000 an ordinary difference, and readers clamp to these bounds. What a slider does is the design's own, and one that means nothing to it is ignored.",
+          "minimum": -3000,
+          "maximum": 3000,
+          "default": 0
+        },
+        "colour": {
+          "type": "array",
+          "description": "Its colour, in sRGB thousandths. Absent means the design's own.",
+          "items": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 1000
+          },
+          "minLength": 3,
+          "maxLength": 3
+        },
+        "tip": {
+          "type": "array",
+          "description": "The colour it runs to at its tips, or its second one, in sRGB thousandths. Absent means the design's own, or a shade of 'colour' when that is given.",
+          "items": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 1000
+          },
+          "minLength": 3,
+          "maxLength": 3
+        },
+        "glow": {
+          "type": "integer",
+          "description": "How brightly it shines of itself, in thousandths. Absent means the design's own.",
+          "minimum": 0,
+          "maximum": 1000
+        }
+      }
+    },
     "outfit": {
       "type": "object",
-      "description": "What a body is wearing: a top and a pair of trousers, close-fitting garments cut from the body's own surface a few millimetres outside it, so they fit any wearer without being re-cut and cannot intersect the body. Records written before symbios-avatar 0.10 carried the fields sleeve and leg (cut names) and topHue, topShade, legHue and legShade (thousandths) instead; a reader of such a record should read the cut names bare, forearm and wrist as sleeve lengths 0, 600 and 1000, shorts, calf and ankle as trouser lengths 175, 775 and 1000 (an unknown name as the garment's default length), and the hue and shade as the colour the reference implementation's dye function makes of them. Nothing writes those fields any more.",
+      "description": "What a body is wearing, in four slots: a top, what is worn over it, trousers, and shoes. Each names a style, an open list: a reader keeps a name it does not know as it was written and draws the slot's first known style; none leaves the slot empty. A record that names a top or trousers and no over is worn without one; every other absent slot takes its default. Records written before symbios-avatar 0.10 carried the fields sleeve and leg (cut names) and topHue, topShade, legHue and legShade (thousandths) instead; a reader of such a record should read the cut names bare, forearm and wrist as sleeve lengths 0, 600 and 1000, shorts, calf and ankle as trouser lengths 175, 775 and 1000 (an unknown name as the garment's default length), and the hue and shade as the colour the reference implementation's dye function makes of them. Nothing writes those fields any more.",
       "properties": {
         "top": {
           "type": "ref",
           "ref": "network.symbios.avatar.defs#top",
           "description": "The top. Its length is how far its sleeves run."
         },
+        "over": {
+          "type": "ref",
+          "ref": "network.symbios.avatar.defs#over",
+          "description": "What is worn over the top. Its length is how far its sleeves run, or for a coat its hem."
+        },
         "trousers": {
           "type": "ref",
           "ref": "network.symbios.avatar.defs#trousers",
-          "description": "The trousers. Their length is how far their legs run."
+          "description": "The trousers, or a skirt. Their length is how far down the legs they run."
+        },
+        "shoes": {
+          "type": "ref",
+          "ref": "network.symbios.avatar.defs#shoes",
+          "description": "The shoes. Whoever wears them stands as much higher as their soles are thick."
         }
       }
     },
     "top": {
       "type": "object",
-      "description": "A top: the chest and the abdomen, and each arm as far as its length.",
+      "description": "A top.",
       "properties": {
+        "style": {
+          "type": "string",
+          "description": "Which garment it is. Unknown names are kept and drawn as the first of these.",
+          "knownValues": [
+            "tee",
+            "top",
+            "sweater",
+            "tank",
+            "tunic",
+            "dress",
+            "none"
+          ],
+          "maxLength": 64,
+          "default": "tee"
+        },
         "colour": {
           "type": "array",
           "description": "The colour it is dyed, in sRGB thousandths. Free rather than a point on a ramp, as hair colours are. A texture is multiplied by it, so white shows a texture as its generator paints it.",
@@ -1224,17 +1366,92 @@
           "minLength": 3,
           "maxLength": 3,
           "default": [
-            787,
-            403,
-            503
+            880,
+            860,
+            820
           ]
+        },
+        "accent": {
+          "type": "array",
+          "description": "The colour of its second part: a neck band, a trim, a belt. In sRGB thousandths. Absent for one that goes with the colour.",
+          "items": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 1000
+          },
+          "minLength": 3,
+          "maxLength": 3
         },
         "length": {
           "type": "integer",
-          "description": "How far down the limbs it runs, in thousandths of the limb: 0 the limb's root, 500 its middle joint, 1000 its end. Each half is a share of that segment's own bone, so a value names the same landmark on every body, and the hem is a ring square to the limb. For a top: 0 is sleeveless, 500 to the elbow, 1000 to the wrist.",
+          "description": "How far down the limbs it runs, in thousandths of the limb: 0 the limb's root, 500 its middle joint, 1000 its end. Each half is a share of that segment's own bone, so a value names the same landmark on every body, and the hem is a ring square to the limb. For a top: 0 is sleeveless, 500 to the elbow, 1000 to the wrist. For a dress it is how far down the skirt hangs: 0 half way down the thigh, 1000 the ankle. A tank top has one length.",
           "minimum": 0,
           "maximum": 1000,
-          "default": 600
+          "default": 280
+        },
+        "texture": {
+          "type": "ref",
+          "ref": "network.symbios.avatar.defs#garmentTexture",
+          "description": "What it is made of, if not plain dyed cloth. Absent for plain cloth."
+        }
+      }
+    },
+    "over": {
+      "type": "object",
+      "description": "What is worn over a top: a jacket, an open shirt, a hoodie, a waistcoat, a coat, a robe, a cloak, a breastplate, or the upper half of a flight suit.",
+      "properties": {
+        "style": {
+          "type": "string",
+          "description": "Which garment it is. Unknown names are kept and drawn as the first of these.",
+          "knownValues": [
+            "jacket",
+            "shirt",
+            "coat",
+            "overcoat",
+            "hoodie",
+            "waistcoat",
+            "robe",
+            "cloak",
+            "breastplate",
+            "suit",
+            "none"
+          ],
+          "maxLength": 64,
+          "default": "jacket"
+        },
+        "colour": {
+          "type": "array",
+          "description": "The colour it is dyed, in sRGB thousandths. Free rather than a point on a ramp, as hair colours are. A texture is multiplied by it, so white shows a texture as its generator paints it.",
+          "items": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 1000
+          },
+          "minLength": 3,
+          "maxLength": 3,
+          "default": [
+            100,
+            240,
+            260
+          ]
+        },
+        "accent": {
+          "type": "array",
+          "description": "The colour of its second part: a lining, a trim, a belt, panels. In sRGB thousandths. Absent for one that goes with the colour.",
+          "items": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 1000
+          },
+          "minLength": 3,
+          "maxLength": 3
+        },
+        "length": {
+          "type": "integer",
+          "description": "For a jacket or a shirt how far its sleeves run, as a top's. For a coat, a robe or a cloak how far down its hem hangs: 0 is its shortest, from the seat for a coat to just above the knee for a robe, 1000 its longest, the knee for a coat and the ankle for the others. A waistcoat and a breastplate have one length. Thousandths.",
+          "minimum": 0,
+          "maximum": 1000,
+          "default": 1000
         },
         "texture": {
           "type": "ref",
@@ -1245,11 +1462,25 @@
     },
     "trousers": {
       "type": "object",
-      "description": "A pair of trousers: the pelvis, and each leg as far as its length.",
+      "description": "What is worn on the legs: jeans with a belt, slim or cargo trousers, or a skirt to the knee or the ankle. A dress leaves no room for any.",
       "properties": {
+        "style": {
+          "type": "string",
+          "description": "Which garment it is. Unknown names are kept and drawn as the first of these.",
+          "knownValues": [
+            "jeans",
+            "slims",
+            "cargo",
+            "skirt",
+            "longskirt",
+            "none"
+          ],
+          "maxLength": 64,
+          "default": "jeans"
+        },
         "colour": {
           "type": "array",
-          "description": "The colour it is dyed, in sRGB thousandths, as the top's is.",
+          "description": "The colour it is dyed, in sRGB thousandths. Free rather than a point on a ramp, as hair colours are. A texture is multiplied by it, so white shows a texture as its generator paints it.",
           "items": {
             "type": "integer",
             "minimum": 0,
@@ -1258,14 +1489,25 @@
           "minLength": 3,
           "maxLength": 3,
           "default": [
-            133,
-            512,
-            267
+            230,
+            290,
+            380
           ]
+        },
+        "accent": {
+          "type": "array",
+          "description": "The colour of the belt. In sRGB thousandths. Absent for one that goes with the colour.",
+          "items": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 1000
+          },
+          "minLength": 3,
+          "maxLength": 3
         },
         "length": {
           "type": "integer",
-          "description": "How far down the limbs it runs, in thousandths of the limb: 0 the limb's root, 500 its middle joint, 1000 its end. Each half is a share of that segment's own bone, so a value names the same landmark on every body, and the hem is a ring square to the limb. For trousers: 500 is the knee and 1000 the ankle. The floor, 175, is shorts a third of the way down the thigh; any shorter bares the crotch.",
+          "description": "How far down the limbs it runs, in thousandths of the limb: 0 the limb's root, 500 its middle joint, 1000 its end. Each half is a share of that segment's own bone, so a value names the same landmark on every body, and the hem is a ring square to the limb. For trousers: 500 is the knee and 1000 the ankle; the floor, 175, is shorts a third of the way down the thigh. For a skirt: 1000 is just past the knee, for a long one the ankle.",
           "minimum": 175,
           "maximum": 1000,
           "default": 1000
@@ -1273,7 +1515,66 @@
         "texture": {
           "type": "ref",
           "ref": "network.symbios.avatar.defs#garmentTexture",
-          "description": "What they are made of, if not plain dyed cloth. Absent for plain cloth."
+          "description": "What it is made of, if not plain dyed cloth. Absent for plain cloth."
+        }
+      }
+    },
+    "shoes": {
+      "type": "object",
+      "description": "A pair of shoes.",
+      "properties": {
+        "style": {
+          "type": "string",
+          "description": "Which garment it is. Unknown names are kept and drawn as the first of these.",
+          "knownValues": [
+            "sneakers",
+            "boots",
+            "tallboots",
+            "sandals",
+            "techboots",
+            "none"
+          ],
+          "maxLength": 64,
+          "default": "sneakers"
+        },
+        "colour": {
+          "type": "array",
+          "description": "The colour it is dyed, in sRGB thousandths. Free rather than a point on a ramp, as hair colours are. A texture is multiplied by it, so white shows a texture as its generator paints it.",
+          "items": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 1000
+          },
+          "minLength": 3,
+          "maxLength": 3,
+          "default": [
+            820,
+            800,
+            770
+          ]
+        },
+        "accent": {
+          "type": "array",
+          "description": "The colour of the heel and the strap. In sRGB thousandths. Absent for one that goes with the colour.",
+          "items": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 1000
+          },
+          "minLength": 3,
+          "maxLength": 3
+        },
+        "length": {
+          "type": "integer",
+          "description": "Not used yet: shoes have one length. Thousandths.",
+          "minimum": 0,
+          "maximum": 1000,
+          "default": 1000
+        },
+        "texture": {
+          "type": "ref",
+          "ref": "network.symbios.avatar.defs#garmentTexture",
+          "description": "What it is made of, if not plain dyed cloth. Absent for plain cloth."
         }
       }
     },
@@ -1349,6 +1650,69 @@
           "minimum": -1000,
           "maximum": 2000,
           "default": 500
+        },
+        "noseLength": {
+          "type": "integer",
+          "description": "How far down the nose reaches: below zero short and turned up, above it long. Thousandths; -1000 to 1000 is where most faces are, and readers clamp to these bounds.",
+          "minimum": -3000,
+          "maximum": 3000,
+          "default": 0
+        },
+        "browHeight": {
+          "type": "integer",
+          "description": "How high the brows sit over the eyes. Thousandths; -1000 to 1000 is where most faces are, and readers clamp to these bounds.",
+          "minimum": -3000,
+          "maximum": 3000,
+          "default": 0
+        },
+        "jaw": {
+          "type": "integer",
+          "description": "How broad the jaw is at its corners: below zero narrow, above it square. Thousandths; -1000 to 1000 is where most faces are, and readers clamp to these bounds.",
+          "minimum": -3000,
+          "maximum": 3000,
+          "default": 0
+        },
+        "chin": {
+          "type": "integer",
+          "description": "How far the chin stands out: below zero receding, above it strong. Thousandths; -1000 to 1000 is where most faces are, and readers clamp to these bounds.",
+          "minimum": -3000,
+          "maximum": 3000,
+          "default": 0
+        },
+        "chinLength": {
+          "type": "integer",
+          "description": "How long the chin is, from the lower lip down. Thousandths; -1000 to 1000 is where most faces are, and readers clamp to these bounds.",
+          "minimum": -3000,
+          "maximum": 3000,
+          "default": 0
+        },
+        "cheekbones": {
+          "type": "integer",
+          "description": "How broad and high the cheekbones are. Thousandths; -1000 to 1000 is where most faces are, and readers clamp to these bounds.",
+          "minimum": -3000,
+          "maximum": 3000,
+          "default": 0
+        },
+        "cheeks": {
+          "type": "integer",
+          "description": "How full the cheeks are: below zero hollow, above it round. Thousandths; -1000 to 1000 is where most faces are, and readers clamp to these bounds.",
+          "minimum": -3000,
+          "maximum": 3000,
+          "default": 0
+        },
+        "style": {
+          "type": "integer",
+          "description": "How the face is drawn: -1000 as real as the scans it comes from, 0 the reference look, 1000 clearly stylised, 3000 a cartoon. Thousandths; readers clamp to these bounds.",
+          "minimum": -1000,
+          "maximum": 3000,
+          "default": 0
+        },
+        "likeness": {
+          "type": "integer",
+          "description": "How strongly the seed's own likeness shows: 0 the face the other axes describe, 1000 a person, 3000 a character. Thousandths; readers clamp to these bounds.",
+          "minimum": 0,
+          "maximum": 3000,
+          "default": 1000
         }
       }
     },
@@ -1604,13 +1968,22 @@
             "bun",
             "crest",
             "afro",
-            "braids"
+            "braids",
+            "tucked",
+            "tousled",
+            "side_part",
+            "locs",
+            "pixie",
+            "undercut",
+            "coily",
+            "fringe",
+            "top_knot"
           ],
           "default": "none"
         },
         "fringe": {
           "type": "integer",
-          "description": "BOB: what the front does. 0 swept to the temples, parted, hanging beside the face; a little more a fringe ending just above the brow; 1000 a fringe well above it. A fringe's length is a share of the forehead, never of the cut, so no value hangs over the face. CAP: how deep the sculpted notch over the brow is cut back, 0 at the hairline and 1000 about 22 mm behind it.",
+          "description": "BOB: what the front does. 0 swept to the temples, parted, hanging beside the face; a little more a fringe ending just above the brow; 1000 a fringe well above it. A fringe's length is a share of the forehead, never of the cut, so no value hangs over the face. CAP: how short the front is cut, 0 to the eyes and 1000 high on the forehead.",
           "minimum": 0,
           "maximum": 1000
         },
@@ -1622,13 +1995,13 @@
         },
         "length": {
           "type": "integer",
-          "description": "BELL only: how far the hem falls. 0 just past the hairline, 1000 to the jawline - measured in the head's own radii, since heads disagree by half about how many millimetres that is.",
+          "description": "BELL only: how far the hem falls. 0 to the jaw, 1000 to the shoulders.",
           "minimum": 0,
           "maximum": 1000
         },
         "weight": {
           "type": "integer",
-          "description": "LONG only: how much longer the back is than the sides. 0 even all round, 1000 strongly back-weighted.",
+          "description": "LONG only: how much of it falls down the back. 0 as much over the shoulders in front, 1000 nearly all behind.",
           "minimum": 0,
           "maximum": 1000
         },
@@ -1652,7 +2025,7 @@
         },
         "size": {
           "type": "integer",
-          "description": "AFRO only: how far the mass stands off the head. 0 close-cropped coils at the hairline, 1000 a full crown that comes down over the ears - measured in the head's own radii.",
+          "description": "AFRO only: how far the cloud stands off the head, in the head's own size. 0 close, 1000 a great round one.",
           "minimum": 0,
           "maximum": 1000
         },

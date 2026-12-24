@@ -74,6 +74,15 @@ against each other. Nothing that ships to a person needs it. `ClipLibrary::read`
 stays for a consumer that would rather fetch the file at run time, and
 `src/retarget.rs` and the glTF reader stay because they are the bake path.
 
+### Whose arms they were baked for
+
+The set was baked onto the planned body, whose arms rest with the palms down and
+the fingers straight. A person built from a measured figure (`Rig::build`) rests
+with the forearms rolled and the fingers a little curled. The clips are not
+baked again for that: `src/anim/hands.rs` reads every arm and finger track onto
+the person's own rest as it is applied (`Rebase`), which is the one place that
+correction lives, and then shares the twist among shoulder, elbow and wrist.
+
 ## Provenance
 
 All twelve come from [mesh2motion](https://github.com/scottpetrovic/mesh2motion-app),

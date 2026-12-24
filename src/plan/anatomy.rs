@@ -227,17 +227,10 @@ impl Anatomy {
         self.head == HeadKind::Human
     }
 
-    /// Whether the trunk is a human one: carved as a chest, and dressed.
+    /// Whether the trunk is a human one, and dressed.
     #[must_use]
     pub fn human_trunk(self) -> bool {
         self.trunk == TrunkKind::Human
-    }
-
-    /// Whether a weight-bearing limb's foot is carved from the cage as a
-    /// biped's is.
-    #[must_use]
-    pub fn human_feet(self) -> bool {
-        self.feet == FootKind::Human
     }
 }
 
@@ -259,7 +252,6 @@ mod tests {
         let (human, beast) = (Anatomy::HUMAN, Anatomy::BEAST);
         assert!(human.human_head() && !beast.human_head());
         assert!(human.human_trunk() && !beast.human_trunk());
-        assert!(human.human_feet() && !beast.human_feet());
         assert!(human.hands && !beast.hands);
         assert_eq!(Anatomy::default(), human);
     }

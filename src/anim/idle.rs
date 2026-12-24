@@ -65,8 +65,9 @@ use super::gaze::GazeConfig;
 use super::ground::{FootingConfig, Ground, plant_feet_of, solve_contact};
 use super::pose::Pose;
 use super::speed::GRAVITY;
+use super::stand::Stand;
 use crate::plan::{Limb, Zone};
-use crate::rig::Rig;
+use crate::rig::{Build, Rig};
 
 /// How many `sqrt(height/g)` a breath lasts.
 ///
@@ -344,6 +345,10 @@ pub struct Idle {
     /// On four legs, how far under its height the body still rides out of the
     /// stride it stopped from, in metres. See [`Self::arrive`].
     settling: f32,
+    /// How a person stands, once this has stood one: which leg bears, where the
+    /// feet are, and when the weight goes over. The fields above are every
+    /// other body's.
+    standing: Option<Stand>,
     /// Which way this fidget glances, and how far it rolls the shoulders.
     glance: Vec3,
     roll: f32,
@@ -371,6 +376,7 @@ impl Idle {
             stance: Vec::new(),
             stepping: None,
             settling: 0.0,
+            standing: None,
             glance: Vec3::ZERO,
             roll: 0.0,
             rng,
@@ -416,7 +422,17 @@ impl Idle {
     pub fn arrive(&mut self, rig: &Rig, pose: &Pose, bearing: &[Limb]) {
         self.stance.clear();
         self.settling = 0.0;
+        self.standing = None;
         if !pose.fits(rig) {
+            return;
+        }
+        // A person's feet are kept by the way a person stands (`super::stand`).
+        if let Some(build) = rig.build {
+            if !bearing.is_empty() {
+                let mut stand = Stand::new(&build, &self.config, rig, &mut self.rng);
+                stand.arrive(rig, &build, pose, bearing);
+                self.standing = Some(stand);
+            }
             return;
         }
         // **A beast rises out of its stride over a beat** (#378). A canter rides a
@@ -585,6 +601,9 @@ impl Idle {
             return Idled::default();
         }
         self.elapsed += dt.max(0.0);
+        if let Some(build) = rig.build {
+            return self.drive_person(rig, &build, pose, dt.max(0.0), &ground);
+        }
         // A beast stands on its fores as well as its hinds (#370), and its
         // trunk is not upright: see [`Self::settle`] and [`Self::advance`].
         let four = rig.four_legged();
@@ -775,19 +794,7 @@ impl Idle {
             bearing,
             fidgeting,
             breath,
-            // **A point in body space, not a direction**, so a caller hands it
-            // to `super::look_at` without having to know how far away a glance
-            // looks or how tall this body is. Thrown two statures out, which is
-            // far enough that the gaze reads as a look across a room rather
-            // than at something held in front of the face.
-            glance: fidgeting.then(|| {
-                let height = stature(rig);
-                let eye = rig
-                    .in_zone(Zone::Head)
-                    .first()
-                    .map_or(height, |&joint| rig.joints[joint].position.y);
-                self.glance * height * 2.0 + Vec3::Y * eye
-            }),
+            glance: fidgeting.then(|| self.glance_at(rig)),
             glance_share: self.turned_to_glance(),
         }
     }
@@ -893,6 +900,14 @@ impl Idle {
             Stage::Running(left) => Stage::Running(left - dt),
         };
 
+        self.advance_fidget(dt, &mut rng);
+
+        self.rng = rng;
+    }
+
+    /// The fidgets' own half of the clock: begins one, ends it, draws the next.
+    fn advance_fidget(&mut self, dt: f32, rng: &mut Pcg64Mcg) {
+        let config = self.config;
         self.fidget = match self.fidget {
             Stage::Waiting(left) if left <= dt => {
                 // Where this one glances and how far it rolls, drawn once at
@@ -912,12 +927,75 @@ impl Idle {
             }
             Stage::Waiting(left) => Stage::Waiting(left - dt),
             Stage::Running(left) if left <= dt => {
-                Stage::Waiting(draw(&mut rng, config.min_fidget, config.max_fidget) - (dt - left))
+                Stage::Waiting(draw(rng, config.min_fidget, config.max_fidget) - (dt - left))
             }
             Stage::Running(left) => Stage::Running(left - dt),
         };
+    }
 
+    /// [`Self::drive_on`] for a person: the clock, the breath, the sway and the
+    /// fidgets are this type's, the way they stand is [`super::stand`]'s.
+    fn drive_person<F>(
+        &mut self,
+        rig: &Rig,
+        build: &Build,
+        pose: &mut Pose,
+        dt: f32,
+        ground: &F,
+    ) -> Idled
+    where
+        F: Fn(Vec3) -> Option<Ground>,
+    {
+        let config = self.config;
+        let mut rng = std::mem::replace(&mut self.rng, Pcg64Mcg::seed_from_u64(0));
+        let mut stand = self
+            .standing
+            .take()
+            .unwrap_or_else(|| Stand::new(build, &config, rig, &mut rng));
+        stand.advance(rig, build, &config, dt, &mut rng);
+        self.advance_fidget(dt, &mut rng);
         self.rng = rng;
+
+        let breath = self.breath(rig);
+        let (fidgeting, roll) = match self.fidget {
+            Stage::Running(left) => {
+                let done = (1.0 - left / config.fidget_time.max(f32::EPSILON)).clamp(0.0, 1.0);
+                (
+                    true,
+                    (done * std::f32::consts::PI).det_sin() * self.roll * SHOULDER_ROLL,
+                )
+            }
+            Stage::Waiting(_) => (false, 0.0),
+        };
+        // How full the chest is against the figure's own breath, so a talker's
+        // deeper breath moves it further.
+        let full = (breath * std::f32::consts::TAU).det_sin() * config.breath / 0.003;
+        stand.pose(rig, build, pose, self.drift(rig), full, roll, ground);
+        let bearing = stand.bearing();
+        self.standing = Some(stand);
+        Idled {
+            bearing,
+            fidgeting,
+            breath,
+            glance: fidgeting.then(|| self.glance_at(rig)),
+            glance_share: self.turned_to_glance(),
+        }
+    }
+
+    /// Where a fidget's glance goes, in body space.
+    ///
+    /// **A point in body space, not a direction**, so a caller hands it to
+    /// [`super::look_at`] without having to know how far away a glance looks or
+    /// how tall this body is. Thrown two statures out, which is far enough that
+    /// the gaze reads as a look across a room rather than at something held in
+    /// front of the face.
+    fn glance_at(&self, rig: &Rig) -> Vec3 {
+        let height = stature(rig);
+        let eye = rig
+            .in_zone(Zone::Head)
+            .first()
+            .map_or(height, |&joint| rig.joints[joint].position.y);
+        self.glance * height * 2.0 + Vec3::Y * eye
     }
 
     /// Extends the spine and lifts the shoulders over the breath.
@@ -1306,8 +1384,7 @@ fn draw(rng: &mut Pcg64Mcg, min: f32, max: f32) -> f32 {
 
 /// How tall the body is, in metres.
 ///
-/// The highest joint above the ground the body was built standing on, which is
-/// the same ground `crate::extremity::Extremities::build` puts the soles at.
+/// The highest joint above the ground the body was built standing on.
 fn stature(rig: &Rig) -> f32 {
     rig.joints
         .iter()

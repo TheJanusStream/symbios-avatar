@@ -1,9 +1,7 @@
 //! A beast's head (#367): its surface shaped onto the head its plan declares.
 //!
-//! [`shape`] does for a beast what `skull::refine_face` and `skull::shape` do
-//! for a person, by another route. A person's skull is a set of profiles
-//! measured off life; a beast's is a [`BeastHead`], a smooth union of
-//! analytic parts the plan derives from its axes. So the head zone is refined
+//! [`shape`] works from a [`BeastHead`], a smooth union of analytic parts the
+//! plan derives from its axes. The head zone is refined
 //! first, giving the surface the vertices a muzzle and a stop need, and every
 //! head vertex is then moved along the ray from the head's axis to where that
 //! ray leaves the declared head - faded to nothing toward the neck. The neck's
@@ -22,8 +20,7 @@
 //! beasts roll; a neck carried at the top of the slider under a short muzzle or a
 //! small head still folds a little in the crook.
 //!
-//! Applied to the **rest** mesh before anything is bound or unwrapped, as the
-//! human skull is, so skin weights and texture charts follow it without
+//! Applied to the **rest** mesh before anything is bound or unwrapped, so skin weights and texture charts follow it without
 //! knowing it happened. The charts take one thing from here: the skin past the
 //! skull's back is the neck's to chart (`chart_zones`).
 //!
@@ -629,8 +626,7 @@ const HOLD: f32 = 0.5;
 /// metre per metre, eased in over less, the V down a deep chest's breast stayed.
 const STEEPEST: f32 = 0.75;
 
-/// Whether each vertex is the head's, asked of the rig as `skull::shape`
-/// asks it: the neck runs up into the same space, and a throat shaped as a
+/// Whether each vertex is the head's, asked of the rig: the neck runs up into the same space, and a throat shaped as a
 /// jaw pinches away from the head it is meant to meet.
 fn owned(mesh: &PolyMesh, rig: &Rig) -> Vec<bool> {
     mesh.positions

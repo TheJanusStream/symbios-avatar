@@ -1,0 +1,12 @@
+[package]
+name = "legs"
+version = "0.0.0"
+edition = "2024"
+[dependencies]
+glam = "0.33"
+rayon = "1"
+png = "0.18"
+[profile.release]
+debug = false
+incremental = true
+[workspace]

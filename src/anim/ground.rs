@@ -390,8 +390,7 @@ where
 /// How far above the floor a contact joint rests when the body stands.
 ///
 /// **Read off the rest pose, because the rest pose is a body standing up.** Every
-/// plan in this crate builds its bodies on `y = 0` — it is what
-/// [`crate::extremity::Extremities::build`] takes a ground plane for — so the
+/// plan in this crate builds its bodies on `y = 0`, so the
 /// height a contact joint sits at when nothing has been posed is exactly the
 /// height it should be held at when it is planted. Nothing has to be measured
 /// off a mesh, and a plan that puts its feet somewhere else is right for free.

@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
-# Sixteen seeds of people and beasts on this tree against HEAD's, line by line, and never
-# keyed on a line's first words: that collapsed most rows once and read none of them.
+# Sixteen seeds of people and beasts on this tree against HEAD's, line by line. A line is
+# known by its name and its number under that name: by its first words alone most rows
+# collapsed once and none was read, and by its place a single new row put the rest out of step.
 #
 #   scripts/compare-published.sh
 #
@@ -27,30 +28,35 @@ cargo build --release --features serde-avatar --example fleetdump --quiet
 target/release/examples/fleetdump "$base/new.dump"
 trap 'rm -f "$base/new.dump"' EXIT
 python3 - "$base/old.dump" "$base/new.dump" <<'PY'
-import collections, itertools, re, sys
+import collections, re, sys
 rows = collections.defaultdict(lambda: [0, 0])
 seeds = collections.Counter()
 stamp = lambda line: re.sub(r'"generator":\s*\d+', '"generator":0', line)
-lines = unpaired = moved = 0
-with open(sys.argv[1], errors="replace") as old, open(sys.argv[2], errors="replace") as new:
-    for was, now in itertools.zip_longest(old, new):
-        if was is None or now is None:
-            unpaired += 1
-            continue
-        lines += 1
-        words = was.split(" ", 4)
-        if words[0] == "beast":
-            label = "beast " + words[3]
-        elif words[0] == "person":
-            label = "person " + words[2]
-        else:
-            label = words[0]
-        same = stamp(was) == stamp(now)
-        rows[label][0 if same else 1] += 1
-        if not same and label != "beast stamp":
-            moved += 1
-            if words[0] == "beast":
-                seeds[words[1]] += 1
+
+def read(path):
+    """Every line under its name and how many of that name came before it: a line only one
+    side has then stands alone, and does not put all that follow it out of step."""
+    found, seen = {}, collections.Counter()
+    with open(path, errors="replace") as dump:
+        for line in dump:
+            words = line.split(" ", 4)
+            name = {"beast": 4, "person": 3, "mesh": 2}.get(words[0], 1)
+            key = tuple(words[:name])
+            seen[key] += 1
+            found[key + (seen[key],)] = stamp(line)
+    return found
+
+old, new = read(sys.argv[1]), read(sys.argv[2])
+unpaired, lines, moved = len(old.keys() ^ new.keys()), 0, 0
+for key in old.keys() & new.keys():
+    lines += 1
+    label = {"beast": "beast " + str(key[-2]), "person": "person " + str(key[-2])}.get(key[0], key[0])
+    same = old[key] == new[key]
+    rows[label][0 if same else 1] += 1
+    if not same and label != "beast stamp":
+        moved += 1
+        if key[0] == "beast":
+            seeds[key[1]] += 1
 for label in sorted(rows):
     print(f"{label:16} same {rows[label][0]:4} different {rows[label][1]:4}")
 print("lines", lines, "unpaired", unpaired, "beast seeds that differ:", sorted(seeds, key=int))

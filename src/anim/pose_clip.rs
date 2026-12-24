@@ -50,7 +50,7 @@ use glam::{Quat, Vec3};
 use serde::{Deserialize, Serialize};
 
 use super::pose::Pose;
-use crate::plan::Zone;
+use crate::plan::{Limb, Zone};
 use crate::rig::Rig;
 
 /// The scale a quaternion component is stored at.
@@ -274,12 +274,25 @@ impl PoseClip {
     /// [`gait::step`]: crate::anim::gait::step
     pub fn apply(&self, rig: &Rig, pose: &mut Pose, time: f32) {
         let (before, after, blend) = self.span(time);
+        let mut moved = vec![false; if rig.build.is_some() { rig.len() } else { 0 }];
         for track in &self.tracks {
             let Some(joint) = track.slot.resolve(rig) else {
                 continue;
             };
             if joint < pose.rotations.len() {
                 pose.rotations[joint] = track.rotation.at(before, after, blend);
+                if let Some(moved) = moved.get_mut(joint) {
+                    *moved = true;
+                }
+            }
+        }
+        // A person's arms rest otherwise than those the clip was baked on.
+        if pose.fits(rig) && moved.contains(&true) {
+            super::hands::Rebase::of(rig).read(rig, pose, |joint| moved[joint]);
+            for limb in [Limb::ForeLeft, Limb::ForeRight] {
+                if rig.limb_chain(limb).is_some_and(|chain| moved[chain[0]]) {
+                    super::hands::settle(rig, pose, limb, true);
+                }
             }
         }
         if !self.root.is_empty() {

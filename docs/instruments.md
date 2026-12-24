@@ -36,16 +36,9 @@ All under `examples/`, all release-built (`cargo run --release --example …`).
 | instrument | what it measures |
 | --- | --- |
 | `render` | the software renderer: four-view contact sheets, `--head` close-ups, `--pass normal`, clip playback through the real retarget path; `--pass baked` the atlas's own occlusion, its ORM red (#501), which the lit picture never reads |
-| `headaudit` | head proportions vs the canon, `--sweep` over the guarded seeds, `--axis` walks one record axis |
-| `facesection` | nose and mouth in CROSS-SECTION off the built surface — delivered relief, slopes, cells; the instrument for "does this feature exist on the polygons" |
-| `chestsection` | the TRUNK in cross-section off the built surface — how far the front stands proud of its own back, how many sides the section shows and how far apart, and the cells there; `--lobe` displaces a synthetic pair onto the mesh as its control |
-| `refinecost` | what each face-refinement pass costs and the cell it buys per feature band, across/down |
-| `skinaudit` | the painted skin atlas of the default person at complexions I, III, V and VI (#500): albedo percentiles per channel and the share clamped at 255, the shares under Filament's sRGB floors (30 and 50) and over its ceiling (240) by the darkest or brightest channel and by luminance, and the ORM's baked occlusion, as shares of atlas texels (not of skin area) over the whole atlas, the drawn skin, the head (its skin, painted hair and the mouth, which melanin barely moves) and the body; `--time N` the build at atlas 1024 against 32, `--write DIR` the atlases and a region map as PNGs, `--records DIR` the four records as JSON |
-| `scripts/skin-matrix.py` | the skin lighting matrix (#500), a script rather than an example: those four records as Overlands' render tool draws them, built against these checkouts (`--build`, as Overlands' gate `--patched` builds and under the gate's lock; its `Cargo.lock` restored), in seed 141's bare room under noon, a low side sun, a low back sun, the moon, a point lamp under the chin and a spot ahead, at a close portrait framing and at the game's 12 m orbit; beside them this crate's `render --pass albedo`, `ao`, `baked` and `roughness`; one labelled sheet per light and per pass under `exports/skin-matrix/<label>/`, with a `manifest.json` of every command, what drew it (binary, environment, setup files, checkouts) and the luma of its face patches, close up the cheekbone, lower cheek and forehead on the camera's side (`sheets/patches.png` shows them); a frame is drawn again unless it was drawn cleanly from exactly those inputs, and a sheet marks a missing, failed or mixed one; `--engine-env KEY=VALUE` reaches both instruments, `--label` names a rerun |
-| `chinprofile` | where the surface turns (`--ring`): curvature per azimuth, the flat-facet detector |
-| `garmentaudit` | what the clothes cover and what the body stops drawing for it; the hem as cut against the hem as worn — step, turn, and distance from a smooth ring |
-| `follicleaudit` | the five follicle regions on a built head: where each mask lands and what the grown hair occupies against it, `--sweep` over the population; `render -- --follicles` is its visual half |
-| `bodyaudit`, `footaudit`, `walkaudit`, `neckaudit`, `column`, `jawprobe`, `envelope` | body regions: proportions, sole contact and the foot in its own frame (width, wedge, medial bend, toe-out — `tests/feet.rs` asserts them), gait excursions, neck spans and the junction (collar rim, nape ledge, shoulder slope — `tests/throat.rs` asserts them), midline profiles, jaw shelf, exploration-range envelopes |
+| `people` | people written as plain meshes with their painted atlas, each asked for by its seed and any axis of its record, standing or at the moments of a motion |
+| `walkaudit`, `swimaudit`, `idleaudit`, `gestureaudit` | how a person moves: gait excursions and planted feet, the stroke, the idle, the roster of gestures |
+| `envelope` | which ends of a beast's axes still build |
 | `render -- --far 12`, `--tier far` | the distance tier (#350): `--far` draws each view at the pixels a 1080-line, 60-degree camera spends on it that many metres off, scaled back up so sheets stitch (proved byte-identical at the near framing); `--tier far` builds the far tier and draws it in the hair's place, `--tier near` builds it and draws the near hair - the control that asking for a far tier moves no byte; `--budget` prints both tiers |
 | `render -- --gallery 16` | many rolls of one plan side by side (#365): one standing side view per seed, each filling its tile on one ground line; `--pass silhouette` draws them black on white, which is how a creature's shape is judged; `--to-scale` draws them all at the largest body's scale, for comparing sizes; `--quadruped` for the beast; `--family dog`, `cat`, `horse` or `cross` keeps one family's rolls (#366), printing each tile's seed; `--portrait` draws each head alone from the front three quarters, which is where a face is judged (#367); `--pattern NAME` keeps the coats marked with one pattern and `--fantasy` the coats in an unnatural palette, and each tile's coat is printed in a breeder's words (#368), with its fur's zones and lengths (#369). On one beast, `--pattern NAME` marks its coat so and `--points` gives it a colourpoint, so any coat is judged on any family (#376) |
 | `render -- --quadruped --close head` | a beast's face (#367): front, three-quarter, side and top, framed on the head without its neck, which is as long as the head and shrinks the face to a third of the view; `--jaw 25` opens the hinged jaw, `--tongue 0.8` turns the tongue out over the lip (with both, a pant), `--unicorn` gives it the horn no roll does; `--close foot` frames a paw or a hoof |
@@ -53,9 +46,9 @@ All under `examples/`, all release-built (`cargo run --release --example …`).
 | `quadprobe` | a beast's built body against docs/quadruped-anatomy.md (#374, #375): trunk sections cut off the surface (girth, depth, width, the brisket), trunk length, the neck's length and girth, the thigh and gaskin from the side, each leg's bones, joint heights and standing angles; `--appeal X` at another appeal, `--seed N` a rolled record, `--sweep N` how many rolls mesh, and in how many pieces |
 | `walkaudit --quadruped`, `swimaudit --quadruped`, `idleaudit --quadruped`, `gestureaudit --quadruped` | the same four instruments on a beast (#370): its walk, trot, canter and gallop driven, with the hips' and withers' rise and fall and worst step in a frame, the rock, the fold, the head's swing and a paw's slide through midstance (`--seed` for a rolled one); the paddle's closure, mirror and pull; the idle with no free arms and the trunk, not the head, over the feet; and the beast's roster over seven bodies, with strain, the trunk's height, any paw off the ground, the drawn skin's lowest through the clip (below zero is in the ground) and each state's seconds, getting up from Sit and Lie Down as rows of their own, and a table of what each body rests on at the end of each: the lowest skin of its haunches, hind feet, forelegs, forefeet and chest (#377) |
 | `gaitaudit` | a beast's gait read off the real driver against research-08 (#378), per body and gait: stride against Alexander, duty, the leg's angle at touch-down and lift-off, the pantograph's two bones, carpus, MCP, hock and MTP in swing and stance, the leg's length change, the swinging foot's clearance, the head's, withers' and pelvis's bob with its phase, the spine's bends, the planted slide and the worst one-sample jolt of any joint; `--kin dog`, `--seed N`, `--verbose` for where a jolt came |
-| `render -- --close throat` | the collar and the trapezius: front, three-quarter, side and REAR three-quarter; `--head-size` and `--mass` reach the corners the junction was judged at |
+| `render -- --close throat` | the neck and the collar: front, three-quarter, side and rear three-quarter; `head`, `hand`, `foot`, `chest` and `crotch` frame the others |
 | `locomotion` | procedural gait vs baked clips: feet-to-ground across body scales and grades, and what the imported set does between its own frames |
-| `measure`, `dump`, `headref`, `reference`, `retargetaudit`, `bakeclips` | scalar dumps, mesh export, reference comparisons, clip retarget checks, artifact baking with its loop-seam and teleport readings |
+| `dump`, `retargetaudit`, `bakeclips` | mesh export, clip retarget checks, artifact baking with its loop-seam and teleport readings |
 
 The second instrument is the Bevy viewer (`../bevy_symbios_avatar`,
 `--example viewer`): `--face` framing, `--still`, `--shot`, `--gait/--cadence/
@@ -77,9 +70,7 @@ judgement is final on one instrument.
 
 3. **Ask the crate for its constants.** A tool carrying its own copy of a
    fraction, a landmark or a build path measures the crate that existed when it
-   was written. Any ruler that builds a body must read the composites:
-   `HeadTraits::of(&record.composites)` before `build_body`,
-   `FaceParams::on(&traits)` before a carve.
+   was written.
 
 4. **Report a quantity in the units its subject is designed in**, and check
    the units of the number in a failure message before explaining it. Compare
@@ -93,23 +84,15 @@ judgement is final on one instrument.
    if a test bound is handed out by step index instead of by anatomy, it is
    true of the span and of no particular body.
 
-6. **Anchor on constructed landmarks, not measured crests.** `Skull::chin` is
-   a crest the carve moves — accepted, by design; `Canon` is the ruler features
-   are authored against. An instrument anchored on a crest follows the surface
-   it is supposed to judge.
+6. **Anchor on constructed landmarks, not measured crests.** An instrument
+   anchored on a crest follows the surface it is supposed to judge.
 
 7. **A guard per axis does not guard the product** — see `docs/budget.md`.
    If two tests each pin one axis at its worst, write a third that pins both.
 
-8. **Know what each renderer cannot see, and re-ask when it changes.** This
-   rule used to read "the software renderer samples only the skin atlas's
-   albedo, so every relief change is invisible there by construction" — and
-   that was true until #225 and #226 gave it per-texel roughness off `ORM.g`
-   and a per-triangle tangent frame off the UVs. Pores and stubble draw now.
-   What it still cannot see is anything outside the atlas it is handed, and a
-   relief term is only as visible as the light angle chosen for the shot.
-   **The rule that survives its own correction is the general one:** a
-   renderer's blind spots are a fact about today's code, so before concluding
+8. **Know what each renderer cannot see, and re-ask when it changes.** The
+   software renderer sees nothing outside the atlas it is handed, and a relief
+   is only as visible as the light angle chosen for the shot. Before concluding
    that a change is invisible, check whether the thing that made it invisible
    is still there.
 

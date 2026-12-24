@@ -51,14 +51,18 @@ fn height_envelope() -> (f32, f32) {
 /// shoulders about 2.7% where the two composites move them 13% and 20% at their
 /// own ±1 — a correction that can be seen and cannot take over.
 ///
-/// The WILDCARD tail is deliberately not scaled: one seed in thirty still draws
-/// uniformly over the whole exploration envelope, so an extreme offset stays
-/// reachable by a roll. Rarely being a caricature is the envelope's own
-/// decision and this does not revisit it.
+/// The WILDCARD tail is not scaled by it: one seed in thirty draws uniformly as
+/// far as [`OFFSET_REACH`].
 ///
 /// Provenance: **judged by render**, on reroll contact sheets against the
 /// same seeds at full width.
 const OFFSET_SIGMA: f32 = 1.0 / 3.0;
+
+/// How far a rolled person's rarest offset goes, either way.
+const OFFSET_REACH: f32 = 1.4;
+
+/// The shortest and the tallest a rolled grown person is, in metres.
+const ROLLED_HEIGHT: (f32, f32) = (1.45, 2.08);
 
 /// How far each foot's level run turns away from the midline, in radians.
 ///
@@ -187,28 +191,17 @@ pub struct HumanoidParams {
     pub extremity_size: f32,
     /// How much chest there is, over what the composites already predict.
     ///
-    /// **An OFFSET on `torso::ChestTraits`, not a slider of its own** (#273).
-    /// The two-tier contract is that a quantity is `formula(composites)` and
-    /// then the per-region axis on top: the composite carries the intent, which
-    /// is what lets the formulas improve later without a stored avatar losing
-    /// what it meant, and this carries the choice a creator made that no
-    /// formula predicted. Zero is whatever `femininity`, `mass`, `body_fat` and
-    /// `age` came to on their own.
-    ///
-    /// **Not a route back to `build`.** Those went at #164/#169 because a
-    /// global build axis and a composite tier cannot both be the truth; this is
-    /// regional and signed about the formula's own answer, which is the shape
-    /// every axis on this struct has.
+    /// An offset, not a slider of its own (#273): zero is whatever
+    /// `femininity`, `mass`, `body_fat` and `age` came to, and this carries the
+    /// choice no formula predicted.
     #[serde(with = "super::scaled")]
     pub chest_volume: f32,
     /// How far that chest stands off the ribcage against how far it spreads
     /// across it, at a fixed volume.
     ///
-    /// **The shape axis rather than the size one**, and the separation is
-    /// [`Self::head_size`] and [`Self::face_length`]'s: two bodies can carry
-    /// the same amount of chest and differ entirely in whether it is a high
-    /// tight one or a broad soft one, and an axis that moved both together
-    /// could never say so. Negative spreads it and positive stands it off.
+    /// The shape axis rather than the size one, as [`Self::head_size`] and
+    /// [`Self::face_length`] are apart: negative spreads it and positive
+    /// stands it off.
     #[serde(with = "super::scaled")]
     pub chest_projection: f32,
     /// How high the chest sits, over what age and body fat predict.
@@ -218,32 +211,15 @@ pub struct HumanoidParams {
     /// composites' — this says what they got wrong about one body.
     #[serde(with = "super::scaled")]
     pub chest_lift: f32,
-    /// How far apart the pair sits, over the azimuth the trunk's own constant
-    /// names.
-    ///
-    /// **The gap MakeHuman fills with `breast-dist` and Second Life with
-    /// Cleavage** (#289), and until now it was a hard constant — the one
-    /// quantity on the chest a creator could not say anything about. Negative
-    /// is close-set and positive wide. It is an AZIMUTH about the trunk's own
-    /// axis rather than a lateral offset, which `torso::SPACING` records as a
-    /// refutation rather than a preference: written lateral, the delivered
-    /// separation depended on how far the chest stood off.
+    /// How far apart the pair sits (#289): negative is close-set and positive
+    /// wide.
     #[serde(with = "super::scaled")]
     pub chest_spacing: f32,
     /// Where the volume sits between the upper pole and the lower one, over
     /// what the shape derives.
     ///
-    /// **MakeHuman's `breast-volume-vert`**, and a direct offset on
-    /// `torso::POLES` per the two-tier contract: the derivation carries life's
-    /// preferred 45:55 and this carries the choice no formula predicted.
-    /// Positive is a fuller lower pole and negative an evenly divided one, at
-    /// a fixed volume and a fixed projection — a lobe's crest is its
-    /// coefficient whatever its span is.
-    ///
-    /// **Not a second ptosis axis.** Age descends the peak toward a fold that
-    /// holds still, which is what the Regnault grades measure; this moves the
-    /// split and the fold under it together, because that fold is seated as a
-    /// share of the lower pole's own span.
+    /// Positive is a fuller lower pole and negative an evenly divided one, at a
+    /// fixed volume and a fixed projection.
     #[serde(with = "super::scaled")]
     pub chest_fullness: f32,
 }
@@ -360,15 +336,6 @@ impl BodyPlan for HumanoidParams {
                 .with_offset(d.neck_offset)
                 .in_zone(Zone::Neck),
         );
-        // And the same node before the body's fat grew it, which the build
-        // lays the face's refinement out against (#544). See
-        // `Skeleton::neck_before_fat`.
-        skeleton.neck_before_fat = d.neck_before_fat.map(|(radius, offset)| {
-            let mut lean = skeleton.nodes[neck as usize];
-            lean.radius = radius;
-            lean.offset = offset;
-            lean
-        });
         // A skull takes two nodes. One leaf gives a capped tube whose dome
         // collapses under subdivision, leaving a flat-topped stub with the head
         // joint sitting at the very top of the body — which is exactly what a
@@ -387,8 +354,7 @@ impl BodyPlan for HumanoidParams {
                 .in_zone(Zone::Head),
         );
         // The jaw: a hinge and a bone in the rig, no geometry in the cage
-        // (#134). See [`JAW_PIVOT`] for why it cannot be a socket and
-        // `face::skull` for where the mandible's mass actually comes from. The
+        // (#134): the measured figure brings the jaw's own surface. The
         // pivot hangs off the head so the whole jaw turns with a head turn; the
         // tip hangs off the pivot so rotating the PIVOT is what opens the
         // mouth, about the same centre a nod uses — which is what a jaw does.
@@ -400,7 +366,7 @@ impl BodyPlan for HumanoidParams {
         );
         // The tip's height is a share of the head's reach BELOW ITS JOINT, not
         // of its radius: that span is what `face_length` stretches, and the chin
-        // rides it. See [`JAW_TIP`] for the three measurements.
+        // rides it.
         skeleton.extend_from(
             jaw_pivot,
             Node::new(d.jaw_tip_at, d.jaw_tip_r)
@@ -408,14 +374,8 @@ impl BodyPlan for HumanoidParams {
                 .in_zone(Zone::Head),
         );
         // The brows and the mouth corners: one marker per side of each,
-        // rig-only like the jaw's pair, each a LEAF hanging straight off the
-        // head — which is also how `skin::bind` tells the families apart with
-        // no names to read: the jaw is the marker chain (a marker whose parent
-        // is a marker), a lone marker leaf ABOVE the head joint is a brow and
-        // one BELOW it is a mouth corner, and the side each drives is the sign
-        // of its `x`. See [`super::derive::humanoid::BROW_JOINT`] and
-        // [`super::derive::humanoid::CORNER_JOINT`] for why each sits on the
-        // skull's axis rather than on the feature it drives.
+        // rig-only like the jaw's pair, each a leaf hanging straight off the
+        // head.
         for (at, radius) in [(d.brow_at, d.brow_r), (d.corner_at, d.corner_r)] {
             for side in [1.0f32, -1.0] {
                 skeleton.extend_from(
@@ -659,7 +619,11 @@ impl BodyPlan for HumanoidParams {
         // Stream names are unchanged, so axis independence holds on every
         // stored seed; the DISTRIBUTION change is what `GENERATOR_VERSION` 3
         // is for.
-        let signed = signed_envelope();
+        //
+        // The rare wide draw reaches `OFFSET_REACH` and not the envelope: a
+        // rolled person is somebody good to look at, and what lies further out
+        // is what the sliders are for (#571, owner call).
+        let signed = (-OFFSET_REACH, OFFSET_REACH);
         let offset = |axis: &str, sigma: f32| rolls.shape(axis, 0.0, sigma * OFFSET_SIGMA, signed);
         match category {
             Category::Stature => {
@@ -682,7 +646,7 @@ impl BodyPlan for HumanoidParams {
                 let f = composites.femininity;
                 let stature = between(f, STATURE_MEANS.0, STATURE_MEANS.1);
                 let sigma = between(f.clamp(-1.0, 1.0), STATURE_SIGMA.0, STATURE_SIGMA.1);
-                self.height = rolls.shape("humanoid.height", stature, sigma, height_envelope());
+                self.height = rolls.shape("humanoid.height", stature, sigma, ROLLED_HEIGHT);
             }
             Category::Build => {
                 // **Build rather than Frame, and the choice is a promise to a
@@ -733,7 +697,11 @@ impl BodyPlan for HumanoidParams {
             }
             // Nothing on the body plan is a colour, a hair, an age or a
             // garment.
-            Category::Colouring | Category::Hair | Category::Age | Category::Outfit => {}
+            Category::Colouring
+            | Category::Hair
+            | Category::Age
+            | Category::Outfit
+            | Category::Extras => {}
         }
     }
 
@@ -805,8 +773,8 @@ impl BodyPlan for HumanoidParams {
     fn decode_pre_distribution(bytes: &mut &[u8]) -> Result<Self, PlanDecodeError> {
         // Version 8: today's layout without `chestSpacing` and `chestFullness`
         // on the end. A code minted before them described a chest sitting where
-        // `torso::SPACING` put it, split the way `torso::POLES` derived — which
-        // IS the neutral offset, exactly as a pre-chest code means the chest
+        // the build put it, split the way the build derived - which IS the
+        // neutral offset, exactly as a pre-chest code means the chest
         // its composites came to.
         let mut params = Self {
             height: take_length(bytes)?,

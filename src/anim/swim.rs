@@ -415,7 +415,11 @@ fn stroke(rig: &Rig, pose: &mut Pose, cycle: f32, effort: f32) {
             } else {
                 rest
             };
-            let turn = arm_turn(phase, effort, canonical);
+            let mut turn = arm_turn(phase, effort, canonical);
+            // A person treading sculls below the shoulders, not level with them.
+            if rig.build.is_some() {
+                turn = Rot::x(0.62 * (1.0 - effort)) * turn;
+            }
 
             // The elbow folds on the recovery and carries a standing bend while
             // the body is treading. `-sin` is negative over the propulsive half
@@ -451,6 +455,13 @@ fn stroke(rig: &Rig, pose: &mut Pose, cycle: f32, effort: f32) {
 
             pose.rotations[shoulder] *= if right { mirrored(turn) } else { turn };
             pose.rotations[elbow] *= if right { mirrored(fold) } else { fold };
+            // A person's shoulder goes with the arm, their skin is spared the
+            // whole turn the loop makes, and their hand is a flat blade.
+            if rig.build.is_some() {
+                super::hands::lift(rig, pose, limb);
+                super::hands::settle(rig, pose, limb, false);
+                super::hands::open(rig, pose, limb, 0.6);
+            }
         }
     }
 }
@@ -465,6 +476,15 @@ fn kick(rig: &Rig, pose: &mut Pose, cycle: f32, effort: f32) {
         let phase = cycle * KICKS_PER_ARM * TAU + if limb == Limb::HindLeft { 0.0 } else { PI };
         let swing = TREAD_KICK * (1.0 - effort) + FLUTTER * effort;
         pose.rotations[hip] *= Rot::x(swing * phase.det_sin());
+        // And treads with the knees apart and drawn up a little before them.
+        if rig.build.is_some() {
+            let side = if limb == Limb::HindLeft { 1.0 } else { -1.0 };
+            let still = 1.0 - effort;
+            pose.rotations[hip] = Rot::z(side * 0.20 * still)
+                * Rot::x(-0.42 * still)
+                * pose.rotations[hip]
+                * Rot::y(side * 0.25 * still);
+        }
 
         // **The knee trails the hip**, which is the whole look of a flutter: the
         // thigh leads, the shin follows a beat behind, and the foot finishes the

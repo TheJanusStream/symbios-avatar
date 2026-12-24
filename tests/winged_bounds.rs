@@ -105,7 +105,6 @@ pub fn lowest_toe(avatar: &Avatar, pose: &Pose) -> f32 {
     let posed = pose.forward(rig);
     avatar
         .parts
-        .extremities
         .feet
         .iter()
         .flat_map(|part| {

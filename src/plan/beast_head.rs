@@ -1,9 +1,8 @@
 //! The head a beast's plan declares (#367): a frame and a smooth union of
 //! analytic parts, which the build shapes the head's surface onto.
 //!
-//! A human skull is shaped by profiles measured off life and applied to the
-//! built head (`face::skull`). A beast's cannot be: there is no measured
-//! mannequin of a dog, a cat or a horse to take profiles from, and the three
+//! A person's head is measured off life. A beast's cannot be: there is no measured
+//! mannequin of a dog, a cat or a horse to take one from, and the three
 //! are not one shape at three scales. What they share is a construction - the
 //! one a head is drawn with: a braincase, a muzzle set into it at the stop,
 //! the upper lip's lobes either side of the nose, a lower jaw under it and the

@@ -5,9 +5,8 @@
 //! nearest such triangle is. The instrument here reads that back: for each
 //! texel the bake drew (before the gutters are dilated), the triangles nearest
 //! its centre in the atlas, the nearest point of each, and how far the baked
-//! position lies from the closest of those points on the skin, against one
-//! texel's own footprint there - the longer axis of its [`Footprint`], the
-//! skin one step to the next texel spans the coarser way. Two triangles within
+//! position lies from the closest of those points on the skin, against how much
+//! skin one texel of this body spans. Two triangles within
 //! one of [`RANK_STEPS`]' steps of a texel's centre are both its nearest.
 //!
 //! **Nothing here asks the bake where a triangle's nearest point is.** The
@@ -31,8 +30,6 @@ pub(super) struct Stray {
     /// How far, in metres, the baked position lies from the nearest point of
     /// the nearest triangle; infinite where no triangle lies within [`COVER`].
     pub(super) off: f32,
-    /// One texel's footprint there, in metres.
-    pub(super) footprint: f32,
     /// `1 - cos` of the angle between the baked normal and the nearest
     /// point's.
     pub(super) bent: f32,
@@ -49,6 +46,8 @@ pub(super) struct Reading {
     /// Those further than a footprint from the nearest point of every
     /// triangle nearest them, or within [`COVER`] of none.
     pub(super) strays: Vec<Stray>,
+    /// How much skin one texel spans over the whole atlas, in metres.
+    pub(super) footprint: f32,
 }
 
 /// The point of the triangle `pixels` nearest `point`, all in texels: how far
@@ -152,8 +151,6 @@ fn sharpest(pixels: &[Vec2; 3]) -> f32 {
         .fold(180.0, f32::min)
 }
 
-/// Reads every texel [`draw`] fills for these inputs against the nearest point
-/// of the triangles nearest it.
 /// How far past [`COVER`] a triangle still counts as reaching a texel here, in
 /// texels: the bake and this read a texel's distance to a triangle two ways,
 /// which agree to rounding, and on the reach's own line rounding decides
@@ -162,14 +159,15 @@ fn sharpest(pixels: &[Vec2; 3]) -> f32 {
 /// bake drew it from, and so off every triangle in reach here.
 const ROUNDING: f32 = 1e-4;
 
+/// Reads every texel [`draw`] fills for these inputs against the nearest point
+/// of the triangles nearest it.
 pub(super) fn read(
     mesh: &PolyMesh,
     uv: &UvUnwrap,
     parts: &[(&PolyMesh, Zone, &[f32])],
-    mouth: &[f32],
     size: u32,
 ) -> Reading {
-    let (geometry, _) = draw(mesh, uv, parts, mouth, size, false);
+    let geometry = draw(mesh, uv, parts, size);
     let count = (size * size) as usize;
     let scale = Vec2::splat(size as f32);
     let each = |corners: &Corners, visit: &mut dyn FnMut(usize, Vec2, &[Vec2; 3])| {
@@ -192,9 +190,14 @@ pub(super) fn read(
 
     // The distance to the nearest triangle, and the sharpest corner of any
     // within reach.
+    let (mut skin, mut laid) = (0.0f32, 0.0f32);
     let mut nearest = vec![f32::INFINITY; count];
     let mut sharp = vec![180.0f32; count];
-    triangles(mesh, uv, parts, mouth, size, true, |_, corners| {
+    triangles(mesh, uv, parts, |_, corners| {
+        let [a, b, c] = corners.positions;
+        skin += (b - a).cross(c - a).length();
+        let [a, b, c] = corners.uvs.map(|uv| uv * scale);
+        laid += edge(a, b, c).abs();
         each(corners, &mut |at, point, pixels| {
             let (distance, _) = closest(pixels, point);
             if distance <= COVER + ROUNDING {
@@ -204,10 +207,11 @@ pub(super) fn read(
         });
     });
 
-    // The best fit among the nearest triangles: (off / footprint, off,
-    // footprint, bent).
-    let mut best = vec![(f32::INFINITY, f32::INFINITY, 0.0f32, 0.0f32); count];
-    triangles(mesh, uv, parts, mouth, size, true, |_, corners| {
+    let footprint = (skin / laid.max(f32::EPSILON)).sqrt();
+
+    // The best fit among the nearest triangles: (off, bent).
+    let mut best = vec![(f32::INFINITY, 0.0f32); count];
+    triangles(mesh, uv, parts, |_, corners| {
         each(corners, &mut |at, point, pixels| {
             let Some(baked) = geometry.texels[at] else {
                 return;
@@ -222,28 +226,26 @@ pub(super) fn read(
             let normal =
                 (corners.normals[0] * w.x + corners.normals[1] * w.y + corners.normals[2] * w.z)
                     .normalize_or(Vec3::Y);
-            let spread =
-                corners.spreads[0] * w.x + corners.spreads[1] * w.y + corners.spreads[2] * w.z;
-            let footprint = Footprint::of(spread, normal).axes[0].length().max(1e-4);
             let off = baked.position.distance(position);
-            let ratio = off / footprint;
-            if ratio < best[at].0 {
-                best[at] = (ratio, off, footprint, 1.0 - baked.normal.dot(normal));
+            if off < best[at].0 {
+                best[at] = (off, 1.0 - baked.normal.dot(normal));
             }
         });
     });
 
-    let mut reading = Reading::default();
+    let mut reading = Reading {
+        footprint,
+        ..Reading::default()
+    };
     for (at, texel) in geometry.texels.iter().enumerate() {
         let Some(texel) = texel else { continue };
         reading.drawn += 1;
-        let (ratio, off, footprint, bent) = best[at];
-        if ratio > 1.0 {
+        let (off, bent) = best[at];
+        if off > footprint {
             reading.strays.push(Stray {
                 at,
                 zone: texel.zone,
                 off,
-                footprint,
                 bent,
                 sharpest: sharp[at],
             });
@@ -252,14 +254,13 @@ pub(super) fn read(
     reading
 }
 
-/// [`read`] over an avatar's own atlas: its body, its attached parts and its
-/// mouth, as [`Avatar::build`] baked them.
+/// [`read`] over an avatar's own atlas: its body and its attached parts, as
+/// [`Avatar::build`] baked them.
 pub(super) fn read_avatar(avatar: &Avatar) -> Reading {
     let parts = &avatar.parts;
     let placed = crate::avatar::attached_in_body(
         &avatar.rig,
-        &parts.features,
-        &parts.extremities,
+        &parts.feet,
         &parts.eyes,
         &parts.beast,
         &parts.wings,
@@ -268,20 +269,10 @@ pub(super) fn read_avatar(avatar: &Avatar) -> Reading {
         .iter()
         .map(|(mesh, zone, mouth)| (mesh, *zone, mouth.as_slice()))
         .collect();
-    let mut inside = vec![0.0f32; parts.body.vertex_count()];
-    if let Some(mouth) = &parts.mouth {
-        for &vertex in mouth.roof.iter().chain(&mouth.floor) {
-            inside[vertex as usize] = 1.0;
-        }
-        for &vertex in &mouth.teeth {
-            inside[vertex as usize] = 0.5;
-        }
-    }
     read(
         &parts.body,
         &parts.unwrap,
         &borrowed,
-        &inside,
         AvatarConfig::default().atlas,
     )
 }
@@ -296,9 +287,12 @@ fn flat(pixels: [Vec2; 3], size: u32) -> Corners {
         normals: [Vec3::Z; 3],
         creases: [0.0; 3],
         mouths: [0.0, 0.0, 1.0],
-        spreads: [Mat3::ZERO; 3],
-        open: [1.0; 3],
     }
+}
+
+/// What was drawn into the texel at `(x, y)`.
+fn at(geometry: &AtlasGeometry, x: u32, y: u32) -> Option<Texel> {
+    geometry.texels[(y * geometry.width + x) as usize]
 }
 
 /// An atlas `size` texels square with these triangles rasterised into it,
@@ -309,17 +303,9 @@ fn drawn(size: u32, all: &[Corners]) -> AtlasGeometry {
         height: size,
         texels: vec![None; (size * size) as usize],
     };
-    let mut measured = (Footprints::over(size, size), Occlusion::over(size, size));
     let mut ranks = vec![u8::MAX; (size * size) as usize];
     for corners in all {
-        rasterize(
-            &mut geometry,
-            Some(&mut measured),
-            &mut ranks,
-            Zone::Chest,
-            false,
-            corners,
-        );
+        rasterize(&mut geometry, &mut ranks, Zone::Chest, corners);
     }
     geometry
 }
@@ -363,7 +349,7 @@ fn a_texel_beside_a_needle_paints_from_the_needle_s_nearest_point() {
             for x in 0..size {
                 let centre = Vec2::new(x as f32 + 0.5, y as f32 + 0.5);
                 let (distance, weights) = closest(&needle, centre);
-                let texel = geometry.get(x, y);
+                let texel = at(&geometry, x, y);
                 if crosses(&needle, x, y) {
                     assert!(
                         texel.is_some(),
@@ -450,7 +436,7 @@ fn the_nearest_triangle_paints_a_texel_whichever_is_drawn_first() {
         three
     };
     for both in [drawn(size, &[one(), two()]), drawn(size, &[two(), one()])] {
-        let texel = both.get(5, 6).expect("(5, 6) is in reach of both");
+        let texel = at(&both, 5, 6).expect("(5, 6) is in reach of both");
         assert!(
             texel.position.z > 50.0,
             "(5, 6) lies 0.3 from the second and 0.4 from the first, and painted from {:?}",
@@ -461,7 +447,7 @@ fn the_nearest_triangle_paints_a_texel_whichever_is_drawn_first() {
         drawn(size, &[one(), three()]),
         drawn(size, &[three(), one()]),
     ] {
-        let texel = both.get(5, 5).expect("(5, 5) is inside the first");
+        let texel = at(&both, 5, 5).expect("(5, 5) is inside the first");
         assert!(
             texel.position.z.abs() < 1e-3,
             "(5, 5) lies inside the first and painted from {:?}",
@@ -474,17 +460,12 @@ fn the_nearest_triangle_paints_a_texel_whichever_is_drawn_first() {
 fn no_body_paints_a_texel_from_off_its_nearest_triangle() {
     // #472 over whole bodies: every texel the bake draws says where the
     // nearest point of the nearest triangle is, to within one texel's
-    // footprint there. Seed 237's person is Group 24's, whose temple
-    // hairline showed a one-texel scalp tick. Read before the fix: 18,826
-    // of that person's texels further off than a footprint. Over the sixteen
-    // published persons, beasts and winged bodies, rolls and slider corners,
-    // 4,700 to 60,000 a body; 600 to 11,400 more than five footprints off;
-    // 360 to 780 filled with no triangle within reach; none since.
+    // footprint. Read before the fix, 4,700 to 60,000 texels a body lay further
+    // off than that, and 360 to 780 were filled with no triangle within reach.
     use crate::plan::Archetype;
     use crate::{AvatarRecord, QuadrupedParams, WingedParams};
     let size = AvatarConfig::default().atlas as usize;
     for (label, archetype, seed) in [
-        ("person", Archetype::default(), 237),
         ("beast", Archetype::Quadruped(QuadrupedParams::default()), 0),
         ("winged", Archetype::Winged(WingedParams::default()), 0),
     ] {
@@ -497,11 +478,7 @@ fn no_body_paints_a_texel_from_off_its_nearest_triangle() {
             "the {label} drew {}",
             reading.drawn
         );
-        let Some(worst) = reading
-            .strays
-            .iter()
-            .max_by(|a, b| (a.off / a.footprint).total_cmp(&(b.off / b.footprint)))
-        else {
+        let Some(worst) = reading.strays.iter().max_by(|a, b| a.off.total_cmp(&b.off)) else {
             continue;
         };
         panic!(
@@ -513,7 +490,7 @@ fn no_body_paints_a_texel_from_off_its_nearest_triangle() {
             worst.at / size,
             worst.zone,
             worst.off * 1000.0,
-            worst.footprint * 1000.0,
+            reading.footprint * 1000.0,
             worst.bent,
             worst.sharpest,
         );

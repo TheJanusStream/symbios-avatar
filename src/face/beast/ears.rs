@@ -1,8 +1,7 @@
 //! A beast's ears (#367): cards of leather with a cup in them, standing off
 //! the braincase where the head's plan seats them.
 //!
-//! **A part, not more of the head's surface**, for the reason a person's ear
-//! is one (`face::features`): an ear stands off the side of the skull with a
+//! **A part, not more of the head's surface**: an ear stands off the side of the skull with a
 //! hollow in it, which no displacement of the skull's surface can make. And a
 //! card that hung off the cage as nodes would meet the mesher's socket wall
 //! beside the head's rings, which is why a person's jaw is a marker

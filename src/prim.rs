@@ -197,27 +197,11 @@ fn ringed(
     mesh
 }
 
-/// A closed shell cut from a sphere, capping the `+Y` pole.
+/// A closed shell cut from a sphere round the `+Y` pole, its rim free to move:
+/// one polar angle per segment.
 ///
-/// `half_angle` is how far down from the pole the cap reaches, in radians;
 /// `thickness` is how far its inner surface sits below the outer one. The result
 /// is a solid: outer surface, inner surface, and a rim joining them.
-///
-/// A circular rim, which is the one thing a cap cannot help being — see
-/// [`margin_shell`], which is this with the rim allowed to move.
-#[must_use]
-pub fn cap_shell(
-    radius: f32,
-    thickness: f32,
-    half_angle: f32,
-    rings: usize,
-    segments: usize,
-) -> PolyMesh {
-    let segments = segments.max(3);
-    margin_shell(radius, thickness, &vec![half_angle; segments], rings)
-}
-
-/// The same shell with its rim free to move: one polar angle per segment.
 ///
 /// **Because two circles cannot meet at two points.** An eyelid is a cap whose
 /// rim has to run from one canthus round to the other and back, meeting its
@@ -536,19 +520,8 @@ mod tests {
     }
 
     #[test]
-    fn a_cap_shell_is_a_solid() {
-        let mesh = cap_shell(0.5, 0.03, 1.2, 4, 12);
-        assert!(mesh.is_closed_manifold(), "{:?}", mesh.manifold_report());
-        // It occupies the top of the sphere only.
-        let (lo, hi) = mesh.bounds();
-        assert!(hi.y > 0.4, "the cap should reach the pole");
-        assert!(lo.y > -0.2, "and should not wrap round the bottom");
-    }
-
-    #[test]
     fn a_margin_shell_takes_its_rim_from_the_angles_it_is_given() {
-        // The property [`cap_shell`] cannot have: a rim that is somewhere else
-        // at every azimuth. Two shells like this can meet at two points, which
+        // A rim that is somewhere else at every azimuth. Two shells like this can meet at two points, which
         // is what an eyelid needs and what two circles cannot do (#81).
         let segments = 16;
         let rim: Vec<f32> = (0..segments)
@@ -572,12 +545,6 @@ mod tests {
                 "segment {segment} sits at {polar:.4} rad against the {want:.4} it was given"
             );
         }
-
-        // And a constant rim is exactly a cap, so the two cannot drift apart.
-        let capped = cap_shell(0.5, 0.03, 1.2, 4, 16);
-        let flat = margin_shell(0.5, 0.03, &[1.2; 16], 4);
-        assert_eq!(capped.positions, flat.positions);
-        assert_eq!(capped.faces, flat.faces);
     }
 
     #[test]
@@ -643,7 +610,7 @@ mod tests {
     fn every_primitive_comes_out_mapped() {
         let shapes = [
             ("sphere", sphere(0.5, 8, 12)),
-            ("cap_shell", cap_shell(0.5, 0.03, 1.2, 4, 12)),
+            ("margin_shell", margin_shell(0.5, 0.03, &[1.2; 12], 4)),
             (
                 "sweep",
                 tube(

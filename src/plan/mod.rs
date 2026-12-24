@@ -128,7 +128,7 @@ pub use quadruped::{Family, Feet, Nose, Pupil, QuadrupedParams};
 pub use winged::{WingedFamily, WingedParams};
 pub use winged_foot::{Toes, WingedFoot};
 pub(crate) use winged_fur::WingedMarks;
-pub use zone::{Limb, ZONE_COUNT, Zone, ZoneSet};
+pub use zone::{Limb, Zone};
 
 /// Smallest and largest biped stature accepted, in metres.
 #[must_use]
@@ -234,14 +234,19 @@ pub enum Category {
     /// Its own bit, and the plainest case of the rule this enum is drawn by: an
     /// outfit is the thing on a body most often kept while the body under it
     /// is re-rolled, and the thing most often re-rolled on a body somebody has
-    /// finished (#358). Last in the list, so every bit before it keeps its
-    /// place in a stored lock set.
+    /// finished (#358).
     Outfit,
+    /// What nobody is born with: horns, wings, scales, glowing eyes.
+    ///
+    /// Its own bit, because a creator who has given somebody wings keeps them
+    /// whatever else is rolled, and most rolls carry none (#573). Last in the
+    /// list, so every bit before it keeps its place in a stored lock set.
+    Extras,
 }
 
 impl Category {
     /// Every category, in creator-panel order.
-    pub const ALL: [Category; 9] = [
+    pub const ALL: [Category; 10] = [
         Category::Stature,
         Category::Build,
         Category::Frame,
@@ -251,6 +256,7 @@ impl Category {
         Category::Hair,
         Category::Age,
         Category::Outfit,
+        Category::Extras,
     ];
 
     /// The bit this category occupies in a lock set.
@@ -427,6 +433,13 @@ impl Rolls {
         };
         bell(&mut stream, centre, sigma, range)
     }
+}
+
+/// How far `at` has come from `from` to `to`, `0` to `1`, without a corner at
+/// either end.
+pub(crate) fn ramp(from: f32, to: f32, at: f32) -> f32 {
+    let along = ((at - from) / (to - from)).clamp(0.0, 1.0);
+    along * along * (3.0 - 2.0 * along)
 }
 
 /// The Gaussian [`Rolls::shape`] and [`Rolls::bimodal`] draw their bulk from:
@@ -1171,6 +1184,28 @@ pub(crate) mod scaled {
         ) -> Result<Option<[f32; 3]>, D::Error> {
             let raw = Option::<[i64; 3]>::deserialize(deserializer)?;
             Ok(raw.map(|parts| parts.map(super::unscale)))
+        }
+    }
+
+    /// The same for an axis that may not be there.
+    pub mod chosen_one {
+        use serde::{Deserialize, Deserializer, Serialize, Serializer};
+
+        /// Writes the axis, if there is one, as [`super::serialize`] does.
+        // serde's `with` hands a field by reference, whatever its size.
+        #[allow(clippy::ref_option)]
+        pub fn serialize<S: Serializer>(
+            value: &Option<f32>,
+            serializer: S,
+        ) -> Result<S::Ok, S::Error> {
+            value.map(super::scale).serialize(serializer)
+        }
+
+        /// Reads it back, wide for [`super::deserialize`]'s reason.
+        pub fn deserialize<'de, D: Deserializer<'de>>(
+            deserializer: D,
+        ) -> Result<Option<f32>, D::Error> {
+            Ok(Option::<i64>::deserialize(deserializer)?.map(super::unscale))
         }
     }
 

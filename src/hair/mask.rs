@@ -1,9 +1,7 @@
 //! The strand mask: the one small image every hair card cuts its lock out of.
 //!
-//! **A card is a rectangle, and the picket fence was its end** (#340). Every
-//! fringe, bob hem, beard rim and sideburn read as a row of full-width card tips,
-//! and staggering and tapering the geometry made the sawtooth ragged rather than
-//! gone. Cards are what low-poly hair is everywhere, and everywhere the answer is
+//! **A card is a rectangle, and the picket fence was its end** (#340): a row of cards
+//! reads as a row of full-width tips, however the geometry is staggered. Cards are what low-poly hair is everywhere, and everywhere the answer is
 //! the same: keep the card a rectangle and cut a lock out of it with an alpha
 //! mask - one whose end frays into strands of different lengths, each coming to
 //! a point, so no card ever stops on a straight line.
@@ -122,7 +120,12 @@ pub struct StrandMask {
     pub side: u32,
     /// How many locks it carries side by side.
     pub lanes: u32,
-    /// RGBA8, row by row from the root to the tip. RGB is white everywhere.
+    /// How many mip levels `rgba` holds, each half the side of the one before.
+    /// The cards' mask has the one: a coarser one would eat the locks it cuts.
+    pub mip_level_count: u32,
+    /// RGBA8, level by level, row by row from the root to the tip. RGB is white
+    /// everywhere on the mask cards are cut by, and hairs on a person's
+    /// ([`Avatar::strand_mask`](crate::Avatar::strand_mask)).
     pub rgba: Vec<u8>,
 }
 
@@ -206,6 +209,7 @@ fn paint() -> StrandMask {
     StrandMask {
         side: SIDE,
         lanes: LANES,
+        mip_level_count: 1,
         rgba,
     }
 }
@@ -299,7 +303,7 @@ fn overlap(from: f32, to: f32, at: f32) -> f32 {
 }
 
 /// An integer hash of a few words: the same bits on every target.
-fn hash(words: &[u32]) -> u32 {
+pub(crate) fn hash(words: &[u32]) -> u32 {
     let mut hash = 0x9E37_79B9u32;
     for word in words {
         hash ^= *word;
@@ -312,12 +316,12 @@ fn hash(words: &[u32]) -> u32 {
 }
 
 /// A hash as a number in `0..1`, exactly.
-fn unit(hash: u32) -> f32 {
+pub(crate) fn unit(hash: u32) -> f32 {
     (hash >> 8) as f32 / (1u32 << 24) as f32
 }
 
 /// Hermite smoothstep over `0..1`, clamped: exact arithmetic only.
-fn smooth(x: f32) -> f32 {
+pub(crate) fn smooth(x: f32) -> f32 {
     let x = x.clamp(0.0, 1.0);
     x * x * (3.0 - 2.0 * x)
 }

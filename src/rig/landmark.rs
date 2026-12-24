@@ -124,7 +124,12 @@ impl Landmarks {
             anchors.insert(
                 Landmark::EyeLine,
                 Anchor {
-                    position: joint.position + axis * (joint.radius * 0.25),
+                    // A person's own eyes, where the body was built from a
+                    // figure; the plan's place for them on anybody else.
+                    position: joint.position
+                        + rig
+                            .build
+                            .map_or(axis * (joint.radius * 0.25), |build| build.eyes),
                     direction: FORWARD,
                     radius: joint.radius,
                 },

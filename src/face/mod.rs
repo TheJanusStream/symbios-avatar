@@ -1,69 +1,34 @@
-//! A body's face.
+//! A body's face: what a record says of one, and what moves in it.
 //!
-//! The head arrives from the body plan as a smooth egg; everything a face is
-//! made of happens here, in stages that measure the built surface rather than
-//! trust the plan:
+//! - [`eye`] is the pair of eyes and their lids; [`Blink`] and [`Saccades`]
+//!   decide when the lids and the globes move.
+//! - [`expression`], [`viseme`] and [`Talk`] move the brows, the jaw and the
+//!   mouth's corners, as poses rather than geometry.
+//! - [`beast`] shapes a beast's or a bird's head onto the one its plan declares
+//!   (#367), with its ears, its jaw and what it wears.
 //!
-//! - [`skull`] refines the front of the head ([`refine_face`]) and maps it onto
-//!   a skull — jaw, chin, cheekbones, occiput ([`shape_skull`]) — driven by
-//!   [`HeadTraits`] resolved from the record.
-//! - [`relief`] carves the features — nose, brows, lips — as displacements of
-//!   the head's own surface ([`carve_face`]), so a face has no seams.
-//! - [`mouth`] splits the skin along the parting line and sews a cavity in
-//!   behind it, so the jaw can open.
-//! - [`neck`] refines, fairs and narrows the column under the skull it carries.
-//! - [`features`] builds the one thing that cannot be a displacement: the ears,
-//!   conformed to the measured surface.
-//! - [`eye`] seats the globes against that surface, with the lids as four rig
-//!   joints; [`Blink`] and [`Talk`] decide when the lids and the jaw move, and
-//!   both write poses rather than geometry.
-//! - [`canon`] is the ruler the rest are authored against — measured landmark
-//!   spans rather than plan numbers.
-//!
-//! A beast's head takes none of that: [`beast`] shapes it onto the head its
-//! plan declares (#367).
+//! A person's face itself comes from the measured figure (`human::shape`), asked
+//! for through [`FaceParams`].
 
 pub mod beast;
 pub mod blink;
-pub mod canon;
-mod curve;
 pub mod expression;
 pub mod eye;
-pub mod features;
-pub(crate) mod guides;
-pub mod mouth;
-pub mod neck;
-pub mod relief;
+mod params;
 pub mod saccade;
-pub mod skull;
 pub mod talk;
 pub mod viseme;
 
 pub use blink::Blink;
-pub use canon::Canon;
 pub use expression::Expression;
 pub use eye::{Aperture, Eye, EyeParams, Eyes};
-pub use features::{FaceParams, Features};
-pub use mouth::Mouth;
-pub use neck::{
-    fair as fair_neck, landmarks as shape_landmarks, larynx as raise_larynx, refine as refine_neck,
-    shape as shape_neck, trapezius as fill_trapezius,
-};
-pub use relief::carve as carve_face;
+pub use params::{FaceParams, LIKENESS_RANGE, STYLE_RANGE};
 pub use saccade::{SaccadeConfig, Saccaded, Saccades};
-pub(crate) use skull::refine_face_against;
-pub use skull::{
-    HeadTraits, Skull, band_at, refine_face, shape as shape_skull, shape_chin_pad, shape_submental,
-};
 pub use talk::{Talk, TalkConfig};
 pub use viseme::Viseme;
 
 /// Smoothstep, clamped, for fading a field in and out without leaving a crease
 /// where it starts or ends.
-///
-/// Shared by [`skull`] and [`relief`] rather than written twice: both fade terms
-/// against a normalised distance, and two copies of one curve is two things to
-/// keep in step for no gain.
 pub(crate) fn smooth(at: f32) -> f32 {
     let at = at.clamp(0.0, 1.0);
     at * at * (3.0 - 2.0 * at)

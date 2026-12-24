@@ -1219,7 +1219,7 @@ pub fn crouch_for(rig: &Rig, gait: &Gait, stride: &Stride) -> f32 {
             // contact with no home is one `step` would skip, and skipping it
             // here is what keeps the planning figure and the frame agreeing.
             let home = home_of(rig, limb)?;
-            let lead = stride_lead(rig, limb, gait);
+            let lead = stride_lead(rig, limb, gait, stride);
             // Both ends of the stride, since a contact may start forward of its
             // hip and only the further extreme matters.
             [0.5f32, -0.5]
@@ -1287,7 +1287,7 @@ pub fn crouch_at(rig: &Rig, gait: &Gait, stride: &Stride, cycle: f32) -> f32 {
             // function of where that contact rests, so on a turn the two legs
             // ask for different sinks and the body owes the deeper one.
             let home = home_of(rig, limb)?;
-            let lead = stride_lead(rig, limb, gait);
+            let lead = stride_lead(rig, limb, gait, stride);
             sink_needed(
                 rig,
                 limb,
@@ -1506,7 +1506,7 @@ fn split_of(home: Vec3, stride: &Stride) -> Vec3 {
 /// run's heel kicking up toward the glutes just after toe-off; the knee
 /// flexion the run reads by arrives through the leg's own solve reaching for
 /// that foot (#331, playbook §2.6).
-fn swing_rise(stride: &Stride, t: f32) -> f32 {
+pub(super) fn swing_rise(stride: &Stride, t: f32) -> f32 {
     let height = stride.lift * (1.0 + stride.tuck * TUCK_RAISE);
     let skew = 1.0 - stride.tuck * TUCK_SKEW;
     height * (t.clamp(0.0, 1.0).det_powf(skew) * std::f32::consts::PI).det_sin()
@@ -1657,6 +1657,13 @@ pub struct Steps {
     /// that moved the leg in between owns it now (#262's rule, applied at the
     /// tail).
     pub placed: Vec<(Limb, Vec3)>,
+    /// How much further down than its stride a person rides because they have
+    /// just come down out of the air, in metres. Nothing on any other body.
+    pub landed: f32,
+    /// On a person, what is still to be let go of the way each swinging
+    /// contact was held off its stride's own answer when it lifted, from its
+    /// rest contact. The body rises by it as the foot comes through.
+    pub trailing: Vec<(Limb, Vec3)>,
 }
 
 impl Steps {
@@ -1771,7 +1778,7 @@ where
             // plant. Phase-stable by construction; see [`footing_doubt`].
             // And on four legs the stride walks forward under the hip
             // (#370): see [`stride_lead`].
-            let lead = stride_lead(rig, limb, gait);
+            let lead = stride_lead(rig, limb, gait, stride);
             let stride = &super::quadruped::limb_stride(limb, gait, stride);
             let doubt = if gait.duty >= 1.0 {
                 0.0
@@ -1850,6 +1857,15 @@ where
     // instrument following the crouch sees the terms of the fold and a test
     // asking where the gait sent a foot asks this rather than re-deriving a
     // path the gait no longer walks.
+    if rig.build.is_some() {
+        steps.trailing = goals
+            .iter()
+            .filter_map(|&(limb, phase, ..)| match phase {
+                Phase::Swing(t) => Some((limb, anchored(limb)? * (1.0 - smoothstep(t)))),
+                Phase::Stance(_) => None,
+            })
+            .collect();
+    }
     steps.asked = goals
         .iter()
         .filter_map(|&(limb, phase, offset, _, doubt)| {
@@ -1869,7 +1885,7 @@ where
                 // expressed from the rest contact like every offset here.
                 let home = home_of(rig, limb)?;
                 let widen = Vec3::X * (home.x * SPREAD_ON_DOUBT * doubt);
-                let lead = stride_lead(rig, limb, gait);
+                let lead = stride_lead(rig, limb, gait, stride);
                 let mut level = led(
                     contact_offset(led(home + widen, lead), stride, phase) + widen,
                     lead,
@@ -2185,7 +2201,17 @@ impl Walk {
         F: Fn(Vec3) -> Option<Ground>,
     {
         let mut steps = step_anchored(rig, pose, gait, stride, self.cycle, &ground, anchors);
-        if self.posture {
+        if self.posture && rig.build.is_some() {
+            super::person::stride(
+                rig,
+                pose,
+                gait,
+                stride,
+                &mut steps,
+                self.cycle,
+                self.head_level,
+            );
+        } else if self.posture {
             swing_arms(rig, pose, gait, stride, self.cycle);
             lean_with(rig, pose, gait, stride, self.head_level);
             super::quadruped::carry(rig, pose, gait, &mut steps, self.cycle, self.head_level);
@@ -2235,6 +2261,15 @@ impl Walk {
         F: Fn(Vec3) -> Option<Ground>,
     {
         let mut walked = Walked::default();
+        // A person's feet roll over their own heels and balls, and the body
+        // comes down no further than that needs: see [`super::person`]. Not
+        // where something laid over the stride has moved a leg.
+        if self.footing.is_some() && super::person::owns(rig, pose, gait, steps, Self::SWING_KEPT) {
+            walked.footing = Some(super::person::tread(
+                rig, pose, gait, stride, steps, self.cycle, &ground,
+            ));
+            return walked;
+        }
         let stance = &steps.stance;
         // Which swinging legs are still the gait's own (see the re-aim below),
         // for the beast's fold at the end of this.
@@ -3011,8 +3046,7 @@ pub fn foot_pitch(phase: Phase) -> f32 {
 /// part that is changes with the sign of the pitch.
 ///
 /// Neither end is written down here. Every plan in this crate builds its bodies
-/// standing on `y = 0` — it is what [`crate::extremity::Extremities::build`]
-/// takes a ground plane for — so each of the foot's own joints stands over a
+/// standing on `y = 0`, so each of the foot's own joints stands over a
 /// sole point at rest height zero, and that is a sole this module can read
 /// without a mesh. Roll that set of points by the pitch, and the one that ends
 /// up lowest is the one bearing weight; translate the foot so that point does
@@ -3269,7 +3303,10 @@ const ARM_SWING: f32 = 0.46;
 /// is only the rest of the way to a hanging arm, not the whole of it. Measured
 /// from a T-pose the same drop needs roughly twice the rotation, and a shoulder
 /// turned that far bulges however it is skinned.
-const ARM_DROP: f32 = 0.66;
+///
+/// What a rig nobody measured carries as [`Rig::arm_drop`], which is what a pose
+/// reads.
+pub(crate) const ARM_DROP: f32 = 0.66;
 
 /// How far the shoulders twist against the hips, in radians.
 ///
@@ -3377,6 +3414,10 @@ pub fn hang_arms(rig: &Rig, pose: &mut Pose) {
     if !pose.fits(rig) || !rig.anatomy.hands {
         return;
     }
+    if rig.build.is_some() {
+        super::person::hang(rig, pose);
+        return;
+    }
     let carries = rig.ground_contacts();
     for limb in [Limb::ForeLeft, Limb::ForeRight] {
         if carries.contains(&limb) {
@@ -3386,8 +3427,8 @@ pub fn hang_arms(rig: &Rig, pose: &mut Pose) {
             continue;
         };
         let side = rig.joints[shoulder].position.x.signum();
-        pose.rotations[shoulder] *= Rot::z(-ARM_DROP * side);
-        let fold = Rot::z(ARM_DROP * side) * Vec3::X;
+        pose.rotations[shoulder] *= Rot::z(-rig.arm_drop * side);
+        let fold = Rot::z(rig.arm_drop * side) * Vec3::X;
         pose.rotations[elbow] *= Rot::axis_angle(fold, -ELBOW_REST);
     }
 }
@@ -3479,7 +3520,7 @@ pub fn swing_arms(rig: &Rig, pose: &mut Pose, gait: &Gait, stride: &Stride, cycl
         // The pump: a running arm swings harder from the shoulder as well as
         // folding, though most of what reads as pumping is the fold below.
         let swing = ARM_SWING * (1.0 + RUN_PUMP * run);
-        pose.rotations[shoulder] *= Rot::x(-swing * drive) * Rot::z(-ARM_DROP * side);
+        pose.rotations[shoulder] *= Rot::x(-swing * drive) * Rot::z(-rig.arm_drop * side);
 
         // **The elbow folds forward, about X, and the same way on both arms.**
         // This used to turn about Y with a `side` factor, and both halves of
@@ -3501,7 +3542,7 @@ pub fn swing_arms(rig: &Rig, pose: &mut Pose, gait: &Gait, stride: &Stride, cycl
         // drop in the axis puts the fold back on world X, where a fold ahead of
         // a hanging arm is a bend and nothing else, and the constants deliver
         // the degrees they are written in.
-        let fold = Rot::z(ARM_DROP * side) * Vec3::X;
+        let fold = Rot::z(rig.arm_drop * side) * Vec3::X;
         // The elbow's resting bend slides from a walk's to a run's on the same
         // duty axis as the swing above: at full run the arm carries about 75
         // degrees of standing fold and the swing tops it up toward the
@@ -3917,7 +3958,7 @@ pub fn path_ahead(rig: &Rig, gait: &Gait, stride: &Stride, cycles: f32) -> Vec3 
 /// exactly the disagreement this is built to make unrepresentable, and setting
 /// the cadence from the body's centre instead leaves the outside foot
 /// over-striding to keep up.
-fn bank_of(rig: &Rig, gait: &Gait, stride: &Stride) -> f32 {
+pub(super) fn bank_of(rig: &Rig, gait: &Gait, stride: &Stride) -> f32 {
     if stride.yaw == 0.0 || stride.length <= f32::EPSILON {
         return 0.0;
     }
@@ -4007,7 +4048,13 @@ pub(crate) fn home_of(rig: &Rig, limb: Limb) -> Option<Vec3> {
 ///
 /// Every reader of a contact's arc - the step, the crouch, the foothold ledger
 /// - moves it by this, so none of them disagrees about where a foot is going.
-pub(crate) fn stride_lead(rig: &Rig, limb: Limb, gait: &Gait) -> Option<Vec3> {
+///
+/// **And a person's feet land nearly under the body** ([`super::person::narrowed`]):
+/// theirs is a lead to the side, in from where each foot stands.
+pub(crate) fn stride_lead(rig: &Rig, limb: Limb, gait: &Gait, stride: &Stride) -> Option<Vec3> {
+    if rig.build.is_some() {
+        return super::person::narrowed(rig, limb, gait, stride);
+    }
     if gait.limbs.len() != 4 || gait.duty >= 1.0 || super::winged::crawls(rig) {
         return None;
     }

@@ -8,12 +8,8 @@
 //! *demo skeleton* is a test case for the mesher, so only its cage and its
 //! subdivided surface are audited. A *record* is an avatar, so it goes through
 //! [`symbios_avatar::Avatar`] — the same call a renderer makes — and what is
-//! reported is what a consumer actually receives.
-//!
-//! That split is the point. This file used to carry its own copy of the
-//! record-to-renderable recipe, which had already drifted from the render
-//! example's copy: it dressed a quadruped in hair and two garments, because the
-//! rule about which bodies wear clothes lived in the other file.
+//! reported is what a consumer actually receives. A beast's cage is audited as
+//! well; a person has none, their body being the measured figure's.
 //!
 //! ```text
 //! cargo run --example dump                 # demo skeletons and default records
@@ -71,7 +67,9 @@ fn main() {
                 record.reroll(seed);
                 let name = format!("{label}_{seed}");
                 println!("{name:<16} {}", record.share_code());
-                failures += mesh_report(&out, &name, &record.skeleton());
+                if matches!(record.archetype, Archetype::Quadruped(_)) {
+                    failures += mesh_report(&out, &name, &record.skeleton());
+                }
                 failures += avatar_report(&out, &name, &record);
             }
         }
@@ -101,7 +99,9 @@ fn main() {
             if !wanted.is_empty() && !wanted.iter().any(|w| *w == name) {
                 continue;
             }
-            failures += mesh_report(&out, name, &record.skeleton());
+            if matches!(record.archetype, Archetype::Quadruped(_)) {
+                failures += mesh_report(&out, name, &record.skeleton());
+            }
             failures += avatar_report(&out, name, &record);
         }
     }
@@ -115,8 +115,7 @@ fn main() {
 
 /// Audits the mesher on one skeleton. Returns 1 on failure.
 ///
-/// The cage as built, and the surface as a consumer actually gets it —
-/// subdivided and with the skull shaped, which no capsule graph can express.
+/// The cage as built, and the subdivided surface.
 fn mesh_report(dir: &std::path::Path, name: &str, skeleton: &Skeleton) -> usize {
     let cage = match build_cage(skeleton, &CageConfig::default()) {
         Ok(cage) => cage,
@@ -129,7 +128,6 @@ fn mesh_report(dir: &std::path::Path, name: &str, skeleton: &Skeleton) -> usize 
         skeleton,
         &CageConfig::default(),
         symbios_avatar::BODY_SUBDIVISIONS,
-        &Default::default(),
     )
     .unwrap_or_default();
 
@@ -179,21 +177,22 @@ fn avatar_report(dir: &std::path::Path, name: &str, record: &AvatarRecord) -> us
     }
     write(dir, name, "whole", &whole);
 
-    // The unwrap, and the atlas painted into it. A skull that measures wrong
-    // puts every attached part somewhere wrong and nothing downstream says so,
-    // so the measured figures are printed beside the planned ones.
+    // The unwrap, which only a built body has: a person's is the measured
+    // figure's own. And the atlas painted into it.
     let parts = &avatar.parts;
-    let used: f32 = parts.unwrap.charts.iter().map(|c| c.rect.area()).sum();
-    println!(
-        "{name:<16} {:<7} {:>6} charts  {:>6} split verts  {:.0}% atlas used",
-        "unwrap",
-        parts.unwrap.charts.len(),
-        parts.unwrap.vertex_count() - parts.body.vertex_count(),
-        used * 100.0,
-    );
-    let path = dir.join(format!("{name}_unwrapped.obj"));
-    if let Err(error) = std::fs::write(&path, parts.unwrap.to_obj(&parts.body)) {
-        eprintln!("cannot write {}: {error}", path.display());
+    if !parts.unwrap.charts.is_empty() {
+        let used: f32 = parts.unwrap.charts.iter().map(|c| c.rect.area()).sum();
+        println!(
+            "{name:<16} {:<7} {:>6} charts  {:>6} split verts  {:.0}% atlas used",
+            "unwrap",
+            parts.unwrap.charts.len(),
+            parts.unwrap.vertex_count() - parts.body.vertex_count(),
+            used * 100.0,
+        );
+        let path = dir.join(format!("{name}_unwrapped.obj"));
+        if let Err(error) = std::fs::write(&path, parts.unwrap.to_obj(&parts.body)) {
+            eprintln!("cannot write {}: {error}", path.display());
+        }
     }
     for (suffix, pixels) in [
         ("albedo", &avatar.skin.albedo),
@@ -214,63 +213,6 @@ fn avatar_report(dir: &std::path::Path, name: &str, record: &AvatarRecord) -> us
         println!(
             "{name:<16} {:<7} radius {:.4}m  pivot {:?}",
             "eyes", eyes.left.radius, eyes.left.pivot,
-        );
-    }
-    if let Some(hair) = &parts.hair {
-        println!(
-            "{name:<16} {:<7} {:>4} clumps in {} regions, {:>6} triangles  skull {:.3}m measured \
-             vs {:.3}m planned",
-            "hair",
-            hair.clumps(),
-            hair.grown.len(),
-            hair.tris(),
-            parts.surface.widest(hair.head),
-            avatar.rig.joints[hair.head].radius,
-        );
-        for grown in &hair.grown {
-            println!(
-                "{:<16} {:<7} {:>4} clumps, {:>6} triangles",
-                "",
-                grown.follicle.name(),
-                grown.clumps,
-                grown.tris
-            );
-        }
-    }
-    // Cuts follow the body's zones, so a hem goes where the zone ends rather
-    // than where its name suggests — worth printing, because that is how two of
-    // the cut names turned out to be describing somewhere else entirely.
-    for garment in &parts.outfit.garments {
-        let (lo, hi) = garment.mesh.bounds();
-        println!(
-            "{name:<16} {:<7} {:>6} verts  spans y {:.3}..{:.3}  reaches x {:.3}",
-            "worn",
-            garment.vertex_count(),
-            lo.y,
-            hi.y,
-            hi.x,
-        );
-    }
-    // Sizing a part off the planned radius rather than the measured one is the
-    // mistake this crate keeps making, so both are printed side by side.
-    //
-    // Labelled by which list the part came out of, not by which end of the body
-    // its limb is on: a quadruped's front legs end in feet, and reading
-    // `is_fore` reported four hands on something with none.
-    let attached = parts
-        .extremities
-        .hands
-        .iter()
-        .map(|part| ("hand", part))
-        .chain(parts.extremities.feet.iter().map(|part| ("foot", part)));
-    for (label, part) in attached {
-        println!(
-            "{name:<16} {label:<7} {:>6} verts  {:?} reach {:.3}m  girth {:.4}m measured vs {:.4}m planned",
-            part.mesh.vertex_count(),
-            part.limb,
-            part.reach,
-            parts.surface.radius(part.joint, 0.0),
-            avatar.rig.joints[part.joint].radius,
         );
     }
     0

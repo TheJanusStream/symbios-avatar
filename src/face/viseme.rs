@@ -35,7 +35,7 @@ use glam::Quat;
 
 use crate::anim::Pose;
 use crate::rig::Rig;
-use crate::rig::skin::{jaw_pivot, mouth_corners};
+use crate::rig::skin::{jaw_pivot, turn_corners};
 
 /// Degrees of corner spread at `spread = 1.0`, and of narrowing at `-1.0`.
 ///
@@ -155,11 +155,7 @@ impl Viseme {
         {
             *rotation = Quat::from_rotation_x(parting * open);
         }
-        for (corner, sign, _) in mouth_corners(rig) {
-            if let Some(rotation) = pose.rotations.get_mut(corner) {
-                *rotation = Quat::from_rotation_z(sign * (spread * SPREAD_GAIN).to_radians());
-            }
-        }
+        turn_corners(rig, pose, spread * SPREAD_GAIN);
     }
 }
 
@@ -169,9 +165,9 @@ mod tests {
 
     #[test]
     fn a_viseme_owns_the_mouth_and_only_the_mouth() {
-        // #218's P4: the vocabulary is a pose layer over exactly three
-        // joints — the jaw's pivot and the two corners. A viseme that moved
-        // a brow would be speech raising eyebrows on every syllable.
+        // #218's P4: the vocabulary is a pose layer over the jaw's pivot, the
+        // two corners and the lower lip's own two. A viseme that moved a brow
+        // would be speech raising eyebrows on every syllable.
         let record = crate::AvatarRecord::new("Spoken", crate::Archetype::default());
         let avatar = crate::Avatar::build_for_shape(&record).expect("a biped builds");
         let rig = &avatar.rig;
@@ -185,6 +181,11 @@ mod tests {
         let mut expected: Vec<usize> = crate::rig::skin::mouth_corners(rig)
             .into_iter()
             .map(|(joint, _, _)| joint)
+            .chain(
+                crate::rig::skin::jaw_corners(rig)
+                    .into_iter()
+                    .map(|(joint, _)| joint),
+            )
             .chain(crate::rig::skin::jaw_pivot(rig))
             .collect();
         expected.sort_unstable();

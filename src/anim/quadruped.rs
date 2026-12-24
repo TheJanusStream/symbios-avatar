@@ -816,7 +816,7 @@ pub(super) fn depth_rising(
         let (Some(home), offset) = (home_of(rig, limb), gait.offsets[index]) else {
             continue;
         };
-        let lead = stride_lead(rig, limb, gait);
+        let lead = stride_lead(rig, limb, gait, stride);
         for share in [0.0f32, 0.25, 0.5, 0.75, 1.0] {
             let reached = led(
                 contact_offset(led(home, lead), stride, Phase::Stance(share)),

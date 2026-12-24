@@ -57,12 +57,9 @@ pub struct Node {
     ///
     /// **The joint stays where it is and the SURFACE moves, which is the whole
     /// point of it being here rather than on [`Node::position`]**. A
-    /// node's position is a joint: bones meet there, the rig rotates about it,
-    /// and `face::skull` and `hair::follicle` measure the head in radii about it.
-    /// Moving a node to put mass somewhere therefore moves the axis everything
-    /// else is measured from — leaning the neck node back does exactly that,
-    /// which is why the neck's lean is bounded at a third of a radius by
-    /// what it does to the head's own floor rather than by anatomy.
+    /// node's position is a joint: bones meet there, and the rig rotates about
+    /// it. Moving a node to put mass somewhere therefore moves the axis
+    /// everything else is measured from.
     ///
     /// This moves only the ring that is swept. A section offset back by `d` with
     /// its depth raised by the same `d` reaches `d` further behind the joint and
@@ -97,10 +94,8 @@ pub struct Node {
     ///
     /// A marker is the honest answer for anatomy that is not a limb: a mandible
     /// is a mass fused to the skull with its own hinge. The mass stays the
-    /// surface's business (`face::skull`'s submental construction); the HINGE is
-    /// the marker — `anim` gets a real pivot and a real bone, and skinning binds
-    /// surface to it by the ordinary falloff, without asking the hull for a
-    /// socket it cannot give.
+    /// surface's business; the HINGE is the marker, so `anim` gets a real pivot
+    /// and a real bone without asking the hull for a socket it cannot give.
     ///
     /// **And for the bones a limb carries inside the body** (#374): a beast's
     /// shoulder blade, shoulder joint and hip joint lie inside its trunk, and
@@ -300,7 +295,7 @@ pub struct Skeleton {
     pub anatomy: Anatomy,
     /// The head a beast's plan declares (#367), which the build shapes the
     /// head's surface onto and seats the eyes against; `None` on every other
-    /// body, a person's head being shaped by `face::skull` instead.
+    /// body: a person's head is the measured figure's own.
     ///
     /// Defaulted at the field, for [`Self::anatomy`]'s reason.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -311,25 +306,6 @@ pub struct Skeleton {
     /// Defaulted at the field, for [`Self::anatomy`]'s reason.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub beast_feet: Option<BeastFeet>,
-    /// The neck's node as it stood before the body's fat grew it (#544): on
-    /// a person whose neck the fat grew, the neck node with the radius and the
-    /// offset its plan draws without the fat's share; `None` on every other
-    /// body.
-    ///
-    /// **Read by the face's refinement, and nothing else.** The cage's lowest
-    /// head rows are subdivided out of the head's rings and the neck's
-    /// together, so a fatter neck spreads them out round the jaw and fewer of
-    /// the face's cells fall inside the bands
-    /// [`refine_face`](crate::face::refine_face) splits, the finest of them
-    /// under the chin. The build therefore chooses the cells to split as they
-    /// stand on a cage with this node in the neck's place, and builds every
-    /// surface on the grown neck.
-    ///
-    /// Defaulted at the field, for [`Self::anatomy`]'s reason: a skeleton
-    /// written before this existed refines its face as every build before it
-    /// did.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub neck_before_fat: Option<Node>,
 }
 
 impl Skeleton {

@@ -104,8 +104,8 @@ pub enum Paint<'a> {
         /// measured from these very UVs, so the map's axis convention is
         /// honoured by construction rather than by a handedness guess.
         normals: Option<&'a [u8]>,
-        /// Pixels per side.
-        side: u32,
+        /// Pixels across and down: a cloth atlas is wider than it is tall.
+        size: [u32; 2],
     },
 }
 
@@ -399,10 +399,10 @@ impl GBuffer {
             Paint::Atlas {
                 uvs,
                 normals: Some(map),
-                side,
+                size,
                 ..
             } => tangent_frame(world, tri.map(|at| uvs[at as usize]))
-                .map(|frame| (frame, *map, *side)),
+                .map(|frame| (frame, *map, *size)),
             _ => None,
         };
 
@@ -456,7 +456,7 @@ impl GBuffer {
                         uvs,
                         pixels,
                         orm,
-                        side,
+                        size,
                         ..
                     } => {
                         let uv = tri
@@ -470,8 +470,8 @@ impl GBuffer {
                         // decode - only the albedo goes through `to_linear`
                         // below.
                         (
-                            sample(uv, pixels, *side),
-                            orm.map(|orm| sample(uv, orm, *side)),
+                            sample(uv, pixels, *size),
+                            orm.map(|orm| sample(uv, orm, *size)),
                             Some(uv),
                         )
                     }
@@ -510,10 +510,10 @@ impl GBuffer {
                     })
                     .normalize_or(Vec3::Y);
                 self.normal[pixel] = match (&relief, uv) {
-                    (Some(((tangent, bitangent), map, side)), Some(uv)) => {
+                    (Some(((tangent, bitangent), map, size)), Some(uv)) => {
                         // Linear bytes to a signed vector; the Z stays along
                         // the smooth normal, so a flat texel changes nothing.
-                        let n = sample(uv, map, *side) * 2.0 - Vec3::ONE;
+                        let n = sample(uv, map, *size) * 2.0 - Vec3::ONE;
                         (*tangent * n.x + *bitangent * n.y + smooth * n.z).normalize_or(smooth)
                     }
                     _ => smooth,
@@ -759,10 +759,10 @@ fn tangent_frame(points: [Vec3; 3], uvs: [Vec2; 3]) -> Option<(Vec3, Vec3)> {
 }
 
 /// Reads one texel.
-fn sample(uv: Vec2, pixels: &[u8], side: u32) -> Vec3 {
-    let x = ((uv.x * side as f32) as u32).min(side.saturating_sub(1));
-    let y = ((uv.y * side as f32) as u32).min(side.saturating_sub(1));
-    let at = ((y * side + x) * 4) as usize;
+fn sample(uv: Vec2, pixels: &[u8], [wide, tall]: [u32; 2]) -> Vec3 {
+    let x = ((uv.x * wide as f32) as u32).min(wide.saturating_sub(1));
+    let y = ((uv.y * tall as f32) as u32).min(tall.saturating_sub(1));
+    let at = ((y * wide + x) * 4) as usize;
     if at + 2 >= pixels.len() {
         return Vec3::splat(0.5);
     }

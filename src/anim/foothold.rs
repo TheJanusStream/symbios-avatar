@@ -56,8 +56,10 @@
 //! body that is a pop (#437) - a held chassis left a bat's wrist 98 mm from
 //! its swing, its wing arm's reach being long - so there the gap is carried
 //! into the swing, which sets off from where the foot stood and lets the gap
-//! go by its landing (`gait::seated_offset`); a person and a beast let go at
-//! once, as they always have.
+//! go by its landing (`gait::seated_offset`). So is a person's built from a
+//! measured figure, whose holds are wider and whose hips ride as low as a foot
+//! held behind them asks: let go at once, they sprang up 50 mm in a frame when
+//! a run had slowed to a walk. A beast lets go at once, as it always has.
 //!
 //! # Warps
 //!
@@ -92,7 +94,7 @@ pub struct Footholds {
     /// The facing the holds were last served under, or `None` before the first
     /// frame — kept so a body that turns carries its holds round with it.
     facing: Option<f32>,
-    /// On a winged body, how far each contact's hold stood from the stride's
+    /// On a winged body or a person, how far each contact's hold stood from the stride's
     /// own answer the last frame it was down: the gap its swing sets off
     /// from and lets go of (#437).
     ///
@@ -104,8 +106,8 @@ pub struct Footholds {
     /// its wing arm's, jumped 98 mm in one frame at every rate and its arm
     /// 115 mm, its hind feet 65. Carried, the swing sets off from where the
     /// foot stood, seated on the ground there, and lands where the stride puts
-    /// it (`gait::seated_offset`). Winged bodies only, for now: a person or a
-    /// beast lets go at once, as it always has.
+    /// it (`gait::seated_offset`). Winged bodies and people built from a
+    /// measured figure; a beast lets go at once, as it always has.
     carried: Vec<(Limb, Vec3)>,
 }
 
@@ -153,6 +155,15 @@ const HOLD_ALONG: f32 = 0.15;
 /// stand at most a quarter of the stance's width out of line: 25.8 mm through
 /// the same quarter turn on that body.
 const HOLD_ACROSS: f32 = 0.5;
+
+/// [`HOLD_ALONG`] and [`HOLD_ACROSS`] for a person built from a measured
+/// figure. Wider, because their stride also carries the body ahead of its feet
+/// and brings those in toward the midline, each by how fast and which way it
+/// goes (`person::narrowed`): a change of pace or of heading moves the stride's
+/// answer by that much more, and a planted foot is not to follow it. Such a
+/// body is let down only as far as its legs need, so a foot held further off
+/// does not sink it as it would sink a planned one.
+const PERSON_HOLDS: (f32, f32) = (0.3, 1.5);
 
 /// An angle folded into `(-PI, PI]`, so a turn is carried the short way round.
 fn wrapped(angle: f32) -> f32 {
@@ -268,8 +279,9 @@ impl Footholds {
             .unwrap_or(Vec3::Z);
         let across = Vec3::new(along.z, 0.0, -along.x);
 
-        // A winged body carries a hold's gap into its swing (#437).
-        let carries = rig.wings.is_some();
+        // A winged body carries a hold's gap into its swing (#437), and so
+        // does a person.
+        let carries = rig.wings.is_some() || rig.build.is_some();
         let mut anchors: Vec<(Limb, Vec3)> = Vec::new();
         for (index, &limb) in gait.limbs.iter().enumerate() {
             let Some(home) = home_of(rig, limb) else {
@@ -311,7 +323,7 @@ impl Footholds {
             // What the stride would derive this frame — the plant when a foot
             // has just gone down, and the yardstick for a hold that has
             // stopped making sense.
-            let lead = stride_lead(rig, limb, gait);
+            let lead = stride_lead(rig, limb, gait, stride);
             let derived = led(contact_offset(led(home, lead), stride, phase), lead);
             let derived = Vec3::new(derived.x, 0.0, derived.z);
             let reach = rig.limb_reach(limb).unwrap_or(f32::INFINITY);
@@ -335,8 +347,13 @@ impl Footholds {
                         // allows and nothing pops. The world point moves with
                         // it, so the next frame holds from where it gave.
                         let (way, side) = (gap.dot(along), gap.dot(across));
-                        let bound_along = reach * HOLD_ALONG;
-                        let bound_across = home.x.abs() * HOLD_ACROSS;
+                        let (hold_along, hold_across) = if rig.build.is_some() {
+                            PERSON_HOLDS
+                        } else {
+                            (HOLD_ALONG, HOLD_ACROSS)
+                        };
+                        let bound_along = reach * hold_along;
+                        let bound_across = home.x.abs() * hold_across;
                         let kept = (
                             way.clamp(-bound_along, bound_along),
                             side.clamp(-bound_across, bound_across),

@@ -6,15 +6,14 @@
 //! same body with painted-on eyes reads as a mannequin. So this is geometry with
 //! a rotation on it, not a texture.
 //!
-//! Lids are **spherical shells that rotate**, upper and lower, meeting at the
-//! eye's equator when shut. A face rig would deform eyelid geometry that is part
-//! of the head, but a head here is a smooth blob with no eyelid to deform —
-//! and a shell that rotates is both honest about that and convincing, because
-//! that is very nearly what a real lid does.
+//! A person's lids are the skin of their own figure, held by the lid joints
+//! ([`Eyes::rig`]). A beast's are **spherical shells that rotate**, upper and
+//! lower, meeting at the eye's equator when shut: its head has no eyelid to
+//! deform, and a shell that rotates is very nearly what a real lid does.
 //!
-//! Everything is built in **head-local space**. A renderer parents the parts to
-//! the head joint, which follows the body for free; nothing here needs skinning.
+//! Everything is built in **head-local space**.
 
+use crate::det::DetMath;
 use glam::{Mat4, Quat, Vec3};
 use serde::{Deserialize, Serialize};
 
@@ -22,7 +21,6 @@ use crate::mesh::PolyMesh;
 use crate::prim;
 use crate::rig::{Rig, Role, landmark};
 
-use super::canon::Canon;
 use crate::plan::{BeastHead, Pupil};
 
 /// How a body's eyes are shaped and set.
@@ -31,11 +29,8 @@ use crate::plan::{BeastHead, Pupil};
 pub struct EyeParams {
     /// Eye size, `0` small and `1` large.
     ///
-    /// **Not a fraction of the head's radius**, which is what it used to be and
-    /// what put a globe 1.9 to 2.2 times life on every body: an eyeball is the
-    /// one facial dimension that does not scale with the face around it. This
-    /// stretches a near-constant anatomical globe by about a sixth either way,
-    /// which is as far as a stylised eye can go before it stops being one.
+    /// **Not a fraction of the head's size**: it stretches the globe the figure
+    /// or the family's head carries, by about a sixth either way.
     #[serde(with = "crate::plan::scaled")]
     pub size: f32,
     /// How far apart the eyes are set, `-1` close and `+1` wide.
@@ -47,6 +42,9 @@ pub struct EyeParams {
     /// How far open the lids rest, `0` shut and `1` wide.
     #[serde(with = "crate::plan::scaled")]
     pub aperture: f32,
+    /// How the eyes slant: above zero the outer corner is the higher.
+    #[serde(with = "crate::plan::scaled")]
+    pub tilt: f32,
     /// The iris beside the pupil, in sRGB.
     ///
     /// Two colours with a gradient between them, the way hair fades from roots
@@ -68,14 +66,12 @@ pub struct EyeParams {
 
 impl Default for EyeParams {
     fn default() -> Self {
-        // The colours are the constants `iris_of` carried before the record
-        // did (#229): a default body — and every record written before the
-        // fields existed — renders the same iris to the last bit.
         Self {
             size: 0.5,
             spacing: 0.0,
             depth: 0.0,
             aperture: 0.8,
+            tilt: 0.0,
             inner: [0.24, 0.38, 0.46],
             outer: [0.24, 0.38, 0.46],
             ring: [0.1, 0.15, 0.19],
@@ -95,6 +91,7 @@ impl EyeParams {
         self.aperture = sanitize_axis(self.aperture, 0.8, explore_range(0.8, (0.0, 1.0)));
         self.spacing = sanitize_axis(self.spacing, 0.0, explore_range(0.0, (-1.0, 1.0)));
         self.depth = sanitize_axis(self.depth, 0.0, explore_range(0.0, (-1.0, 1.0)));
+        self.tilt = sanitize_axis(self.tilt, 0.0, explore_range(0.0, (-1.0, 1.0)));
         for colour in [&mut self.inner, &mut self.outer, &mut self.ring] {
             for channel in colour.iter_mut() {
                 // The guard precedes the clamp (#55): `clamp` hands NaN back.
@@ -151,9 +148,7 @@ pub struct Eye {
     pub pivot: Vec3,
     /// The joint the upper lid rotates on, once [`Eyes::rig`] has run.
     ///
-    /// `None` on an eye that has been built and not yet rigged, which is every
-    /// eye for the moment between [`Eyes::build`] and the rig being handed the
-    /// pair. A creature's head has no eyes at all and never reaches either.
+    /// `None` on an eye that has been built and not yet rigged.
     pub upper_joint: Option<usize>,
     /// The joint the lower lid rotates on. See [`Eye::upper_joint`].
     pub lower_joint: Option<usize>,
@@ -198,6 +193,15 @@ pub struct Eye {
     /// narrow iris, or a beast's.
     #[cfg_attr(feature = "serde-avatar", serde(default))]
     pub iris: Iris,
+    /// How far the upper and the lower lid turn to shut, in radians: a
+    /// person's lids are measured, a beast's the shells'.
+    #[cfg_attr(feature = "serde-avatar", serde(default = "shell_swing"))]
+    pub swing: [f32; 2],
+}
+
+#[cfg(feature = "serde-avatar")]
+fn shell_swing() -> [f32; 2] {
+    Eye::SHELL_SWING
 }
 
 impl Eye {
@@ -209,6 +213,8 @@ impl Eye {
     const UPPER_SWING: f32 = 1.45;
     /// How far the lower lid swings.
     const LOWER_SWING: f32 = 0.45;
+    /// Both, for an eye whose lids are the shells built here.
+    const SHELL_SWING: [f32; 2] = [Self::UPPER_SWING, Self::LOWER_SWING];
     /// How far past rest a lid may be WIDENED, as negative closure.
     ///
     /// The owner-side bound on [`super::Expression`]'s lids channel: the
@@ -233,11 +239,7 @@ impl Eye {
         // Positive about X carries the top of the eye forward over its front,
         // which is the direction an upper lid actually travels; the lower lid
         // starts underneath and so has to come the other way.
-        let swing = if upper {
-            Self::UPPER_SWING
-        } else {
-            -Self::LOWER_SWING
-        };
+        let swing = if upper { self.swing[0] } else { -self.swing[1] };
         let lid = Quat::from_rotation_x(swing * closure);
         // About the eye's own across, on an eye that rests turned (#367).
         if self.rest == Quat::IDENTITY {
@@ -276,21 +278,10 @@ impl Eye {
     /// measured from, since the eye's own parts are head-local and the body is
     /// not. Passing `None` measures what the LIDS alone leave bare, and `lids`
     /// turns them off in the same way — the three readings together are what
-    /// diagnose an aperture, because each names an owner:
-    ///
-    /// ```text
-    ///                    share   centre az   spans az     owner
-    ///   skin and lids    13.9%      +34.8    -23..+97
-    ///   skin alone       18.5%      +38.2    -23..+97     the medial edge
-    ///   lids alone       32.1%       +0.0   -180..+179    top and bottom
-    /// ```
-    ///
-    /// Those numbers are a worked defect, and reading them together says
-    /// what no single one of them does: the elevation is identical with and
-    /// without the skin, so the lids own it; the medial azimuth is identical
-    /// with and without the lids, so the skin owns it; and the lateral edge is
-    /// the same in all three, so **nothing owned it** and that eye was bare 97°
-    /// round the side of the head.
+    /// diagnose an aperture, because each names an owner: an edge that stays
+    /// where it is without the skin is the lids', one that stays without the
+    /// lids is the skin's. A person's lids are skin, so theirs answers `skin`
+    /// alone.
     ///
     /// Sampled on the globe's own surface and weighted by solid angle. It is not
     /// a cheap call — a containment test per sample per occluder — and nothing
@@ -371,11 +362,7 @@ impl Eye {
 /// What a viewer can see of one eye, measured on the globe's own surface.
 ///
 /// **The measurement the eye's whole shape turns on, and it lives here so that
-/// nothing has to keep its own copy.** `examples/headaudit` reports it and
-/// `the_eye_opens_on_the_gaze_rather_than_where_the_skin_falls_away` asserts on
-/// it; an instrument and the code it judges that carry two copies of the same
-/// angles drift — 30° apart, at the worst measured — and a tool with its own
-/// copy goes on printing fractions the canon has moved.
+/// nothing has to keep its own copy** and drift from it.
 ///
 /// Angles are about the **gaze**, not about the head: azimuth is the turn right
 /// of dead ahead and elevation the rise above it, both in radians, both measured
@@ -433,63 +420,6 @@ pub struct Eyes {
     pub range: Option<f32>,
 }
 
-/// The globe's radius on a body of reference stature, in metres.
-///
-/// A measured human eyeball is 24.2 mm across the transverse axis and 23.7 front
-/// to back, and it is the one facial dimension that holds still: no significant
-/// dependence on sex, on age past infancy, or on ethnicity. Uniformly scaling a
-/// head by 8% mis-sizes its eye by 2 mm, so an eyeball keyed to the head is
-/// wrong by construction rather than by tuning — the route by which a globe
-/// comes to be twice life size on every body built.
-/// Provenance: **looked up** — 24.2 mm transverse, 23.7 mm axial. No
-/// citation is attached and one should be: these are standard ocular
-/// dimensions, quoted here from general knowledge rather than from a named
-/// table. The invariance claim (no dependence on sex, age past infancy or
-/// ethnicity) is the load-bearing part and is the part most worth a source.
-const GLOBE: f32 = 0.0121;
-
-/// The measured height of the reference body's skin, in metres.
-///
-/// The stature the globe above belongs to, measured the way the globe is placed:
-/// off the body in hand. A 1.75 m adult's *skin* spans about 1.64 m — the crown
-/// of the head sits below the nominal stature — and across seventeen bodies that
-/// ratio holds to within 4%.
-/// Provenance: **derived**, and measured in-crate rather than looked up — it
-/// is this pipeline's own skin height for a 1.75 m body, checked across
-/// seventeen bodies. It is therefore a fact about the mesher, not about
-/// people, and it moves when the body plan does.
-const REFERENCE: f32 = 1.65;
-
-/// How much of a change in stature the globe follows.
-///
-/// Not none, because a small body's eye really is a little smaller, and not one,
-/// because it is nothing like proportional. A third takes a 1.25 m body to
-/// 11.2 mm and a 2.09 m body to 13.3 against life's 12.1 — a millimetre or two
-/// either way, which is what the anthropometry says the spread actually is.
-/// Provenance: **tuned by render**, bounded by looked-up spread — a third
-/// puts the extremes at 11.2 and 13.3 mm against life's 12.1.
-const STATURE_GAIN: f32 = 0.35;
-
-/// How far the globe's front pole stands proud of the skin at rest, in metres.
-///
-/// In life the corneal apex sits roughly level with the lids around it, so this
-/// is small on purpose. It is also the whole of what decides how much eye shows:
-/// the body is a closed surface with no opening cut for an eye, so the visible
-/// part of the globe is exactly the cap that clears the skin. Three millimetres
-/// on a 12.4 mm globe is a lens 16.2 mm wide.
-/// Provenance: **looked up, then tuned by render**. The looked-up part
-/// is that the corneal apex sits roughly level with the lids; 3 mm is what
-/// that came to on a 12.4 mm globe.
-const PROUD: f32 = 0.003;
-
-/// How far the depth axis moves that, in metres.
-///
-/// Kept inside `tests/parts.rs`'s 5 mm ceiling at both ends of the axis, so a
-/// sunken eye and a protruding one are both eyes that are seated.
-/// Provenance: **derived** from a test ceiling — `tests/parts.rs` allows
-/// 5 mm, and this is what keeps both ends of the axis inside it.
-const PROUD_RANGE: f32 = 0.0018;
-
 /// The turn from looking down `+Z` to looking along `gaze`, with the eye's
 /// across held level at rest (#367's critic).
 ///
@@ -510,80 +440,33 @@ fn level(gaze: Vec3) -> Quat {
 const BEAST_DEPTH: f32 = 0.25;
 
 impl Eyes {
-    /// Builds a pair of eyes, seated in a head that has already been built.
-    ///
-    /// `mesh` is the body **as it will be rendered** — carved, since that is the
-    /// surface the eye is seen against. The seat is found by bisecting that real
-    /// surface rather than by predicting it, and the alternatives were measured
-    /// and fail.
-    ///
-    /// Warping an interior point through [`super::skull::reshape`] scales `z`
-    /// by a single
-    /// factor with no dependence on `x`, so its answer is right on the midline
-    /// (98.5 predicted against 97.1 measured) and 26.3 mm too deep at the eye's
-    /// own column — a globe whose *centre* stands 6.8 mm outside the head, with
-    /// 41 to 69% of its surface in the air. Nor is [`super::skull::Skull::depth_across`]
-    /// the answer: measured against a bisection of
-    /// the same column it overstates by 2.0 to 6.0 mm across seventeen bodies,
-    /// which is most of a 5 mm budget. Bins are for profiles; a seat wants the
-    /// surface.
-    ///
-    /// Bisecting the real surface also works on a head this crate does not
-    /// shape: [`super::skull::shape`] bails for anything with more
-    /// than two feet, and a creature's eyes must not be placed by a human
-    /// skull's transform that was never applied to its head.
-    #[must_use]
-    pub fn build(rig: &Rig, mesh: &PolyMesh, canon: &Canon, params: &EyeParams) -> Self {
-        let centre = rig.joints[canon.head].position;
-        // The anatomical globe, CAPPED by the head that has to hold it (#160).
-        // An eyeball is the one facial dimension that does not scale with the
-        // face — which is anatomy on any head a person has, and a broken
-        // invariant on the exploration range's: at `headSize` −2.8 the head is
-        // a third of its neutral radius, the un-capped globe reaches 0.39 of
-        // it, and the iris runs into the skin of the nose on every rolled body
-        // that deep. The neutral proportion is 0.12 of the head's radius; the
-        // cap at 0.16 never binds inside the old ±1 range and holds an
-        // extreme-small head's eyes at eye-like proportion instead.
-        let radius = globe_radius(mesh, params).min(0.16 * rig.joints[canon.head].radius);
-        let proud = PROUD - PROUD_RANGE * params.depth.clamp(-1.0, 1.0);
-
-        // The eye's own column, not the midline: the face has curved away by
-        // several millimetres by the time it reaches a pupil, and that curve is
-        // exactly what the old prediction could not express.
-        //
-        // Falling back inward rather than outward, because a column that is not
-        // inside the body at all is a head narrower than its own canon — and the
-        // midline always is.
-        let far = {
-            let (lo, hi) = mesh.bounds();
-            (hi.z - lo.z).max(f32::EPSILON)
+    /// A person's eyes (`crate::human`): globes on pivots the figure carries,
+    /// relative to the `head` joint, behind lids that are the skin's own.
+    pub(crate) fn set(
+        head: usize,
+        pivots: [Vec3; 2],
+        radius: f32,
+        swing: [f32; 2],
+        params: &EyeParams,
+    ) -> Self {
+        let one = |side: f32, pivot: Vec3| Eye {
+            globe: globe(radius).transformed(Mat4::from_translation(pivot)),
+            upper_lid: PolyMesh::default(),
+            lower_lid: PolyMesh::default(),
+            pivot,
+            upper_joint: None,
+            lower_joint: None,
+            globe_joint: None,
+            radius,
+            side,
+            rest: Quat::IDENTITY,
+            iris: Iris::HUMAN,
+            swing,
         };
-        let level = centre.y + canon.level;
-        let skin = reach(
-            mesh,
-            Vec3::new(centre.x + canon.apart, level, centre.z),
-            far,
-        )
-        .or_else(|| reach(mesh, Vec3::new(centre.x, level, centre.z), far))
-        .or_else(|| reach(mesh, centre, far))
-        .unwrap_or(0.0);
-
-        // `canon.apart` is a half-separation, so the pivot as measured is the
-        // `+X` eye — the body's LEFT (#142). Both eyes are built from the one
-        // figure and differ only in the sign of `x`, which is also what `side`
-        // carries; nothing here is asymmetric but the name.
-        let pivot = Vec3::new(canon.apart, canon.level, skin - radius + proud);
         Self {
-            left: eye(1.0, pivot, Quat::IDENTITY, radius, params, &Iris::HUMAN),
-            right: eye(
-                -1.0,
-                Vec3::new(-pivot.x, pivot.y, pivot.z),
-                Quat::IDENTITY,
-                radius,
-                params,
-                &Iris::HUMAN,
-            ),
-            head: canon.head,
+            left: one(1.0, pivots[0]),
+            right: one(-1.0, pivots[1]),
+            head,
             params: *params,
             range: None,
         }
@@ -591,8 +474,7 @@ impl Eyes {
 
     /// Seats a beast's eyes where its plan declared them (#367).
     ///
-    /// **No canon is measured on a beast's head:** its eyes were placed with
-    /// its skull ([`BeastHead`]) rather than found on it, so this reads the
+    /// Its eyes were placed with its skull ([`BeastHead`]), so this reads the
     /// seat and turns it into the head joint's space. `head` is the joint
     /// the pair hangs from - the cranium's, which is the declared head's
     /// origin.
@@ -879,41 +761,6 @@ pub fn winged_range(bird: f32, disc: f32) -> f32 {
 /// their eyes, not where the eyes stop moving.
 pub const OCULAR_LIMIT: f32 = 0.52;
 
-/// How large this body's eyeball is, in metres.
-///
-/// Keyed to the body's own measured height and to nothing else on the head. See
-/// [`GLOBE`] for why that is the anatomy rather than a simplification.
-fn globe_radius(mesh: &PolyMesh, params: &EyeParams) -> f32 {
-    let (lo, hi) = mesh.bounds();
-    let stature = (hi.y - lo.y).max(f32::EPSILON);
-    let grown = GLOBE * (1.0 + STATURE_GAIN * (stature / REFERENCE - 1.0));
-    grown * (0.80 + 0.45 * params.size.clamp(0.0, 1.0))
-}
-
-/// How far `mesh` reaches forward from `from`, or `None` if `from` is outside it.
-///
-/// Bisected against [`PolyMesh::contains`], which is the same primitive
-/// `tests/parts.rs` judges the result with and the one the head audit measures
-/// through. Binning the frontmost vertex in a band reports six millimetres of
-/// ripple that is not in the mesh, off the midline where the surface curves fast
-/// across a band — and off the midline is precisely where an eye sits.
-fn reach(mesh: &PolyMesh, from: Vec3, far: f32) -> Option<f32> {
-    if !mesh.contains(from) {
-        return None;
-    }
-    let (mut inside, mut outside) = (0.0f32, far);
-    // Thirty halvings takes any head to well under a micron.
-    for _ in 0..30 {
-        let mid = 0.5 * (inside + outside);
-        if mesh.contains(from + Vec3::Z * mid) {
-            inside = mid;
-        } else {
-            outside = mid;
-        }
-    }
-    Some(inside)
-}
-
 /// Half-angle of the pupil, in radians.
 ///
 /// **The eye's landmarks are ANGLES, and they live here so that the geometry and
@@ -1032,20 +879,7 @@ impl Iris {
         }
     }
 
-    /// How much wider than a person's the lids open, at the same aperture: a
-    /// beast's iris fills most of its eye, and a person's lid line drawn
-    /// over it leaves a heavy-lidded stare.
-    /// Provenance: **tuned by render** (#367).
-    fn opening(&self) -> f32 {
-        if *self == Self::HUMAN {
-            1.0
-        } else {
-            BEAST_OPENING
-        }
-    }
-
-    /// Whether the pupil is round, which a person's always is: the globe is
-    /// then laid out exactly as it was before a pupil had a shape.
+    /// Whether the pupil is round.
     fn round(&self) -> bool {
         self.pupil.0 == self.pupil.1
     }
@@ -1066,6 +900,9 @@ impl Iris {
     #[must_use]
     pub fn colour(&self, offset: Vec3, params: &EyeParams) -> Vec3 {
         let direction = offset.normalize_or(Vec3::Z);
+        if *self == Self::HUMAN {
+            return human_colour(direction, params);
+        }
         let polar = direction.z.clamp(-1.0, 1.0).acos();
         let edge = self.pupil_edge(direction.y.atan2(direction.x));
         if polar < edge {
@@ -1081,7 +918,43 @@ impl Iris {
     }
 }
 
-/// How much wider a beast's lids open than a person's: see [`Iris`].
+/// A person's eye in the direction `towards` from its middle: a pupil, an iris
+/// with fibres and a pale wreath round the pupil, its dark rim, and a white
+/// that is not white - warmer toward the corners, and under the upper lid's
+/// shade, which an open eye always has and a renderer's lights do not draw.
+/// Provenance: **tuned by render**.
+fn human_colour(towards: Vec3, params: &EyeParams) -> Vec3 {
+    let ramp = |from: f32, to: f32, at: f32| {
+        let t = ((at - from) / (to - from)).clamp(0.0, 1.0);
+        t * t * (3.0 - 2.0 * t)
+    };
+    let polar = towards.z.clamp(-1.0, 1.0).det_acos();
+    let shade = 1.0 - 0.46 * ramp(0.02, 0.44, towards.y);
+    if polar < PUPIL {
+        return PUPIL_COLOUR * 0.4;
+    }
+    let rim = LIMBUS - LIMBAL;
+    if polar <= LIMBUS {
+        let t = ((polar - PUPIL) / (rim - PUPIL)).clamp(0.0, 1.0);
+        let azimuth = towards.y.det_atan2(towards.x);
+        let fibre = (azimuth * 9.0 + 1.3).det_sin() * 0.5
+            + (azimuth * 13.0 + 0.4).det_sin() * 0.3
+            + (azimuth * 5.0).det_sin() * 0.2;
+        let body = Vec3::from(params.inner).lerp(Vec3::from(params.outer), t);
+        let wreath = 0.42 * ramp(0.0, 0.2, t) * (1.0 - ramp(0.3, 0.75, t));
+        let lit = body * (0.92 + 0.20 * fibre + wreath);
+        // The light a cornea gathers on the side away from the lamp.
+        let gathered = lit * (1.0 + 0.30 * ramp(0.0, 0.40, -towards.y));
+        let rimmed = gathered.lerp(Vec3::from(params.ring) * 0.8, ramp(0.62, 1.0, t));
+        return rimmed * shade;
+    }
+    let corner = ramp(0.45, 0.95, towards.x.abs());
+    SCLERA_COLOUR.lerp(Vec3::new(0.86, 0.72, 0.68), 0.55 * corner) * shade
+}
+
+/// How much wider the lids open than [`UPPER_MARGIN`] and [`LOWER_MARGIN`] say:
+/// an iris fills most of a beast's eye, and a lid line drawn over it leaves a
+/// heavy-lidded stare.
 /// Provenance: **tuned by render** (#367).
 const BEAST_OPENING: f32 = 1.45;
 
@@ -1092,27 +965,30 @@ const BEAST_OPENING: f32 = 1.45;
 /// Provenance: **tuned by render** (#367).
 const BEAST_LIMBUS: f32 = 0.80;
 
-/// The eyeball, with a latitude ring either side of every colour boundary.
+/// A person's eyeball, with a latitude ring either side of every colour boundary.
 ///
 /// The filler rings past the limbus only have to round a sphere off; nothing is
 /// drawn on them and nothing looks at them, since the back of an eye is inside a
 /// head.
-fn globe(radius: f32, iris: &Iris) -> PolyMesh {
-    /// How many facets round the iris. Sixteen puts a 12 mm iris on a 16-gon,
-    /// which is under a third of a millimetre of chord error.
-    const SEGMENTS: usize = 16;
+fn globe(radius: f32) -> PolyMesh {
+    /// How many facets round the iris: as many as its fibres have shades.
+    const SEGMENTS: usize = 28;
 
-    if *iris == Iris::HUMAN {
-        let mut polars = Vec::with_capacity(12);
-        for boundary in [PUPIL, LIMBUS - LIMBAL, LIMBUS] {
-            polars.push(boundary - EDGE * 0.5);
-            polars.push(boundary + EDGE * 0.5);
-        }
-        // Enough to be a sphere behind the iris, and no more.
-        polars.extend([0.30, 0.70, 1.2, 1.7, 2.2, 2.7]);
-        return prim::sphere_rings(radius, &polars, SEGMENTS);
-    }
-    beast_globe(radius, iris)
+    let across = |share: f32| PUPIL + (LIMBUS - LIMBAL - PUPIL) * share;
+    let mut polars = vec![
+        PUPIL * 0.5,
+        PUPIL - EDGE * 0.5,
+        PUPIL + EDGE * 0.5,
+        across(0.24),
+        across(0.45),
+        across(0.72),
+        LIMBUS - LIMBAL,
+        LIMBUS - EDGE * 0.5,
+        LIMBUS + EDGE,
+    ];
+    // The white, and enough behind it to be a sphere.
+    polars.extend([0.70, 0.95, 1.3, 1.8, 2.4]);
+    prim::sphere_rings(radius, &polars, SEGMENTS)
 }
 
 /// A beast's globe (#367): the pupil's edge carried by a pair of rings that
@@ -1226,9 +1102,9 @@ const RIM_LIMIT: f32 = 1.955;
 /// drops below the eye's equator while the lower rises above it and the two
 /// overlap: there is no bare band outside the fissure, which is the defect a
 /// margin without this crossing leaves.
-fn margin(azimuth: f32, side: f32, open: f32, upper: bool, opening: f32) -> f32 {
+fn margin(azimuth: f32, side: f32, open: f32, upper: bool) -> f32 {
     let (shut, wide) = if upper { UPPER_MARGIN } else { LOWER_MARGIN };
-    let reach = shut + (wide * opening - shut) * open;
+    let reach = shut + (wide * BEAST_OPENING - shut) * open;
     let along = (azimuth / (2.0 * CANTHUS)).clamp(-1.0, 1.0);
     reach * (std::f32::consts::PI * along).cos()
         + CANTHAL_TILT * (azimuth / CANTHUS).clamp(-1.0, 1.0) * side
@@ -1238,57 +1114,10 @@ fn margin(azimuth: f32, side: f32, open: f32, upper: bool, opening: f32) -> f32 
 /// outer surface. See [`eye`] for why 1.08.
 const LID_SHELL: f32 = 1.08;
 
-impl Eye {
-    /// Where the upper lid's margin sits at `azimuth` from the gaze, in
-    /// radians of elevation, on an eye whose lids rest at `aperture` (#502):
-    /// the edge the lid shell is built to, which the painter's lid crease
-    /// searches upward from.
-    #[must_use]
-    pub(crate) fn upper_margin(&self, azimuth: f32, aperture: f32) -> f32 {
-        margin(
-            azimuth,
-            self.side,
-            aperture.clamp(0.0, 1.0),
-            true,
-            self.iris.opening(),
-        )
-    }
-
-    /// Where the lower lid's margin sits at `azimuth` from the gaze, in
-    /// radians of elevation, on an eye whose lids rest at `aperture` (#504):
-    /// the edge the lid shell is built to, which the skin's shine on the
-    /// lower lid follows.
-    #[must_use]
-    pub(crate) fn lower_margin(&self, azimuth: f32, aperture: f32) -> f32 {
-        margin(
-            azimuth,
-            self.side,
-            aperture.clamp(0.0, 1.0),
-            false,
-            self.iris.opening(),
-        )
-    }
-
-    /// How far the lid shells' outer surface stands off [`Eye::pivot`], in
-    /// metres (#502): where the head's skin closes over a lid is where it
-    /// crosses this sphere.
-    #[must_use]
-    pub(crate) fn shell(&self) -> f32 {
-        self.radius * LID_SHELL
-    }
-
-    /// Where the lids meet, as an azimuth either side of the gaze: the canthi
-    /// (#502).
-    #[must_use]
-    pub(crate) const fn canthus() -> f32 {
-        CANTHUS
-    }
-}
-
-/// Builds one eye at `pivot`.
+/// Builds one of a beast's eyes at `pivot`.
 fn eye(side: f32, pivot: Vec3, rest: Quat, radius: f32, params: &EyeParams, iris: &Iris) -> Eye {
     let placed = Mat4::from_translation(pivot) * Mat4::from_quat(rest);
-    let globe = globe(radius, iris).transformed(placed);
+    let globe = beast_globe(radius, iris).transformed(placed);
 
     // A lid is a shell clear of the globe, so it never intersects the eye it
     // covers. **1.08 rather than 1.06, and it is the rim's doing.** The surface
@@ -1310,7 +1139,7 @@ fn eye(side: f32, pivot: Vec3, rest: Quat, radius: f32, params: &EyeParams, iris
             .map(|segment| {
                 let turn = std::f32::consts::TAU * segment as f32 / SEGMENTS as f32;
                 let azimuth = if upper { half - turn } else { half + turn };
-                let at = margin(wrap(azimuth), side, open, upper, iris.opening());
+                let at = margin(wrap(azimuth), side, open, upper);
                 let polar = if upper { half - at } else { half + at };
                 polar.min(RIM_LIMIT)
             })
@@ -1332,6 +1161,7 @@ fn eye(side: f32, pivot: Vec3, rest: Quat, radius: f32, params: &EyeParams, iris
         lower_joint: None,
         globe_joint: None,
         radius,
+        swing: Eye::SHELL_SWING,
         side,
         rest,
         iris: *iris,
@@ -1349,44 +1179,38 @@ fn wrap(angle: f32) -> f32 {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::face::skull::Skull;
-    use crate::plan::{BodyPlan, HumanoidParams, QuadrupedParams};
-    use crate::skeleton::Skeleton;
+    use crate::plan::{Archetype, BodyPlan, HumanoidParams};
 
-    /// A body's eyes, seated in the head it actually grew.
-    ///
-    /// Carved, because that is the surface the seat is bisected against — and
-    /// the difference is not decorative: the orbit the brow cuts is 1.2 to
-    /// 3.3 mm deep at the eye's own column on every body measured.
-    fn seated(skeleton: &Skeleton, params: &EyeParams) -> Eyes {
-        let rig = Rig::from_skeleton(skeleton).expect("rigs");
-        let mut mesh = crate::build_body(
-            skeleton,
-            &crate::CageConfig::default(),
-            crate::BODY_SUBDIVISIONS,
-            &Default::default(),
-        )
-        .expect("mesh");
-        let skull = Skull::measure(&mesh, &rig).expect("a skull");
-        let canon = super::Canon::measure(&rig, &skull, params);
-        crate::face::carve_face(&mut mesh, &rig, &canon, &Default::default());
-        Eyes::build(&rig, &mesh, &canon, params)
+    /// The eyes of this built person, and the rig they hang on.
+    fn of(record: &crate::AvatarRecord) -> (Rig, Eyes) {
+        let avatar = crate::Avatar::build_for_shape(record).expect("a person builds");
+        (avatar.rig, avatar.parts.eyes.expect("a person has eyes"))
+    }
+
+    fn person(params: &EyeParams) -> (Rig, Eyes) {
+        of(&crate::AvatarRecord {
+            eyes: *params,
+            ..crate::AvatarRecord::default()
+        })
     }
 
     fn eyes(params: &EyeParams) -> Eyes {
-        seated(
-            &HumanoidParams::default().skeleton(&crate::Composites::default()),
-            params,
-        )
+        person(params).1
+    }
+
+    /// The eyes of a built beast who asks for these.
+    fn beast(params: &EyeParams) -> Eyes {
+        of(&crate::AvatarRecord {
+            eyes: *params,
+            archetype: Archetype::Quadruped(crate::QuadrupedParams::default()),
+            ..crate::AvatarRecord::default()
+        })
+        .1
     }
 
     /// A rigged pair on a body, with the rig they were hung on.
     fn rigged() -> (Rig, Eyes) {
-        let skeleton = HumanoidParams::default().skeleton(&crate::Composites::default());
-        let mut rig = Rig::from_skeleton(&skeleton).expect("rigs");
-        let mut pair = eyes(&EyeParams::default());
-        pair.rig(&mut rig);
-        (rig, pair)
+        person(&EyeParams::default())
     }
 
     /// Where the iris centre of each eye points, in HEAD-LOCAL space.
@@ -1534,49 +1358,36 @@ mod tests {
     }
 
     #[test]
-    fn a_record_from_before_the_colour_axis_wears_the_same_iris() {
-        // The defaults ARE the old constants, asserted against literals rather
-        // than against the defaults themselves — a test that compares the code
-        // to the code passes any drift. An old record deserialises to these
-        // and must render to the last bit what it rendered before (#229).
-        let old = EyeParams::default();
-        let at = |polar: f32| iris_of(Vec3::new(polar.sin(), 0.0, polar.cos()), &old);
-        assert_eq!(at(0.05), Vec3::new(0.05, 0.06, 0.08), "the pupil");
-        for polar in [0.2, 0.3, 0.42] {
-            assert_eq!(
-                at(polar),
-                Vec3::new(0.24, 0.38, 0.46),
-                "the iris at {polar}"
-            );
-        }
-        assert_eq!(at(0.48), Vec3::new(0.10, 0.15, 0.19), "the limbal ring");
-        assert_eq!(at(0.7), Vec3::new(0.93, 0.92, 0.90), "the sclera");
-    }
-
-    #[test]
-    fn the_iris_fades_from_its_inner_colour_to_its_outer() {
-        // With a black centre and a white rim the gradient is its own ruler:
-        // monotone non-decreasing across the disc, near-black at the pupil's
-        // edge, near-white at the limbal side.
+    fn an_iris_runs_from_a_dark_pupil_through_its_colours_to_a_dark_rim() {
         let params = EyeParams {
-            inner: [0.0, 0.0, 0.0],
-            outer: [1.0, 1.0, 1.0],
-            ring: [0.5, 0.5, 0.5],
+            inner: [0.0, 0.8, 0.0],
+            outer: [0.8, 0.0, 0.0],
+            ring: [0.0, 0.0, 0.3],
             ..EyeParams::default()
         };
-        let span = (PUPIL + 0.001, LIMBUS - LIMBAL - 0.001);
-        let mut last = -1.0f32;
-        for step in 0..=10 {
-            let polar = span.0 + (span.1 - span.0) * step as f32 / 10.0;
-            let colour = iris_of(Vec3::new(polar.sin(), 0.0, polar.cos()), &params);
-            assert!(
-                colour.x >= last,
-                "the fade reversed at {polar}: {} after {last}",
-                colour.x
-            );
-            last = colour.x;
-        }
-        assert!(last > 0.95, "the rim should reach the outer colour: {last}");
+        // Level with the gaze, where neither lid shades it, and the mean all
+        // the way round, which is what is left of the fibres.
+        let at = |polar: f32| {
+            let round = |turn: i32| {
+                let (sin, cos) = (std::f32::consts::TAU * turn as f32 / 64.0).sin_cos();
+                iris_of(
+                    Vec3::new(polar.sin() * cos, polar.sin() * sin, polar.cos()),
+                    &params,
+                )
+            };
+            (0..64).map(round).sum::<Vec3>() / 64.0
+        };
+        let (rim, middle) = (LIMBUS - LIMBAL, 0.5 * (PUPIL + LIMBUS));
+        assert!(at(PUPIL * 0.5).max_element() < 0.05, "a pupil is a hole");
+        let (inner, half, outer) = (at(PUPIL + 0.01), at(middle), at(rim));
+        println!("iris {inner} {half} {outer}");
+        assert!(inner.y > 0.4 && inner.x < 0.1, "beside the pupil {inner}");
+        assert!(half.x > inner.x + 0.1 && half.y < inner.y, "midway {half}");
+        assert!(
+            outer.z > 0.1 && outer.max_element() < 0.4,
+            "the rim {outer}"
+        );
+        assert!(at(LIMBUS + 0.05).min_element() > 0.6, "the white");
     }
 
     #[test]
@@ -1610,71 +1421,35 @@ mod tests {
     }
 
     #[test]
-    fn the_eye_opens_on_the_gaze_rather_than_where_the_skin_falls_away() {
-        // **The question this whole part turns on, and it is about WHERE the eye
-        // opens rather than how much of it shows.** A head here has no socket:
-        // the body is a closed surface and the globe pokes through it, so the
-        // opening is whatever the skin happens to be doing at the eye's column —
-        // and that surface tilts laterally. Before the lids were given a margin
-        // (#81) the bare set ran from 16° medial to 99° LATERAL, an opening 115°
-        // wide whose middle sat 42° off the direction the eye was looking; the
-        // iris is the one thing on an eye that is centred, so it read as shoved
-        // to the nasal side.
-        //
-        // The lid margin took the lateral edge, and the orbital hollow (#88)
-        // took most of the medial one. Measured after both: +13.1 / +11.8 /
-        // +8.6 / +1.3 degrees on the seeds below, against +35 to +40 before
-        // either. Five degrees was the ask and one seed in four met it, so this
-        // was written as an IGNORED TARGET carrying its own failure numbers.
-        //
-        // **IT IS THE STATE NOW, AND NOTHING WAS AIMED AT IT** (#88, promoted
-        // 2026-08-11). Re-measured: **+0.30 / −0.02 / +0.09 / −3.75 degrees**.
-        // Three of the four sit within a third of a degree of the gaze and the
-        // fourth has 1.25 degrees of margin; `examples/headaudit`'s sweep reads
-        // the same column within 5 degrees on all eight of its seeds. The last
-        // change made FOR this was #91's `MEDIAL` 0.28 → 0.14; everything since
-        // was head work — the eight-point cage, the narrowed and lengthened
-        // skull of #79, the neck of #125/#129/#131 — and #91's warning on this
-        // issue was that the orbit is a place where any head change costs
-        // something. It has now paid instead, which is a thing worth recording
-        // because the reverse is what this issue expected.
-        //
-        // Un-ignored deliberately: an acceptance criterion that is met and still
-        // skipped is a guard that rots silently, which is the failure this crate
-        // keeps finding in its own tests. **The cost is recorded rather than
-        // absorbed, and the figure to record is the SUITE's and not this
-        // test's**: each seed builds a whole avatar and then asks `contains` of
-        // the body and both lids at every degree of the globe, which is 8.2
-        // seconds for the four in release and 195 run alone in debug — but the
-        // debug lib suite goes 291.5 s to 298.0, because 504 other tests hold
-        // the other threads and this one overlaps them. Six and a half seconds,
-        // not three minutes. Quoting a test's own wall clock as what it costs a
-        // parallel suite over-reads it thirtyfold; if the cost ever does matter
-        // the lever is the seed count and not `APERTURE_STEP`, which
-        // `examples/headaudit` shares.
-        //
-        // The residual it leaves is not the eye's and not the lids': it is how
-        // far the skin beside the NOSE reaches across the globe, and it varies
-        // with the head rather than with the eye, because the lateral edge is
-        // authored and the medial one is not. Seed 42 is where that still shows.
-        let mut worst: Vec<(i64, f32)> = Vec::new();
+    fn a_person_s_lids_leave_the_iris_bare_and_the_globe_s_sides_covered() {
+        // The opening is what the skin of the lids leaves of the globe, asked of
+        // the built body. A person's reaches further round outward than toward
+        // the nose, as life's does, so it is not centred on the gaze: the iris
+        // has to lie inside it with white on both sides, and the globe's sides
+        // outside it.
         for seed in [1i64, 7, 23, 42] {
-            let mut record = crate::AvatarRecord::new("Opened", crate::Archetype::default());
+            let mut record = crate::AvatarRecord::new("Opened", Archetype::default());
             record.reroll(seed);
-            let avatar = crate::Avatar::build(&record).expect("a biped builds");
+            let avatar = crate::Avatar::build_for_shape(&record).expect("a biped builds");
             let eyes = avatar.parts.eyes.as_ref().expect("a humanoid has eyes");
             let head = avatar.rig.joints[eyes.head].position;
+            // The right eye, whose nose is toward `+X`.
             let at = eyes.right.aperture(Some((&avatar.parts.body, head)), true);
-            worst.push((seed, at.centre.0.to_degrees()));
+            let (outward, inward) = (-at.span.0, at.span.1);
+            println!("seed {seed}: {at:?}");
+            for (side, reach) in [("outward", outward), ("inward", inward)] {
+                assert!(
+                    (LIMBUS..1.4).contains(&reach),
+                    "seed {seed}: the eye opens {reach} rad {side}"
+                );
+            }
+            assert!(
+                (0.05..0.25).contains(&at.share),
+                "seed {seed}: {}",
+                at.share
+            );
+            assert!(at.centre.1.abs() < 0.2, "seed {seed}: {:?}", at.centre);
         }
-        assert!(
-            worst.iter().all(|&(_, off)| off.abs() < 5.0),
-            "the bare eye's centre sits this far off the gaze, by seed: {:?}",
-            worst
-                .iter()
-                .map(|&(seed, off)| (seed, (off * 10.0).round() / 10.0))
-                .collect::<Vec<_>>()
-        );
     }
 
     #[test]
@@ -1695,7 +1470,9 @@ mod tests {
 
     #[test]
     fn every_part_of_an_eye_is_a_solid() {
-        let pair = eyes(&EyeParams::default());
+        let params = EyeParams::default();
+        assert!(eyes(&params).left.globe.is_closed_manifold());
+        let pair = beast(&params);
         for (name, mesh) in [
             ("globe", &pair.left.globe),
             ("upper lid", &pair.left.upper_lid),
@@ -1710,70 +1487,31 @@ mod tests {
     }
 
     #[test]
-    fn an_eyeball_barely_notices_the_head_it_is_in() {
-        // **This test used to assert the opposite**, under the name
-        // `eyes_scale_with_the_head_they_sit_in`: it demanded that the eye/skull
-        // ratio be constant, which is the one facial dimension anatomy holds
-        // constant AGAINST head size. It passed for three rounds while shipping
-        // a globe 1.9 to 2.2 times life on every body (#77).
-        //
-        // What is measured instead is what the anthropometry actually says: an
-        // eyeball follows stature weakly and head size not at all, so growing
-        // the head must make the eye a SMALLER share of it.
+    fn an_eye_never_outgrows_the_head_it_is_in() {
+        // An eye grows with the head it is in and never faster, so no build
+        // reads as all eyes.
         let of = |height: f32, head_size: f32| {
-            let skeleton = HumanoidParams {
+            let plan = Archetype::Humanoid(HumanoidParams {
                 height,
                 head_size,
                 ..Default::default()
-            }
-            .skeleton(&crate::Composites::default());
-            let rig = Rig::from_skeleton(&skeleton).expect("rigs");
-            let pair = seated(&skeleton, &EyeParams::default());
-            (pair.left.radius, rig.joints[pair.head].radius)
+            });
+            let avatar = crate::Avatar::build_for_shape(&crate::AvatarRecord::new("Eyed", plan));
+            let avatar = avatar.expect("a person builds");
+            let eyes = avatar.parts.eyes.expect("a person has eyes");
+            // The skull's reach over its joint.
+            let crown = avatar.parts.body.bounds().1.y - avatar.rig.joints[eyes.head].position.y;
+            (eyes.left.radius, crown)
         };
-
-        // Head size alone, at a fixed stature: the globe must hold still.
-        let (small_head, small_skull) = of(1.75, 0.0);
-        let (large_head, large_skull) = of(1.75, 1.0);
-        assert!(
-            large_skull > small_skull * 1.2,
-            "the fixture did not actually change the head: {small_skull} to {large_skull}"
-        );
-        assert!(
-            (large_head - small_head).abs() < 0.0005,
-            "the globe moved {:.2} mm when only the head grew",
-            (large_head - small_head).abs() * 1000.0
-        );
-        assert!(
-            large_head / large_skull < small_head / small_skull * 0.85,
-            "a bigger head must wear its eye as a smaller share of itself"
-        );
-
-        // Stature: a millimetre or two, not a proportion.
-        let (short, _) = of(1.3, 0.5);
-        let (tall, _) = of(2.1, 0.5);
-        assert!(tall > short, "a taller body's eye is a little larger");
-        assert!(
-            tall - short < 0.004,
-            "stature moved the globe {:.1} mm, which is a proportion rather than a \
-             millimetre or two",
-            (tall - short) * 1000.0
-        );
-    }
-
-    #[test]
-    fn an_eyeball_is_about_the_size_of_an_eyeball() {
-        // 24.2 mm across in life, on everyone. The globe used to run 34 to
-        // 72 mm across depending on the body, which is what made it read as
-        // goggles and what made every feature keyed to it unreliable.
-        for seed in 0..8i64 {
-            let mut record = crate::AvatarRecord::new("Sized", crate::Archetype::default());
-            record.reroll(seed);
-            let pair = seated(&record.skeleton(), &record.eyes);
-            let across = pair.left.radius * 2000.0;
+        for (what, small, large) in [
+            ("a bigger head", of(1.75, -1.0), of(1.75, 1.0)),
+            ("a taller body", of(1.3, 0.5), of(2.1, 0.5)),
+        ] {
+            let (eye, skull) = (large.0 / small.0, large.1 / small.1);
+            println!("{what}: the skull grows {skull:.3}, the eye {eye:.3}");
             assert!(
-                (18.0..=32.0).contains(&across),
-                "seed {seed}: a {across:.1} mm eyeball, against life's 24.2"
+                eye >= 1.0 && eye <= skull * 1.001,
+                "{what}: {eye} against {skull}"
             );
         }
     }
@@ -1805,7 +1543,9 @@ mod tests {
             size: 0.0,
             ..Default::default()
         });
-        assert!(big.left.radius > small.left.radius * 1.4);
+        let grown = big.left.radius / small.left.radius;
+        println!("the size axis makes an eye {grown:.3} of itself");
+        assert!(grown > 1.05, "a large eye is {grown} of a small one");
 
         let sunken = eyes(&EyeParams {
             depth: 1.0,
@@ -1820,13 +1560,9 @@ mod tests {
 
     #[test]
     fn a_blink_reaches_further_down_the_front_of_the_globe_than_an_open_lid() {
-        // Renamed to what it checks. It folds every lid vertex to its frontmost
-        // point and compares that on the MIDLINE, so it is a profile test, not
-        // a coverage test — and the thing it cannot see is that the lids never
-        // meet at the sides at all (#81). The property it does check is real,
-        // so it keeps it under an honest name and
+        // On the midline alone;
         // `the_lids_close_at_corners_rather_than_leaving_a_band` asks the rest.
-        let pair = eyes(&EyeParams::default());
+        let pair = beast(&EyeParams::default());
         let eye = &pair.left;
 
         let exposed = |closure: f32| {
@@ -1837,7 +1573,7 @@ mod tests {
             let front_of = |mesh: &PolyMesh| {
                 mesh.positions
                     .iter()
-                    .map(|point| (*point - eye.pivot).z)
+                    .map(|point| (eye.rest.inverse() * (*point - eye.pivot)).z)
                     .fold(f32::MIN, f32::max)
             };
             let covered = front_of(&upper).max(front_of(&lower));
@@ -1871,7 +1607,8 @@ mod tests {
         for tick in -890..=890 {
             let latitude = (tick as f32 * 0.1).to_radians();
             let on_globe = eye.pivot
-                + Vec3::new(sin * latitude.cos(), latitude.sin(), cos * latitude.cos())
+                + eye.rest
+                    * Vec3::new(sin * latitude.cos(), latitude.sin(), cos * latitude.cos())
                     * eye.radius;
             if !upper.contains(on_globe) && !lower.contains(on_globe) {
                 gap += 0.1;
@@ -1885,19 +1622,15 @@ mod tests {
     fn the_lids_close_at_corners_rather_than_leaving_a_band() {
         // What makes an eye read as an eye rather than as a bead in a ring: the
         // lids MEET, at a medial and a lateral canthus, so the uncovered region
-        // is a lens. Both lids used to be `cap_shell` domes concentric with the
+        // is a lens. Both lids used to be domes concentric with the
         // globe, 71.6° in half-angle and set 163° apart at the default aperture.
         // Two caps summing 143° cannot close a 163° gap, so the uncovered set
-        // was an ANNULUS: measured round the front, 54 / 54 / 53 / 52 / 50 / 48
-        // / 44 / 41 / 38 degrees of bare globe at every azimuth out to 90 —
-        // there was no corner at any aperture at which the eye was open, and the
-        // aperture's whole lateral edge was wherever the skin happened to fall
-        // away, 97° round the side of the head.
+        // was an ANNULUS, with no corner at any aperture.
         //
         // Sampled round the globe rather than on the midline, which is the whole
         // point: `a_blink_reaches_further_down_the_front_of_the_globe_than_an_
         // open_lid` looks only where the lids always did meet.
-        let pair = eyes(&EyeParams::default());
+        let pair = beast(&EyeParams::default());
         let eye = &pair.left;
         let open: Vec<(i32, f32)> = (0..=9)
             .map(|step| {
@@ -1946,7 +1679,7 @@ mod tests {
         // the eye's equator precisely BECAUSE the eye is wide open, so the test
         // inverted while the aperture did exactly what it says (#81).
         let at = |aperture: f32| {
-            let pair = eyes(&EyeParams {
+            let pair = beast(&EyeParams {
                 aperture,
                 ..Default::default()
             });
@@ -1982,95 +1715,6 @@ mod tests {
             slight.to_axis_angle().1 < 0.6,
             "a small look is not clamped"
         );
-    }
-
-    #[test]
-    fn a_body_without_a_head_gets_no_eyes() {
-        // The `None` moved up a level with the placement (#76): there is nothing
-        // to measure a canon from, so there is nothing to seat an eye against,
-        // and `Avatar::build_with` skips both together.
-        use crate::skeleton::Node;
-        let mut bare = Skeleton::new();
-        let a = bare.add_node(Node::new(Vec3::ZERO, 0.2));
-        bare.extend_from(a, Node::new(Vec3::Y, 0.2));
-        let rig = Rig::from_skeleton(&bare).expect("rigs");
-        let mesh = crate::build_body(
-            &bare,
-            &crate::CageConfig::default(),
-            crate::BODY_SUBDIVISIONS,
-            &Default::default(),
-        )
-        .expect("mesh");
-        assert_eq!(Skull::measure(&mesh, &rig), None);
-    }
-
-    #[test]
-    fn a_creature_gets_eyes_too() {
-        // The trap on #76: the old placement warped an interior point through
-        // `skull::reshape` UNCONDITIONALLY, while `skull::shape` bails for
-        // anything with more than two feet — so a creature's eyes were placed by
-        // a human skull's transform that had never been applied to its head.
-        // Bisecting the built surface asks the head in hand instead, whatever
-        // shape it came out.
-        let pair = seated(
-            &QuadrupedParams::default().skeleton(&crate::Composites::default()),
-            &EyeParams::default(),
-        );
-        assert!(pair.left.radius > 0.0);
-        assert!(pair.assembled(0.0).is_closed_manifold());
-        assert!(
-            pair.left.pivot.z > 0.0,
-            "a muzzle has a front too: {:?}",
-            pair.left.pivot
-        );
-    }
-
-    #[test]
-    fn the_globe_is_seated_against_the_surface_rather_than_against_a_prediction() {
-        // The measurement the whole of #76 turns on, in the file that does the
-        // seating: how far the globe's front pole stands past the skin on its
-        // own column. Measured on the shipped build it was 19 to 51 mm on every
-        // body, because the prediction it was seated from had no dependence on
-        // x and so was right only on the midline.
-        //
-        // Bisected, not binned, and against the CARVED head — the same
-        // instrument `tests/parts.rs` judges the built avatar with, so the two
-        // cannot quietly disagree about the same column.
-        for seed in 0..8i64 {
-            let mut record = crate::AvatarRecord::new("Seated", crate::Archetype::default());
-            record.reroll(seed);
-            let skeleton = record.skeleton();
-            let rig = Rig::from_skeleton(&skeleton).expect("rigs");
-            let mut mesh = crate::build_body(
-                &skeleton,
-                &crate::CageConfig::default(),
-                crate::BODY_SUBDIVISIONS,
-                &Default::default(),
-            )
-            .expect("mesh");
-            let skull = Skull::measure(&mesh, &rig).expect("a skull");
-            let canon = super::Canon::measure(&rig, &skull, &record.eyes);
-            crate::face::carve_face(&mut mesh, &rig, &canon, &record.face);
-            let pair = Eyes::build(&rig, &mesh, &canon, &record.eyes);
-
-            let centre = rig.joints[canon.head].position;
-            let far = {
-                let (lo, hi) = mesh.bounds();
-                hi.z - lo.z
-            };
-            let column = Vec3::new(
-                centre.x + pair.right.pivot.x,
-                centre.y + canon.level,
-                centre.z,
-            );
-            let skin = reach(&mesh, column, far).expect("the eye's column is inside the head");
-            let stands = (pair.right.pivot.z + pair.right.radius) - skin;
-            assert!(
-                (0.0005..=0.005).contains(&stands),
-                "seed {seed}: the globe's pole stands {:.2} mm past the skin",
-                stands * 1000.0
-            );
-        }
     }
 
     #[test]
@@ -2122,37 +1766,12 @@ mod tests {
     }
 
     #[test]
-    fn a_person_s_iris_is_the_one_it_always_was() {
-        // `iris_of` is the human iris, band for band, at every angle the
-        // globe's rings sit at.
-        let params = EyeParams::default();
-        for polar in [
-            0.0,
-            0.1,
-            PUPIL,
-            0.3,
-            LIMBUS - LIMBAL,
-            0.48,
-            LIMBUS,
-            1.0,
-            2.5,
-        ] {
-            for azimuth in [0.0, 1.0, 2.5] {
-                let (sin, cos) = f32::sin_cos(azimuth);
-                let at = Vec3::new(polar.sin() * cos, polar.sin() * sin, polar.cos());
-                assert_eq!(iris_of(at, &params), Iris::HUMAN.colour(at, &params));
-            }
-        }
-        assert_eq!(Iris::default(), Iris::HUMAN);
-    }
-
-    #[test]
     fn a_beast_globe_carries_its_pupil_edge_on_a_ring_pair() {
         // Every vertex of the globe falls on the side of the slit's edge its
         // ring was laid on: the inner ring of the pair is all pupil and the
         // outer is all iris, at every azimuth round the ellipse.
         let iris = Iris::beast(Pupil::Slit);
-        let mesh = globe(1.0, &iris);
+        let mesh = beast_globe(1.0, &iris);
         let params = EyeParams::default();
         let pupil = iris.colour(Vec3::Z, &params);
         let (mut inside, mut outside) = (0, 0);

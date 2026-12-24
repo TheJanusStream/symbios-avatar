@@ -18,8 +18,7 @@
 //!    leg IK places a joint, and everything below it rides along in whatever
 //!    orientation the rest pose left it, so a foot can sit at a perfectly good
 //!    ankle height with its toe through the floor. Measured on the real surface,
-//!    selected by [`Patch`], which is the only thing that can find a foot on a
-//!    body whose foot is part of its leg.
+//!    as the skin the foot's own joints hold.
 //! 2. **Is the elbow bent?** Asked as the angle at the joint between the upper
 //!    arm and the forearm, so it cannot be satisfied by a rotation that turns
 //!    out to be about the arm's own axis and bends nothing.
@@ -104,7 +103,7 @@
 
 use glam::{Quat, Vec3};
 use symbios_avatar::{
-    Archetype, Avatar, AvatarRecord, Gait, Ground, Heading, Limb, Patch, Pose, Rig, Stride, Walk,
+    Archetype, Avatar, AvatarRecord, Gait, Ground, Heading, Limb, Pose, Rig, Stride, Walk,
     anim::{Speed, gait},
 };
 
@@ -409,15 +408,21 @@ fn main() {
         .collect();
 
     // The feet, as surface rather than as joints. Selected once from the rest
-    // body and then carried through every frame, because a patch is a set of
-    // vertex indices and deforming a mesh does not renumber it.
-    let feet: Vec<(Limb, Patch)> = [Limb::HindLeft, Limb::HindRight]
+    // body and then carried through every frame, because they are vertex indices
+    // and deforming a mesh does not renumber it.
+    let feet: Vec<(Limb, Vec<usize>)> = [Limb::HindLeft, Limb::HindRight]
         .into_iter()
         .map(|limb| {
-            (
-                limb,
-                Patch::held_by(body, weights, &rig.extremity_joints(limb)),
-            )
+            let joints = rig.extremity_joints(limb);
+            let held = |vertex: &usize| {
+                weights.vertices[*vertex]
+                    .iter()
+                    .filter(|influence| joints.contains(&(influence.joint as usize)))
+                    .map(|influence| influence.weight)
+                    .sum::<f32>()
+                    >= 0.5
+            };
+            (limb, (0..body.vertex_count()).filter(held).collect())
         })
         .collect();
 
@@ -428,7 +433,8 @@ fn main() {
         .iter()
         .map(|(_, patch)| {
             patch
-                .vertices()
+                .iter()
+                .copied()
                 .map(|vertex| body.positions[vertex].y)
                 .fold(f32::MAX, f32::min)
         })
@@ -442,14 +448,16 @@ fn main() {
         .iter()
         .map(|(_, patch)| {
             let span = patch
-                .vertices()
+                .iter()
+                .copied()
                 .map(|vertex| body.positions[vertex].z)
                 .fold((f32::MAX, f32::MIN), |span, z| {
                     (span.0.min(z), span.1.max(z))
                 });
             let mid = (span.0 + span.1) / 2.0;
             patch
-                .vertices()
+                .iter()
+                .copied()
                 .partition(|&vertex| body.positions[vertex].z < mid)
         })
         .collect();
@@ -567,7 +575,8 @@ fn main() {
                 }
                 Some(
                     patch
-                        .vertices()
+                        .iter()
+                        .copied()
                         .map(|vertex| into_world(u, moved[vertex]).z)
                         .fold((f32::MAX, f32::MIN), |span, z| {
                             (span.0.min(z), span.1.max(z))
@@ -590,7 +599,8 @@ fn main() {
                     at.y - height(u, at)
                 };
                 let sole = patch
-                    .vertices()
+                    .iter()
+                    .copied()
                     .map(|vertex| above(&vertex))
                     .fold(f32::MAX, f32::min);
                 let heel = rear.iter().map(above).fold(f32::MAX, f32::min);
@@ -975,10 +985,7 @@ fn main() {
     println!(
         "  stance: soles held within {:.1} mm of standing depth (a plant holds the sole flat \
          at 0; the roll lifts whatever is not bearing weight, so a foot pitched onto its heel \
-         or its toe rests on its rim and reads here as a positive. How flat the sole is to \
-         begin with is `examples/footaudit`'s measurement, not this one's — quoting a figure \
-         for it here is what left this line citing an 11.7 mm convexity that #220 had already \
-         fixed)",
+         or its toe rests on its rim and reads here as a positive)",
         stance_err * 1000.0
     );
     println!(

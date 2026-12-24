@@ -279,7 +279,7 @@ fn outer_face(avatar: &Avatar, pose: &Pose) -> (Vec3, Vec3) {
     let rig = &avatar.rig;
     let parts = &avatar.parts;
     let wings = parts.wings.as_ref().expect("wings");
-    let geometry = texture::bake(&parts.body, &parts.unwrap, &[], &[], ATLAS);
+    let geometry = texture::bake(&parts.body, &parts.unwrap, &[], ATLAS);
     let texels: Vec<(Vec3, Vec3)> = geometry
         .texels
         .iter()

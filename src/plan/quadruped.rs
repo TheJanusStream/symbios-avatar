@@ -904,7 +904,7 @@ impl BodyPlan for QuadrupedParams {
                 self.fur.reroll(rolls, self.family, self.hybrid, self.blend);
             }
             // Nothing on this plan is an age or a garment (#53, #358).
-            Category::Age | Category::Outfit => {}
+            Category::Age | Category::Outfit | Category::Extras => {}
         }
     }
 

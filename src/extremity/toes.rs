@@ -1,7 +1,7 @@
 //! A winged body's drawn toes (#422): a bird's four and a bat's five, each a
 //! chain of digit joints with a tube drawn along it.
 //!
-//! **On `extremity::hand`'s pattern**: grown on the rig after the body is
+//! Grown on the rig after the body is
 //! bound, every joint [`Role::Digit`], so the binding never offers one skin,
 //! and in the leg's extremity zone - the parent the toes hang from is the
 //! foot's pad - so [`Rig::extremity_joints`], the foot every gait and ground

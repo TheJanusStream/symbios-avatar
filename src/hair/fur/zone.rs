@@ -6,8 +6,7 @@
 //! point hangs off - and a **curve**, the [`Shape`] a card rooted there
 //! follows. A card leaves the skin at a shallow angle toward its zone's own
 //! way - a ruff back along the body, a brush toward the tail's tip, feathering
-//! to the ground - and bends toward the ground the longer it is, as
-//! [`super::super::clump::Fall`] does.
+//! to the ground - and bends toward the ground the longer it is.
 //!
 //! A mane is not cards (#407): it is one solid with its forelock (`super::mane`).
 //! Its curve is still here, the one a mane's card followed, draped over the neck

@@ -14,13 +14,16 @@
 //! `--scenario pivot` (or `idle`) drives only a pivot from a standstill (or only an idle);
 //! `--scenario slope` the whole scenario on ground rising 15 degrees ahead and 10 to the
 //! left; `--scenario gestures` each name of a person's and a beast's roster the body is
-//! offered, asked standing and then told to get up;
+//! offered, asked standing and then told to get up; `--scenario leap` the whole scenario
+//! with a jump every second and a half and a hop between; `--scenario swim`
+//! the whole of it in deep water; `--scenario aside` the whole of it travelling to the
+//! left and, from halfway, backwards;
 //! `--hz` drives at another frame rate; `--sample K` writes every joint's position at
 //! every K-th frame instead of the hash, for reading two frame rates against each other
 //! at the moments they share (#415); `--winged` drives the winged families too.
 use std::fmt::Write as _;
 use symbios_avatar::anim::driver::{Driver, Inputs, level_ground, velocity_of};
-use symbios_avatar::anim::{Ground, emote, gesture};
+use symbios_avatar::anim::{Ground, Heading, emote, gesture};
 use symbios_avatar::plan::{Blended, Lineage};
 use symbios_avatar::{
     Archetype, Avatar, AvatarConfig, AvatarRecord, Family, QuadrupedParams, Rig, Vec3,
@@ -68,6 +71,18 @@ fn scenario(name: &str, t: f32) -> (f32, f32) {
 }
 
 const SECONDS: f32 = 13.0;
+
+/// How high a leaping body is off the ground at `t`: a jump at 3 m/s every second and a
+/// half, and a second and shorter one, half as fast, between.
+fn leaping(t: f32) -> f32 {
+    let arc = |since: f32, up: f32| (up * since - 0.5 * 9.81 * since * since).max(0.0);
+    let since = t.rem_euclid(1.5);
+    if since < 0.9 {
+        arc(since, 3.0)
+    } else {
+        arc(since - 0.9, 1.5)
+    }
+}
 
 fn bodies(winged: bool) -> Vec<(String, AvatarRecord)> {
     let mut out = Vec::new();
@@ -202,7 +217,18 @@ fn drive(out: &mut String, label: &str, rig: &Rig, hz: f32, sample: Option<usize
         let t = frame as f32 * delta;
         let (speed, turn) = scenario(name, t);
         facing += turn * delta;
-        at += Vec3::new(facing.sin(), 0.0, facing.cos()) * (speed * delta);
+        let heading = (name == "aside").then(|| {
+            if t < SECONDS * 0.5 {
+                Heading::LEFT
+            } else {
+                Heading::new(std::f32::consts::PI)
+            }
+        });
+        let way = facing + heading.map_or(0.0, Heading::angle);
+        at += Vec3::new(way.sin(), 0.0, way.cos()) * (speed * delta);
+        if name == "leap" {
+            at.y = leaping(t);
+        }
         let velocity = last.map_or(Vec3::ZERO, |last| velocity_of(last, at, delta));
         last = Some(at);
         let driven = driver
@@ -214,6 +240,8 @@ fn drive(out: &mut String, label: &str, rig: &Rig, hz: f32, sample: Option<usize
                     at,
                     facing,
                     turn,
+                    heading,
+                    swimming: name == "swim",
                     ..Inputs::default()
                 },
                 if name == "slope" {

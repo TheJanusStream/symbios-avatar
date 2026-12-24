@@ -9,13 +9,11 @@
 //! Before #391 about one beast corner in thirteen refused, nearly all of them
 //! at a girdle (`QuadrupedParams::skeleton` names the families); a beast's
 //! skeleton now eases such a body until it meshes, so this should report
-//! none. `--people` runs the same census over people, whose plan does not
-//! ease.
+//! none.
 //!
 //! ```text
 //! cargo run --release --example cornercensus                  # 3,000 beast corners
 //! cargo run --release --example cornercensus -- --samples 20000 --seed 7
-//! cargo run --release --example cornercensus -- --people      # the same over people
 //! cargo run --release --example cornercensus -- --show 13     # corner 13's nodes, and why
 //! cargo run --release --example cornercensus -- --prints      # a fingerprint per skeleton
 //! ```
@@ -25,8 +23,7 @@ use rand_pcg::Pcg64Mcg;
 use std::collections::BTreeMap;
 use std::hash::{Hash, Hasher};
 use symbios_avatar::{
-    Archetype, AvatarRecord, CageConfig, HumanoidParams, QuadrupedParams, Rig, Skeleton,
-    build_cage,
+    Archetype, AvatarRecord, CageConfig, QuadrupedParams, Rig, Skeleton, build_cage,
     plan::{AGE_RANGE, BODY_FAT_RANGE, Family},
 };
 
@@ -40,7 +37,6 @@ fn main() {
     };
     let samples = value("--samples").unwrap_or(3000);
     let seed = value("--seed").unwrap_or(0x391);
-    let people = args.iter().any(|arg| arg == "--people");
     // `--show N`: corner N's skeleton, node by node.
     let show = value("--show");
     // `--prints`: a fingerprint of every corner's skeleton and of 2,000
@@ -48,11 +44,7 @@ fn main() {
     let prints = args.iter().any(|arg| arg == "--prints");
     if prints {
         for seed in 0..2000 {
-            let archetype = if people {
-                Archetype::default()
-            } else {
-                Archetype::Quadruped(QuadrupedParams::default())
-            };
+            let archetype = Archetype::Quadruped(QuadrupedParams::default());
             let record = AvatarRecord::rolled("Roll", archetype, seed);
             println!("roll {seed} {:016x}", fingerprint(&record.skeleton()));
         }
@@ -62,7 +54,7 @@ fn main() {
     let mut refused = 0;
     let mut reasons: BTreeMap<String, usize> = BTreeMap::new();
     for sample in 0..samples {
-        let record = corner(&mut rng, people);
+        let record = corner(&mut rng);
         let skeleton = record.skeleton();
         if prints {
             println!("corner {sample} {:016x}", fingerprint(&skeleton));
@@ -104,57 +96,38 @@ fn main() {
 
 /// One corner: every signed axis at an end or the middle, the composites at
 /// theirs, the height anywhere, sanitised as a record from outside is.
-fn corner(rng: &mut Pcg64Mcg, people: bool) -> AvatarRecord {
+fn corner(rng: &mut Pcg64Mcg) -> AvatarRecord {
     let end = |rng: &mut Pcg64Mcg| [-3.0f32, 0.0, 3.0][rng.random_range(0..3)];
-    let archetype = if people {
-        Archetype::Humanoid(HumanoidParams {
-            height: rng.random_range(0.0..=4.0),
-            shoulder_width: end(rng),
-            hip_width: end(rng),
-            limb_length: end(rng),
-            neck_length: end(rng),
-            head_size: end(rng),
-            head_breadth: end(rng),
-            face_length: end(rng),
-            extremity_size: end(rng),
-            chest_volume: end(rng),
-            chest_projection: end(rng),
-            chest_lift: end(rng),
-            chest_spacing: end(rng),
-            chest_fullness: end(rng),
-        })
-    } else {
-        let families = [Family::Dog, Family::Cat, Family::Horse];
-        let family = families[rng.random_range(0..3)];
-        let hybrid = rng
-            .random_bool(0.3)
-            .then(|| families[rng.random_range(0..3)]);
-        Archetype::Quadruped(QuadrupedParams {
-            height: rng.random_range(0.0..=4.3),
-            body_length: end(rng),
-            leg_length: end(rng),
-            neck_length: end(rng),
-            head_size: end(rng),
-            tail_length: end(rng),
-            family,
-            hybrid,
-            blend: rng.random_range(0.0..=1.0),
-            muzzle_length: end(rng),
-            stance: end(rng),
-            neck_carriage: end(rng),
-            tail_carriage: end(rng),
-            chest_depth: end(rng),
-            appeal: end(rng),
-            muzzle_breadth: end(rng),
-            stop: end(rng),
-            eye_set: end(rng),
-            ear_size: end(rng),
-            ear_point: end(rng),
-            ear_carriage: end(rng),
-            whiskers: end(rng),
-            ..Default::default()
-        })
-    };
+    let families = [Family::Dog, Family::Cat, Family::Horse];
+    let family = families[rng.random_range(0..3)];
+    let hybrid = rng
+        .random_bool(0.3)
+        .then(|| families[rng.random_range(0..3)]);
+    let archetype = Archetype::Quadruped(QuadrupedParams {
+        height: rng.random_range(0.0..=4.3),
+        body_length: end(rng),
+        leg_length: end(rng),
+        neck_length: end(rng),
+        head_size: end(rng),
+        tail_length: end(rng),
+        family,
+        hybrid,
+        blend: rng.random_range(0.0..=1.0),
+        muzzle_length: end(rng),
+        stance: end(rng),
+        neck_carriage: end(rng),
+        tail_carriage: end(rng),
+        chest_depth: end(rng),
+        appeal: end(rng),
+        muzzle_breadth: end(rng),
+        stop: end(rng),
+        eye_set: end(rng),
+        ear_size: end(rng),
+        ear_point: end(rng),
+        ear_carriage: end(rng),
+        whiskers: end(rng),
+        ..Default::default()
+    });
     let mut record = AvatarRecord::new("Corner", archetype);
     record.composites.mass = end(rng);
     record.composites.femininity = end(rng);
