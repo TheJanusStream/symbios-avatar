@@ -883,16 +883,24 @@ impl Rig {
     /// rather than by assuming a particular anatomy.
     #[must_use]
     pub fn limb_chain(&self, limb: Limb) -> Option<[usize; 3]> {
-        let mut chain = self.in_zone(Zone::UpperLimb(limb));
-        chain.extend(self.in_zone(Zone::LowerLimb(limb)));
-        if chain.len() < 3 {
-            chain.extend(self.in_zone(Zone::Extremity(limb)));
+        // Kept as it goes rather than listed and cut: a walking body asks for
+        // its legs' chains hundreds of times a frame (#576).
+        let mut chain = [0; 3];
+        let mut found = 0;
+        let mut follow = |zone: Zone| {
+            for (index, joint) in self.joints.iter().enumerate() {
+                if joint.zone == zone {
+                    chain = [chain[1], chain[2], index];
+                    found += 1;
+                }
+            }
+            found
+        };
+        follow(Zone::UpperLimb(limb));
+        if follow(Zone::LowerLimb(limb)) < 3 {
+            follow(Zone::Extremity(limb));
         }
-        if chain.len() < 3 {
-            return None;
-        }
-        let tail = &chain[chain.len() - 3..];
-        Some([tail[0], tail[1], tail[2]])
+        (found >= 3).then_some(chain)
     }
 
     /// The limbs this body stands on (#419): the ones its plan declares
@@ -1457,6 +1465,36 @@ mod tests {
         // first, which is the skull.
         assert_eq!(rig.in_zone(Zone::Head).len(), 8);
         assert_eq!(rig.in_zone(Zone::UpperLimb(Limb::ForeLeft)).len(), 2);
+    }
+
+    /// #576: a limb's chain is the end of what its bones list, foot and all
+    /// only where the leg alone is too short, on every kind of body.
+    #[test]
+    fn a_limbs_chain_is_the_last_three_of_its_bones() {
+        let bodies = [
+            Archetype::Humanoid(HumanoidParams::default()),
+            Archetype::Quadruped(QuadrupedParams::default()),
+            Archetype::Winged(crate::plan::WingedParams::default()),
+        ];
+        for body in bodies {
+            let rig =
+                Rig::from_skeleton(&body.skeleton(&crate::Composites::default())).expect("rigs");
+            for limb in Limb::ALL {
+                let mut bones = rig.in_zone(Zone::UpperLimb(limb));
+                bones.extend(rig.in_zone(Zone::LowerLimb(limb)));
+                if bones.len() < 3 {
+                    bones.extend(rig.in_zone(Zone::Extremity(limb)));
+                }
+                let listed = bones.last_chunk::<3>().copied();
+                assert_eq!(rig.limb_chain(limb), listed, "{limb:?}");
+            }
+        }
+        let mut handless =
+            Rig::from_skeleton(&HumanoidParams::default().skeleton(&crate::Composites::default()))
+                .expect("rigs");
+        let [_, elbow, _] = handless.limb_chain(Limb::ForeLeft).expect("an arm");
+        handless.joints.truncate(elbow);
+        assert_eq!(handless.limb_chain(Limb::ForeLeft), None);
     }
 
     #[test]

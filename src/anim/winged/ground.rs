@@ -723,10 +723,12 @@ where
         // The pad first: a blend turns each joint of a leg on its own, and
         // the foot it carries between two that stand on the ground goes into
         // it - a bird setting off sank its pads 28 mm in the first frame.
-        let Some(&pad) = rig.in_zone(Zone::Extremity(limb)).first() else {
+        let mut read = rig.in_zone(Zone::Extremity(limb));
+        let Some(&pad) = read.first() else {
             continue;
         };
-        let posed = pose.forward(rig);
+        read.extend(rig.limb_chain(limb).into_iter().flatten());
+        let posed = pose.forward_to(rig, &read);
         let at = posed.positions[pad];
         if let Some(below) = ground(at) {
             let up = below.normal.normalize_or(Vec3::Y);
@@ -1441,7 +1443,7 @@ where
         .filter(|&joint| joint != pad && rig.joints[joint].zone == Zone::Extremity(limb))
         .map(|joint| (joint, rig.joints[joint].position.y.max(0.0)))
         .collect();
-    let posed = pose.forward(rig);
+    let posed = pose.forward_to(rig, &zone);
     let at = posed.positions[pad];
     let Some(below) = ground(at) else {
         return;

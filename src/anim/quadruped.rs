@@ -327,7 +327,9 @@ pub(super) fn limb_stride(limb: Limb, gait: &Gait, stride: &Stride) -> Stride {
 }
 
 /// Where a joint's turn stands in the world, by the turns above it: a pose's
-/// [`Pose::forward`] for one joint, without the whole rig's positions.
+/// [`Pose::forward`] for one joint, without the whole rig's positions. It
+/// multiplies from the joint up, where a pose goes from the root down, so the
+/// two may differ in the last bit and neither stands in for the other.
 fn turned_at(rig: &Rig, pose: &Pose, joint: usize) -> Quat {
     let mut turn = pose.rotations[joint];
     let mut at = rig.joints[joint].parent;
@@ -380,7 +382,7 @@ pub(super) fn stand(rig: &Rig, pose: &mut Pose, chain: [usize; 3], goal: Vec3, f
     let bend = wrapped(thigh_rest - line_rest).signum();
     let fore = limb.is_fore();
     let winged = rig.wings.is_some();
-    let posed = pose.forward(rig);
+    let posed = pose.forward_to(rig, &[top]);
     // A fore's root turns on its blade with the forearm; a hind's stays.
     let blade = rig.joints[top]
         .parent
@@ -1219,9 +1221,9 @@ pub(super) fn articulate<F>(
                 .distance(rig.joints[chain[2]].position);
             let folded = Vec3::new(0.0, hang * (1.0 - fold.det_cos()), -hang * fold.det_sin())
                 * kin.of_feet(FOLD_RAISES_PAWS, FOLD_RAISES_HOOVES);
-            let goal = pose.forward(rig).positions[pad] + folded;
+            let goal = pose.forward_to(rig, &[pad]).positions[pad] + folded;
             stand(rig, pose, chain, goal, fold);
-            let posed = pose.forward(rig);
+            let posed = pose.forward_to(rig, &[chain[0], chain[2], pad]);
             let hang = posed.positions[chain[2]] - posed.positions[pad];
             let root = posed.positions[chain[0]];
             let joint = |at: usize| rig.joints[at].position;
@@ -1241,7 +1243,7 @@ pub(super) fn articulate<F>(
         // The toes: flat on the ground as the leg stands over them, turned to
         // hold their bearing on a turn and peeled by the roll; in the air they
         // go from that to the fold, with the metapodial's.
-        let at = pose.forward(rig).positions[pad];
+        let at = pose.forward_to(rig, &[pad]).positions[pad];
         let up = ground(at)
             .map_or(Vec3::Y, |ground| ground.normal)
             .normalize_or(Vec3::Y);

@@ -440,11 +440,6 @@ where
     }
 
     for limb in rig.ground_contacts() {
-        // Re-read each limb, because levelling the last one moved the leg it
-        // hangs from. One sweep for all of them was right while this only
-        // assigned a rotation; it stopped being right when it started putting
-        // the contact back (#257).
-        let posed = pose.forward(rig);
         // The joint the foot hangs from — the ankle on a body whose foot is a
         // chain of its own, the last leg node on one whose foot is an attached
         // part. `extremity_joints` answers that without either being assumed.
@@ -461,6 +456,12 @@ where
         // Where the contact stands before the ankle turns. Turning an ankle
         // swings everything hanging off it, and this is the thing that must not
         // move.
+        //
+        // Read afresh for each limb, because levelling the last one moved the
+        // leg it hangs from. One sweep for all of them was right while this
+        // only assigned a rotation; it stopped being right when it started
+        // putting the contact back (#257).
+        let posed = pose.forward_to(rig, &[parent, foot, contact]);
         let held = posed.positions[contact];
 
         // Level against the ground under the foot itself, not under the ankle:
@@ -791,7 +792,7 @@ fn solve_leg_held(
         .iter()
         .all(|&joint| pose.rotations[joint].angle_between(Quat::IDENTITY) <= REST_SLACK);
     if untouched {
-        let posed = pose.forward(rig);
+        let posed = pose.forward_to(rig, &[chain[0], chain[1], chain[2], contact]);
         if posed.positions[contact].distance(target) <= CONTACT_TOLERANCE {
             // The bend first, which costs no second sweep.
             let drawn_as_rests = || {
@@ -824,10 +825,10 @@ fn solve_leg_held(
     let mut reached = false;
     for _ in 0..CONTACT_PASSES {
         attitude(rig, pose, chain, contact, (foot, held), lay, target);
-        let posed = pose.forward(rig);
+        let posed = pose.forward_to(rig, &[chain[0], chain[2], contact]);
         // The convergence check reads the pose the *previous* pass left, which
-        // costs at most one extra pass and saves a whole forward-kinematics
-        // sweep every other one. A limb that cannot reach its goal never meets
+        // costs at most one extra pass and saves resolving the leg again every
+        // other one. A limb that cannot reach its goal never meets
         // the tolerance and spends the full budget, which is the right way for
         // a straining limb to be bounded rather than to spin.
         //
@@ -877,7 +878,7 @@ fn solve_leg_held(
     // extension, so the verdict allows the whole zone — the deliberate half,
     // and as much again for the hang wobbling across the limit — before it
     // cries strain. On the default leg that is 7.1 mm against the old flat 5.
-    reached || pose.forward(rig).positions[contact].distance(target) <= allowed
+    reached || pose.forward_to(rig, &[contact]).positions[contact].distance(target) <= allowed
 }
 
 /// How far a solve would swing `chain`'s middle joint, drawn in `posed`, to
@@ -926,7 +927,7 @@ fn rest_lean(
     let mut stood = pose.clone();
     attitude(rig, &mut stood, chain, contact, (foot, held), lay, target);
     let hang = |drawn: &Posed| drawn.positions[chain[2]] - drawn.positions[contact];
-    hang(&stood.forward(rig)).distance(hang(posed))
+    hang(&stood.forward_to(rig, &[chain[2], contact])).distance(hang(posed))
 }
 
 /// Turns the foot hanging off `chain`'s last joint to `foot`'s attitude:
@@ -952,7 +953,7 @@ fn attitude(
         super::quadruped::stand(rig, pose, chain, target, 0.0);
         return;
     }
-    let carried = pose.forward(rig).rotations[chain[1]];
+    let carried = pose.forward_to(rig, &[chain[1]]).rotations[chain[1]];
     if foot == Foot::Stood {
         let limit = ankle_limit(rig, &FootingConfig::default());
         pose.rotations[chain[2]] = match held {
@@ -1026,8 +1027,8 @@ const CONTACT_PASSES: usize = 6;
 /// metres.
 ///
 /// **Half a millimetre.** The residual after that is smaller than the line a
-/// renderer would draw it with, and each further pass costs a whole
-/// forward-kinematics sweep over the rig. Measured on the default biped over a
+/// renderer would draw it with, and each further pass solves the
+/// leg over again. Measured on the default biped over a
 /// walk: this leaves a hand 0.1–0.3 mm from its goal and takes a walk frame
 /// from 8.1 to 16.4 microseconds, against 24.0 for chasing it to a tenth of a
 /// millimetre.

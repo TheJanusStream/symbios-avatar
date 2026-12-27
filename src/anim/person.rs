@@ -398,7 +398,7 @@ pub(crate) fn stand_on(
         if !leg(rig, pose, chain, ankle, ahead, reach, tread.down) {
             short.push(LEGS[tread.leg]);
         }
-        let shank = pose.forward(rig).rotations[chain[1]];
+        let shank = pose.forward_to(rig, &[chain[1]]).rotations[chain[1]];
         pose.rotations[chain[2]] = shank.inverse() * turned;
         let run = rig.joints[ball].position - rig.joints[chain[2]].position;
         let axis = Vec3::new(run.x, 0.0, run.z)
@@ -420,7 +420,7 @@ fn leg(
     reach: f32,
     down: bool,
 ) -> bool {
-    let posed = pose.forward(rig);
+    let posed = pose.forward_to(rig, &chain);
     let [hip, knee, end] = chain.map(|joint| posed.positions[joint]);
     let (thigh, shank) = (hip.distance(knee), knee.distance(end));
     let toward = ankle - hip;
@@ -517,7 +517,7 @@ impl Stepped {
             let ahead = front.x.det_atan2(front.z);
             let reach = rig.limb_reach(LEGS[leg_at]).unwrap_or(0.0);
             leg(rig, pose, chain, to, ahead, reach, true);
-            let shank = pose.forward(rig).rotations[chain[1]];
+            let shank = pose.forward_to(rig, &[chain[1]]).rotations[chain[1]];
             pose.rotations[chain[2]] = shank.inverse() * turned;
         }
     }

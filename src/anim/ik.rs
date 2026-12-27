@@ -59,7 +59,7 @@ pub fn two_bone(rig: &Rig, pose: &mut Pose, chain: [usize; 3], target: Vec3, pol
         return false;
     }
 
-    let posed = pose.forward(rig);
+    let posed = pose.forward_to(rig, &chain);
     let [root, mid, tip] = chain.map(|joint| posed.positions[joint]);
 
     let upper = root.distance(mid);

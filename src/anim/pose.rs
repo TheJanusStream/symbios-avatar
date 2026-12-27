@@ -61,28 +61,65 @@ impl Pose {
     #[must_use]
     pub fn forward(&self, rig: &Rig) -> Posed {
         let count = rig.len().min(self.rotations.len());
-        let mut positions = Vec::with_capacity(count);
-        let mut rotations = Vec::with_capacity(count);
-
+        let mut posed = Posed {
+            positions: Vec::with_capacity(count),
+            rotations: Vec::with_capacity(count),
+        };
         for index in 0..count {
-            let joint = rig.joints[index];
-            match joint.parent {
-                Some(parent) => {
-                    let parent_rotation: Quat = rotations[parent];
-                    let rest_offset = joint.position - rig.joints[parent].position;
-                    positions.push(positions[parent] + parent_rotation * rest_offset);
-                    rotations.push(parent_rotation * self.rotations[index]);
-                }
-                None => {
-                    positions.push(joint.position + self.translation);
-                    rotations.push(self.rotations[index]);
-                }
-            }
+            let (position, rotation) = self.hung(rig, index, &posed);
+            posed.positions.push(position);
+            posed.rotations.push(rotation);
         }
+        posed
+    }
 
-        Posed {
-            positions,
-            rotations,
+    /// [`Self::forward`] for `joints` alone, and for the joints they hang
+    /// from: the same to the bit, and every other joint not a number.
+    ///
+    /// For a solve that asks after one leg again each time it has moved it
+    /// (#576): a leg hangs from five to a dozen joints, a rig is fifty to two
+    /// hundred.
+    #[must_use]
+    pub(crate) fn forward_to(&self, rig: &Rig, joints: &[usize]) -> Posed {
+        let count = rig.len().min(self.rotations.len());
+        let mut posed = Posed {
+            positions: vec![Vec3::NAN; count],
+            rotations: vec![Quat::NAN; count],
+        };
+        for &joint in joints {
+            self.resolve(rig, joint, &mut posed);
+        }
+        posed
+    }
+
+    /// Resolves one joint into `posed`, and first what it hangs from, as far
+    /// up as nothing has yet.
+    fn resolve(&self, rig: &Rig, index: usize, posed: &mut Posed) {
+        if !posed.positions[index].is_nan() {
+            return;
+        }
+        if let Some(parent) = rig.joints[index].parent {
+            self.resolve(rig, parent, posed);
+        }
+        let (position, rotation) = self.hung(rig, index, posed);
+        posed.positions[index] = position;
+        posed.rotations[index] = rotation;
+    }
+
+    /// Where one joint stands and how it is turned, hung from its parent as
+    /// `posed` has it.
+    fn hung(&self, rig: &Rig, index: usize, posed: &Posed) -> (Vec3, Quat) {
+        let joint = &rig.joints[index];
+        match joint.parent {
+            Some(parent) => {
+                let parent_rotation = posed.rotations[parent];
+                let rest_offset = joint.position - rig.joints[parent].position;
+                (
+                    posed.positions[parent] + parent_rotation * rest_offset,
+                    parent_rotation * self.rotations[index],
+                )
+            }
+            None => (joint.position + self.translation, self.rotations[index]),
         }
     }
 
@@ -297,6 +334,41 @@ mod tests {
             (rest_span - posed_span).abs() < 1e-4,
             "the arm changed length"
         );
+    }
+
+    #[test]
+    fn a_few_joints_resolve_to_what_the_whole_rig_does() {
+        // To the bit, on a pose with every joint turned: a solve that reads one
+        // leg must not move a body that was posed off the whole of it.
+        let rig = rig();
+        let mut pose = Pose::rest(&rig);
+        pose.translation = Vec3::new(0.3, -0.1, 0.7);
+        for (index, turn) in pose.rotations.iter_mut().enumerate() {
+            let by = 0.1 + index as f32 * 0.037;
+            *turn = Rot::x(by) * Rot::y(-0.4 * by) * Rot::z(0.3);
+        }
+        let whole = pose.forward(&rig);
+        let limb = Limb::ForeLeft;
+        let [root, _, tip] = rig.limb_chain(limb).expect("an arm");
+        // The tip before the root it hangs from: the order asked in is free.
+        let some = pose.forward_to(&rig, &[tip, root]);
+        assert_eq!(some.len(), whole.len());
+        let mut above = vec![false; rig.len()];
+        let mut at = Some(tip);
+        while let Some(joint) = at {
+            above[joint] = true;
+            at = rig.joints[joint].parent;
+        }
+        assert!(above[root], "the arm's root is on its way up");
+        for (joint, above) in above.into_iter().enumerate() {
+            if above {
+                assert_eq!(some.positions[joint], whole.positions[joint], "{joint}");
+                assert_eq!(some.rotations[joint], whole.rotations[joint], "{joint}");
+            } else {
+                assert!(some.positions[joint].is_nan(), "{joint} was not asked for");
+                assert!(some.rotations[joint].is_nan(), "{joint} was not asked for");
+            }
+        }
     }
 
     #[test]
