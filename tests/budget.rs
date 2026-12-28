@@ -21,6 +21,12 @@ const TRIANGLES: usize = 25_450;
 /// head and four feet are meshed for a face and hooves rather than a figure's.
 const BEAST_TRIANGLES: usize = 29_800;
 
+/// Triangles an animal of the families may draw, and one with several heads or
+/// tails: its skin, its eyes and its mouth. Its standing hair comes on top, as
+/// much of it as whoever draws it asks for.
+const ANIMAL_TRIANGLES: usize = 17_000;
+const MANY_HEADED_TRIANGLES: usize = 55_000;
+
 /// Draw calls: skin, hair, cloth and eyes.
 const DRAWS: usize = 4;
 
@@ -494,4 +500,33 @@ fn every_quadruped_roll_fits_the_webgl2_budget() {
         bald.1,
         symbios_avatar::hair::fur::MAX_TRIANGLES
     );
+}
+
+#[test]
+fn every_animal_fits_the_webgl2_budget() {
+    use symbios_avatar::AnimalParams;
+    use symbios_avatar::animal::{HEADS, TAILS_MOST, species};
+    let cost = |params: AnimalParams| {
+        let record = AvatarRecord::new("Beast", Archetype::Animal(params));
+        let avatar = Avatar::build_with(&record, &AvatarConfig::default()).expect("it builds");
+        let (tris, draws) = (avatar.budget.tris, avatar.budget.meshes);
+        assert!(draws <= DRAWS, "{draws} draws");
+        assert!(avatar.rig.joints.len() <= 256, "a joint is a byte");
+        tris
+    };
+    for kind in species::ALL {
+        let own = cost(AnimalParams::of(&kind));
+        println!("{}: {own} triangles", kind.name);
+        let most = if kind.heads > 1 || kind.tails > 1 {
+            MANY_HEADED_TRIANGLES
+        } else {
+            ANIMAL_TRIANGLES
+        };
+        assert!(own <= most, "{} costs {own} triangles", kind.name);
+    }
+    let mut params = AnimalParams::of(&species::ALL[0]);
+    (params.heads, params.tails) = (HEADS, TAILS_MOST);
+    let most = cost(params);
+    println!("as many heads and tails as there can be: {most} triangles");
+    assert!(most <= MANY_HEADED_TRIANGLES, "it costs {most} triangles");
 }

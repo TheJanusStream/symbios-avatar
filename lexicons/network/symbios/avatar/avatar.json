@@ -26,7 +26,8 @@
             "refs": [
               "network.symbios.avatar.defs#humanoid",
               "network.symbios.avatar.defs#quadruped",
-              "network.symbios.avatar.defs#winged"
+              "network.symbios.avatar.defs#winged",
+                "network.symbios.avatar.defs#animal"
             ]
           },
           "composites": {

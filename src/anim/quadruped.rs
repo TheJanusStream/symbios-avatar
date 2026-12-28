@@ -1269,6 +1269,51 @@ pub(super) fn articulate<F>(
             swinging
         };
         pose.rotations[pad] = laid * Rot::x(swinging * (toe_fold - wrapped(flexed)));
+        if matches!(phase, Phase::Swing(_)) && rig.wings.is_none() {
+            lift_toes(rig, pose, chain, &extremity, up, ground);
+        }
+    }
+}
+
+/// Lifts the leg in the air by as far as its toes would reach into the ground
+/// below them (#577): folded up behind a leg as short as they are long, a
+/// corgi's went 9 mm into it.
+///
+/// Nothing at either end of a swing, where the foot stands on its toes' tips.
+fn lift_toes<F>(
+    rig: &Rig,
+    pose: &mut Pose,
+    chain: [usize; 3],
+    extremity: &[usize],
+    up: Vec3,
+    ground: &F,
+) where
+    F: Fn(Vec3) -> Option<Ground>,
+{
+    let [pad, ref toes @ ..] = *extremity else {
+        return;
+    };
+    let posed = pose.forward_to(rig, &[chain[0], chain[2], pad]);
+    let from = rig.joints[pad].position;
+    let dip = toes
+        .iter()
+        .map(|&toe| {
+            let tip = rig.joints[toe].position + Vec3::Z * rig.joints[toe].radius;
+            let sole = Vec3::new(tip.x, 0.0, tip.z) - from;
+            let sole = posed.positions[pad] + posed.rotations[pad] * sole;
+            let floor = ground(sole).map_or(0.0, |ground| ground.position.y);
+            floor - sole.y
+        })
+        .fold(0.0, f32::max);
+    if dip <= 0.0 {
+        return;
+    }
+    let held = posed.rotations[chain[2]];
+    let wrist = posed.positions[chain[2]] + up * dip;
+    let root = posed.positions[chain[0]];
+    two_bone(rig, pose, chain, wrist, side_pole(rig, chain, root, wrist));
+    if let Some(parent) = rig.joints[chain[2]].parent {
+        pose.rotations[chain[2]] = turned_at(rig, pose, parent).inverse() * held;
     }
 }
 

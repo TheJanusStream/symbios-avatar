@@ -33,7 +33,7 @@ use glam::Vec3;
 use crate::det::DetMath;
 
 use super::clip::{Clip, Key, Target, Track};
-use crate::plan::{FootKind, Limb};
+use crate::plan::{FootKind, Limb, Zone};
 use crate::rig::Rig;
 
 /// Every beast's emote this module can build, by name.
@@ -85,11 +85,84 @@ pub fn by_name(name: &str) -> Option<Clip> {
     }
 }
 
+/// The emote called `name` as `rig` makes it: a bow no deeper than its legs
+/// are long.
+#[must_use]
+pub fn on(rig: &Rig, name: &str) -> Option<Clip> {
+    match name {
+        "Play Bow" => Some(bowing(bow_of(rig))),
+        _ => by_name(name),
+    }
+}
+
 /// How far a bowing beast's trunk turns nose down about its hips, in quarter
 /// turns, and how far its fore feet stretch out ahead, in the leg's reach.
 /// Provenance: **tuned by render** (#370).
 const BOW_PITCH: f32 = 0.22;
 const BOW_REACH: f32 = 0.5;
+
+/// How far the chest and the elbows of a bowing beast stay off the ground, in
+/// its hind leg's reach - the skin of a chest hangs down between two forelegs
+/// going out - and the furthest its fore feet go out for that.
+const BOW_CHEST: f32 = 0.25;
+const BOW_CLEAR: f32 = 0.02;
+const BOW_FURTHEST: f32 = 1.2;
+
+/// How far down and how far out `rig` bows, as [`BOW_PITCH`] and [`BOW_REACH`]
+/// are written: those, or no deeper than brings its chest to the ground and its
+/// fore feet as far out as keeps its elbows off it. A corgi has a third of a
+/// wolf's way to go down, and its elbows went a fifth of its height into the
+/// ground (#577).
+fn bow_of(rig: &Rig) -> (f32, f32) {
+    let (Some([hip, ..]), Some([_, elbow, _]), Some(leg)) = (
+        rig.limb_chain(Limb::HindLeft),
+        rig.limb_chain(Limb::ForeLeft),
+        rig.limb_reach(Limb::HindLeft),
+    ) else {
+        return (BOW_PITCH, BOW_REACH);
+    };
+    let hips = rig.joints[hip].position;
+    let mut pitch = rig
+        .in_zone(Zone::Chest)
+        .into_iter()
+        .map(|joint| &rig.joints[joint])
+        .filter(|joint| joint.position.z > hips.z)
+        .map(|joint| {
+            // Turned nose down by `t` about the hips it stands at
+            // `hips.y + up cos t - ahead sin t`.
+            let (up, ahead) = (joint.position.y - hips.y, joint.position.z - hips.z);
+            let least = joint.radius + BOW_CHEST * leg - hips.y;
+            let arm = (up * up + ahead * ahead).sqrt();
+            let turn = up.det_atan2(ahead) - (least / arm).clamp(-1.0, 1.0).det_asin();
+            turn / std::f32::consts::FRAC_PI_2
+        })
+        .fold(BOW_PITCH, f32::min)
+        .max(0.0);
+    let clears = |pitch: f32, reach: f32| {
+        let pose = bowing((pitch, reach)).pose(rig, 0.5);
+        let at = pose.forward_to(rig, &[elbow]).positions[elbow];
+        at.y >= rig.joints[elbow].radius + BOW_CLEAR * leg
+    };
+    for _ in 0..4 {
+        if clears(pitch, BOW_REACH) {
+            break;
+        }
+        if clears(pitch, BOW_FURTHEST) {
+            let (mut near, mut far) = (BOW_REACH, BOW_FURTHEST);
+            for _ in 0..4 {
+                let middle = (near + far) * 0.5;
+                if clears(pitch, middle) {
+                    far = middle;
+                } else {
+                    near = middle;
+                }
+            }
+            return (pitch, far);
+        }
+        pitch *= 0.75;
+    }
+    (pitch, BOW_REACH)
+}
 
 /// How far a shaking beast braces down, in its standing leg's reach.
 /// Provenance: **measured** (#370), by `examples/gestureaudit --quadruped`:
@@ -277,10 +350,20 @@ fn timing(rig: &Rig, name: &str) -> Option<(f32, f32)> {
 /// up at whoever it is asking.
 #[must_use]
 pub fn play_bow() -> Clip {
+    bowing((BOW_PITCH, BOW_REACH))
+}
+
+/// [`play_bow`], its trunk going down by `pitch` and its fore feet out by
+/// `reach`.
+fn bowing((pitch, reach): (f32, f32)) -> Clip {
     let (down, up, gone) = (0.25, 0.75, 1.0);
-    let mut tracks = vec![held(Target::Pitch, Vec3::NEG_Z * BOW_PITCH, down, up, gone)];
+    let mut tracks = vec![held(Target::Pitch, Vec3::NEG_Z * pitch, down, up, gone)];
     for limb in [Limb::ForeLeft, Limb::ForeRight] {
-        tracks.push(held(Target::Just(limb), Vec3::Z * BOW_REACH, down, up, gone).in_world());
+        tracks.push(
+            held(Target::Just(limb), Vec3::Z * reach, down, up, gone)
+                .in_world()
+                .laid(),
+        );
     }
     tracks.extend(planted(&[Limb::HindLeft, Limb::HindRight]));
     tracks.push(held(Target::Gaze, Vec3::Y * 0.3, down, up, gone));

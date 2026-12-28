@@ -604,6 +604,263 @@
         }
       }
     },
+    "animal": {
+      "type": "object",
+      "description": "An animal of a species, real or fabled: the species' name and how this animal differs from it. What a species looks like is the reader's to know, so a species drawn better later is drawn better in every record. A reader that does not know this variant reads it as an unknown body, and one that does not know the species shows another animal in its place; both must keep every field.",
+      "required": [
+        "species"
+      ],
+      "properties": {
+        "species": {
+          "type": "string",
+          "description": "Which species it is. More are added; one a reader does not know must be kept as written.",
+          "knownValues": [
+            "wolf",
+            "fox",
+            "retriever",
+            "corgi",
+            "nine-tailed fox",
+            "three-headed hound"
+          ],
+          "maxLength": 192
+        },
+        "cross": {
+          "type": "ref",
+          "ref": "network.symbios.avatar.defs#animalCross",
+          "description": "What it is crossed with. Absent is a pure one."
+        },
+        "traits": {
+          "type": "ref",
+          "ref": "network.symbios.avatar.defs#animalTraits",
+          "description": "How it differs from its species."
+        },
+        "coat": {
+          "type": "string",
+          "description": "Which coat it wears; any species can wear any. Absent is its species' commonest.",
+          "knownValues": [
+            "grey wolf",
+            "black wolf",
+            "white wolf",
+            "brown wolf",
+            "husky",
+            "red fox",
+            "silver fox",
+            "arctic fox",
+            "golden",
+            "cream",
+            "black",
+            "chocolate",
+            "red and white",
+            "tricolour",
+            "blue merle",
+            "spotted",
+            "patched",
+            "ember",
+            "spirit fox"
+          ],
+          "maxLength": 192
+        },
+        "colours": {
+          "type": "ref",
+          "ref": "network.symbios.avatar.defs#animalColours",
+          "description": "Colours of its own over the coat's."
+        },
+        "heads": {
+          "type": "integer",
+          "description": "How many heads it has. Absent or 0 is as many as its species.",
+          "minimum": 0,
+          "maximum": 5,
+          "default": 0
+        },
+        "tails": {
+          "type": "integer",
+          "description": "How many tails it has. Absent or 0 is as many as its species.",
+          "minimum": 0,
+          "maximum": 9,
+          "default": 0
+        }
+      }
+    },
+    "animalCross": {
+      "type": "object",
+      "description": "The other species of a cross, which is always of the same family, and how much of it there is.",
+      "properties": {
+        "with": {
+          "type": "string",
+          "description": "The other species. One of another family, or one a reader does not know, is not crossed in.",
+          "maxLength": 192
+        },
+        "share": {
+          "type": "integer",
+          "description": "How far the animal goes toward the other species. Thousandths, 0 to 1000.",
+          "minimum": 0,
+          "maximum": 1000,
+          "default": 0
+        }
+      }
+    },
+    "animalTraits": {
+      "type": "object",
+      "description": "How an animal differs from its species. Every one absent or 0 is the species itself.",
+      "properties": {
+        "young": {
+          "type": "integer",
+          "description": "How young it looks: a large round head with large eyes, a short muzzle, stout legs on large feet. Thousandths, 0 to 1000.",
+          "minimum": 0,
+          "maximum": 1000,
+          "default": 0
+        },
+        "size": {
+          "type": "integer",
+          "description": "How large it is. However large, an animal stands between 220 and 1800 millimetres high at the withers. Thousandths, -1000 to 1000.",
+          "minimum": -1000,
+          "maximum": 1000,
+          "default": 0
+        },
+        "heft": {
+          "type": "integer",
+          "description": "How heavy it is. Thousandths, -1000 to 1000.",
+          "minimum": -1000,
+          "maximum": 1000,
+          "default": 0
+        },
+        "long": {
+          "type": "integer",
+          "description": "How long its body is behind the shoulders. Thousandths, -1000 to 1000.",
+          "minimum": -1000,
+          "maximum": 1000,
+          "default": 0
+        },
+        "legs": {
+          "type": "integer",
+          "description": "How long its legs are. Thousandths, -1000 to 1000.",
+          "minimum": -1000,
+          "maximum": 1000,
+          "default": 0
+        },
+        "neck": {
+          "type": "integer",
+          "description": "How long its neck is. Thousandths, -1000 to 1000.",
+          "minimum": -1000,
+          "maximum": 1000,
+          "default": 0
+        },
+        "head": {
+          "type": "integer",
+          "description": "How large its head is. Thousandths, -1000 to 1000.",
+          "minimum": -1000,
+          "maximum": 1000,
+          "default": 0
+        },
+        "muzzle": {
+          "type": "integer",
+          "description": "How long its muzzle is. Thousandths, -1000 to 1000.",
+          "minimum": -1000,
+          "maximum": 1000,
+          "default": 0
+        },
+        "eyes": {
+          "type": "integer",
+          "description": "How large its eyes are. Thousandths, -1000 to 1000.",
+          "minimum": -1000,
+          "maximum": 1000,
+          "default": 0
+        },
+        "ears": {
+          "type": "integer",
+          "description": "How large its ears are. Thousandths, -1000 to 1000.",
+          "minimum": -1000,
+          "maximum": 1000,
+          "default": 0
+        },
+        "tail": {
+          "type": "integer",
+          "description": "How long its tail is. Thousandths, -1000 to 1000.",
+          "minimum": -1000,
+          "maximum": 1000,
+          "default": 0
+        },
+        "fur": {
+          "type": "integer",
+          "description": "How long its hair is. Thousandths, -1000 to 1000.",
+          "minimum": -1000,
+          "maximum": 1000,
+          "default": 0
+        }
+      }
+    },
+    "animalColours": {
+      "type": "object",
+      "description": "Colours an animal has of its own. Each is absent until chosen, and absent is the coat's, or the species' iris.",
+      "properties": {
+        "ground": {
+          "type": "array",
+          "description": "What most of the coat is. Three channels of sRGB, thousandths.",
+          "items": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 1000
+          },
+          "minLength": 3,
+          "maxLength": 3
+        },
+        "dark": {
+          "type": "array",
+          "description": "The coat's shade: a saddle, a mask, a stripe. Three channels of sRGB, thousandths.",
+          "items": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 1000
+          },
+          "minLength": 3,
+          "maxLength": 3
+        },
+        "light": {
+          "type": "array",
+          "description": "The coat's light: a belly, a cheek, a bib. Three channels of sRGB, thousandths.",
+          "items": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 1000
+          },
+          "minLength": 3,
+          "maxLength": 3
+        },
+        "warm": {
+          "type": "array",
+          "description": "The coat's second colour: patches, a warm tone. Three channels of sRGB, thousandths.",
+          "items": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 1000
+          },
+          "minLength": 3,
+          "maxLength": 3
+        },
+        "leather": {
+          "type": "array",
+          "description": "The nose, the lips and the rims of the eyes. Three channels of sRGB, thousandths.",
+          "items": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 1000
+          },
+          "minLength": 3,
+          "maxLength": 3
+        },
+        "iris": {
+          "type": "array",
+          "description": "The iris. Three channels of sRGB, thousandths.",
+          "items": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 1000
+          },
+          "minLength": 3,
+          "maxLength": 3
+        }
+      }
+    },
     "quadrupedCoat": {
       "type": "object",
       "description": "A quadruped's coat (#368), recorded as coat-genetics loci: a reader derives the colours from the loci, so a coat stays a few small values, a cross can take each locus from either parent, and a creator changes a coat the way it varies in life - a liver dog is the black dog's coat with one locus turned. The genetics are a game's: every locus is open to every family, whichever one carries it in life. A locus value a reader does not recognise reads as that locus's default. Beside the loci, 'colours' holds whatever a creator picked over them (#401).",

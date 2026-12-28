@@ -46,7 +46,7 @@ pub mod skin;
 pub mod socket;
 pub mod surface;
 
-use glam::{Vec2, Vec3};
+use glam::{Quat, Vec2, Vec3};
 use std::collections::VecDeque;
 use thiserror::Error;
 
@@ -276,6 +276,14 @@ pub struct Rig {
         serde(default, skip_serializing_if = "Vec::is_empty")
     )]
     pub moving: Vec<Moving>,
+    /// Joints that do what another joint does: the further heads and tails of
+    /// a fabled animal. Written into a pose by [`Self::follow`]. Empty on
+    /// everybody else, and then left out of a sent rig.
+    #[cfg_attr(
+        feature = "serde-avatar",
+        serde(default, skip_serializing_if = "Vec::is_empty")
+    )]
+    pub twins: Vec<Twin>,
     /// The cloth this body wears that hangs free, a skirt or a cloak, turned
     /// by [`Self::drape`]. Empty on everybody else, and then left out of a
     /// sent rig.
@@ -294,6 +302,18 @@ pub struct Rig {
         serde(default, skip_serializing_if = "Option::is_none")
     )]
     pub build: Option<Build>,
+}
+
+/// A joint that does what another does, turned the way it stands beside it.
+#[derive(Clone, Copy, Debug, PartialEq)]
+#[cfg_attr(feature = "serde-avatar", derive(serde::Serialize, serde::Deserialize))]
+pub struct Twin {
+    /// The joint.
+    pub joint: usize,
+    /// Whose turns it makes: a joint that is nobody's twin.
+    pub of: usize,
+    /// How it stands turned beside that one, in the body's resting frame.
+    pub turn: Quat,
 }
 
 /// A joint that moves by itself: round and round, or to and fro.
@@ -409,7 +429,7 @@ impl Moving {
 
     /// How it stands.
     #[must_use]
-    pub fn turn(&self, at: &Stirring) -> glam::Quat {
+    pub fn turn(&self, at: &Stirring) -> Quat {
         use crate::det::{DetMath, Rot};
         let round = |rate: f32, seconds: f32| {
             (rate * seconds + self.phase).rem_euclid(1.0) * std::f32::consts::TAU
@@ -535,6 +555,7 @@ impl Rig {
             wings: None,
             arm_drop: plain_drop(),
             moving: Vec::new(),
+            twins: Vec::new(),
             drapes: Vec::new(),
             build: None,
         })
@@ -550,7 +571,7 @@ impl Rig {
     pub fn stir(&self, pose: &mut crate::anim::Pose, at: &Stirring) {
         for moving in &self.moving {
             if let Some(rotation) = pose.rotations.get_mut(moving.joint) {
-                *rotation = glam::Quat::IDENTITY;
+                *rotation = Quat::IDENTITY;
             }
         }
         for moving in &self.moving {
@@ -558,7 +579,24 @@ impl Rig {
                 *rotation *= moving.turn(at);
             }
         }
+        self.follow(pose);
         self.drape(pose);
+    }
+
+    /// Has every twin ([`Self::twins`]) make the turns of the joint it goes
+    /// with. The last thing done to a pose, after the blink and the glance: a
+    /// [`Driver`](crate::anim::Driver) does it, and so does
+    /// [`Avatar::posed`](crate::Avatar::posed) and [`Self::stir`]. Doing it
+    /// twice changes nothing.
+    pub fn follow(&self, pose: &mut crate::anim::Pose) {
+        for twin in &self.twins {
+            let Some(&first) = pose.rotations.get(twin.of) else {
+                continue;
+            };
+            if let Some(rotation) = pose.rotations.get_mut(twin.joint) {
+                *rotation = twin.turn * first * twin.turn.inverse();
+            }
+        }
     }
 
     /// Hangs a joint off an existing one, and returns its index.

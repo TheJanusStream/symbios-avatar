@@ -27,8 +27,8 @@ use symbios_avatar::anim::heading::Heading;
 use symbios_avatar::anim::{Lead, Pattern, Posed};
 use symbios_avatar::anim::{emote, gesture};
 use symbios_avatar::{
-    Archetype, Avatar, AvatarConfig, AvatarRecord, Leap, Limb, Pose, QuadrupedParams, Rig, Role,
-    Speed, Vec3, Zone, plan,
+    AnimalParams, Archetype, Avatar, AvatarConfig, AvatarRecord, Leap, Limb, Pose, QuadrupedParams,
+    Rig, Role, Speed, Vec3, Zone, plan,
 };
 
 /// The seed every instrument here stands its body's idle and blink on.
@@ -908,7 +908,13 @@ fn a_swimming_beast_paddles_at_its_legs_pace() {
 /// **The middle, from a tenth of the way in to six tenths**, because that is
 /// where nothing turns a foot: before it a landing settles, after it the heel
 /// lifts about a toe that stays put. A foot that moves in between is sliding.
-fn midstance_slide(rig: &Rig, pace: f32, swing: f32, turn: f32, heading: Option<Heading>) -> f32 {
+pub(crate) fn midstance_slide(
+    rig: &Rig,
+    pace: f32,
+    swing: f32,
+    turn: f32,
+    heading: Option<Heading>,
+) -> f32 {
     let mut driver = Driver::seeded(INSTRUMENT_SEED);
     let feet: Vec<(Limb, usize)> = rig
         .ground_contacts()
@@ -5191,10 +5197,55 @@ fn a_beast_at_rest_on_a_gentle_slope_keeps_its_feet_on_it() {
     assert!(wrong.is_empty(), "{}", wrong.join("\n"));
 }
 
+/// **The toes of a beast standing on a slope lie along it** (#577): up it, down
+/// it and across. Level as at rest, a wolf's went 17 mm into a hill of 20
+/// degrees it stood facing, its paws standing on the tips.
+#[test]
+fn the_toes_of_a_beast_standing_on_a_slope_lie_along_it() {
+    let mut wrong = Vec::new();
+    for (what, avatar) in slope_beasts() {
+        let rig = &avatar.rig;
+        for (up, across) in [(0.364, 0.0), (-0.364, 0.0), (0.0, 0.364), (0.0, 0.0)] {
+            let height = |at: Vec3| up * at.z + across * at.x;
+            let hill = |at: Vec3| {
+                Some(symbios_avatar::anim::Ground {
+                    position: Vec3::new(at.x, height(at), at.z),
+                    normal: Vec3::new(-across, 1.0, -up).normalize(),
+                })
+            };
+            let mut driver = Driver::seeded(INSTRUMENT_SEED);
+            let mut posed = None;
+            for _ in 0..180 {
+                let inputs = Inputs {
+                    delta: STEP,
+                    ..Inputs::default()
+                };
+                posed = driver.drive(rig, &inputs, hill);
+            }
+            let posed = posed.expect("an unheld body is posed").pose.forward(rig);
+            for limb in rig.ground_contacts() {
+                for &toe in rig.in_zone(Zone::Extremity(limb)).iter().skip(1) {
+                    let along = posed.rotations[toe] * Vec3::Y;
+                    let off = along
+                        .angle_between(Vec3::new(-across, 1.0, -up))
+                        .to_degrees();
+                    if off > 2.0 {
+                        wrong.push(format!(
+                            "{what} on ({up}, {across}): the toes of its {limb:?} are {off:.1} \
+                             degrees off the ground"
+                        ));
+                    }
+                }
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
 /// How far a pad of a beast at rest on a slope may stand off it, against how
 /// far it stands off the level, in metres. Provenance: **measured** (#413):
-/// HEAD's own, a horse lying on a grade of .1, 0.46 mm.
-const GENTLE_SLOPE_OFF: f32 = 0.001;
+/// a horse lying on a grade of .1, 0.46 mm, and a wolf sitting on it 1.1 (#577).
+const GENTLE_SLOPE_OFF: f32 = 0.0015;
 
 #[test]
 fn what_a_body_stood_on_goes_no_further_than_the_body() {
@@ -5473,9 +5524,14 @@ fn a_driver_carried_onto_a_rebuilt_body_mid_rest_does_not_jump() {
 /// from the middle of its hips to the middle of its shoulders against the
 /// level, and the line across both girdles from right to left.
 fn trunk_turn(rig: &Rig, at: &[Vec3]) -> (f32, f32) {
+    // A fore leg's at the root of its blade: the blade slides with the stride,
+    // and a corgi's carries the shoulder up and down by 11 degrees of a trunk
+    // that stays level (#577).
     let top = |limb: Limb| {
-        rig.limb_chain(limb)
-            .map_or(Vec3::ZERO, |chain| at[chain[0]])
+        rig.limb_chain(limb).map_or(Vec3::ZERO, |chain| {
+            let blade = rig.joints[chain[0]].parent.filter(|_| limb.is_fore());
+            at[blade.unwrap_or(chain[0])]
+        })
     };
     let hips = (top(Limb::HindLeft) + top(Limb::HindRight)) * 0.5;
     let shoulders = (top(Limb::ForeLeft) + top(Limb::ForeRight)) * 0.5;
@@ -5748,8 +5804,8 @@ const TRUNK_TURN_OVER: f32 = 2.0;
 /// turned 3.1 to 3.2 over the one blend, and over the longer one 1.0 to 1.1.
 const WATER_TURN_OVER: f32 = 0.25;
 
-/// The beasts the slope sweeps below are driven as: a dog, a horse and a rolled
-/// body.
+/// The beasts the slope sweeps below are driven as: a dog, a horse, a rolled
+/// body, and of the species a tall one and a low one.
 fn slope_beasts() -> Vec<(&'static str, Avatar)> {
     [
         ("dog", {
@@ -5766,6 +5822,8 @@ fn slope_beasts() -> Vec<(&'static str, Avatar)> {
             "roll 1",
             AvatarRecord::rolled("Beast", Archetype::Quadruped(QuadrupedParams::default()), 1),
         ),
+        ("wolf", species("wolf")),
+        ("corgi", species("corgi")),
     ]
     .into_iter()
     .map(|(what, mut record)| {
@@ -5781,6 +5839,15 @@ fn slope_beasts() -> Vec<(&'static str, Avatar)> {
         (what, avatar)
     })
     .collect()
+}
+
+/// A record of the species of that name, as its page has it.
+fn species(name: &str) -> AvatarRecord {
+    let species = symbios_avatar::animal::species::ALL
+        .iter()
+        .find(|species| species.name == name)
+        .expect("a species of that name");
+    AvatarRecord::new("Beast", Archetype::Animal(AnimalParams::of(species)))
 }
 
 /// Twenty-five degrees, as a grade.
@@ -5834,10 +5901,11 @@ fn a_beasts_trunk_follows_its_ground_switching_source_over_a_few_frames() {
 
 /// How much more than on an unbroken 25 degree slope a beast's trunk may turn
 /// in a frame as its ground switches between the slope and the level, in
-/// degrees. Provenance: **measured** (#413): the follow turns it 2.9 a frame,
-/// and as much over what the states turn it themselves, standing; walking and
-/// turning, where those turns fall in other frames, a horse's 2.6.
-const SWITCH_TURN_OVER: f32 = 3.0;
+/// degrees. Provenance: **measured** (#413, and #577 at the blades' roots): the
+/// follow turns it 2.9 a frame, and as much over what the states turn it
+/// themselves, standing; walking, where a landing falls into the switch, a
+/// rolled body's 3.7.
+const SWITCH_TURN_OVER: f32 = 4.0;
 
 /// A leap up off a slope and its landing.
 const LEAPT: [(&str, State); 3] = [

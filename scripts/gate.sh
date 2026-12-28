@@ -219,11 +219,11 @@ nudge() {
             (
                 guarded env SHIM_FN=all SHIM_DIR=$dir SHIM_ULPS=$ulps LD_PRELOAD="$shim" "$lib" \
                     anim:: face::beast:: uv:: texture::coat:: texture::bake:: \
-                    plan:: record:: hair::fur:: cage:: rig::junction avatar:: \
+                    plan:: record:: hair::fur:: cage:: rig::junction avatar:: animal:: \
                     > "$logs/libm-$dir$ulps-lib.log" 2>&1
                 echo $? > "$results/libm-$dir$ulps-lib"
                 guarded env SHIM_FN=all SHIM_DIR=$dir SHIM_ULPS=$ulps LD_PRELOAD="$shim" "$int" \
-                    driver:: rest:: uv:: budget:: lexicon:: \
+                    driver:: rest:: uv:: budget:: lexicon:: animal:: \
                     > "$logs/libm-$dir$ulps-int.log" 2>&1
                 echo $? > "$results/libm-$dir$ulps-int"
             ) &

@@ -6,10 +6,11 @@
 //! each other here rather than trusted to stay in step.
 
 use serde_json::Value;
+use symbios_avatar::animal::Traits;
 use symbios_avatar::hair;
 use symbios_avatar::{
-    Archetype, AvatarRecord, BrowStyle, ChinStyle, FlankStyle, HumanoidParams, MoustacheStyle,
-    ProfileRecord, QuadrupedParams, ScalpStyle,
+    AnimalParams, Archetype, AvatarRecord, BrowStyle, ChinStyle, FlankStyle, HumanoidParams,
+    MoustacheStyle, ProfileRecord, QuadrupedParams, ScalpStyle,
 };
 
 /// Loads one published lexicon document.
@@ -166,6 +167,44 @@ fn an_unknown_archetype_round_trips_through_the_union() {
     );
 }
 
+/// An animal with everything about it that is written only when it is there.
+fn an_animal() -> AnimalParams {
+    use symbios_avatar::plan::{Cross, OwnColours};
+    let some = 0.5;
+    AnimalParams {
+        cross: Some(Cross {
+            with: "fox".into(),
+            share: some,
+        }),
+        traits: Traits {
+            young: some,
+            size: some,
+            heft: some,
+            long: some,
+            legs: some,
+            neck: some,
+            head: some,
+            muzzle: some,
+            eyes: some,
+            ears: some,
+            tail: some,
+            fur: some,
+        },
+        coat: "husky".into(),
+        colours: OwnColours {
+            ground: Some([some; 3]),
+            dark: Some([some; 3]),
+            light: Some([some; 3]),
+            warm: Some([some; 3]),
+            leather: Some([some; 3]),
+            iris: Some([some; 3]),
+        },
+        heads: 2,
+        tails: 3,
+        ..AnimalParams::default()
+    }
+}
+
 #[test]
 fn every_archetype_variant_is_declared_and_named_by_its_ref() {
     let defs = lexicon("defs");
@@ -184,6 +223,7 @@ fn every_archetype_variant_is_declared_and_named_by_its_ref() {
             blend: 0.5,
             ..Default::default()
         }),
+        Archetype::Animal(an_animal()),
     ] {
         let json = serde_json::to_value(&archetype).expect("serialises");
         let tag = json["$type"]
@@ -220,6 +260,7 @@ fn axes_are_written_as_integers_because_atproto_has_no_float_type() {
     // the network cannot represent.
     let record = AvatarRecord::new("Integers", Archetype::default());
     let json = serde_json::to_value(&record).expect("serialises");
+    let animal = serde_json::to_value(an_animal()).expect("serialises");
 
     fn assert_no_floats(value: &Value, path: &str) {
         match value {
@@ -242,6 +283,7 @@ fn axes_are_written_as_integers_because_atproto_has_no_float_type() {
     }
 
     assert_no_floats(&json, "record");
+    assert_no_floats(&animal, "animal");
 }
 
 #[test]
@@ -726,7 +768,21 @@ fn every_declared_field_is_one_the_crate_actually_writes() {
     // is exactly one Rust type's serialised shape and that is what makes the
     // comparison total rather than a spot check.
     let defs = lexicon("defs");
-    let cases: [(&str, Value); 28] = [
+    let animal = an_animal();
+    let cases: [(&str, Value); 32] = [
+        ("animal", serde_json::to_value(&animal).expect("serialises")),
+        (
+            "animalCross",
+            serde_json::to_value(&animal.cross).expect("serialises"),
+        ),
+        (
+            "animalTraits",
+            serde_json::to_value(animal.traits).expect("serialises"),
+        ),
+        (
+            "animalColours",
+            serde_json::to_value(animal.colours).expect("serialises"),
+        ),
         (
             "composites",
             serde_json::to_value(symbios_avatar::Composites::default()).expect("serialises"),
@@ -935,6 +991,16 @@ fn every_stored_choice_is_declared_with_the_names_the_crate_writes() {
             .collect()
     };
     let cases = [
+        (
+            "animal",
+            "species",
+            written(&symbios_avatar::animal::species::ALL, |own| own.name),
+        ),
+        (
+            "animal",
+            "coat",
+            written(&symbios_avatar::animal::coats::ALL, |own| own.name),
+        ),
         ("quadruped", "family", written(&Family::ALL, Family::name)),
         ("quadruped", "hybrid", written(&Family::ALL, Family::name)),
         ("quadruped", "pupil", written(&Pupil::ALL, Pupil::name)),

@@ -86,6 +86,7 @@ macro_rules! named {
 }
 
 mod anatomy;
+mod animal;
 pub(crate) mod beast_foot;
 pub(crate) mod beast_head;
 mod coat;
@@ -109,6 +110,7 @@ use serde::{Deserialize, Serialize};
 use crate::skeleton::Skeleton;
 
 pub use anatomy::{Anatomy, FootKind, HeadKind, Legs, TrunkKind};
+pub use animal::{AnimalParams, Cross, OwnColours};
 pub use beast_foot::BeastFeet;
 pub use beast_head::BeastHead;
 pub use coat::{Agouti, Coat, CoatChannel, CoatColours, Fantasy, Pattern, Pigment, White};
@@ -652,6 +654,8 @@ pub const HUMANOID_TYPE: &str = "network.symbios.avatar.defs#humanoid";
 pub const QUADRUPED_TYPE: &str = "network.symbios.avatar.defs#quadruped";
 /// Type name of the winged variant (#420): a bird, a bat, a glider.
 pub const WINGED_TYPE: &str = "network.symbios.avatar.defs#winged";
+/// Type name of the animal variant, in the shared definitions lexicon.
+pub const ANIMAL_TYPE: &str = "network.symbios.avatar.defs#animal";
 
 /// Which kind of body a record describes.
 ///
@@ -684,6 +688,11 @@ pub enum Archetype {
     /// the honest stand-in: nothing about the plan is on a field an older
     /// reader knows, so its record survives that reader's rewrite whole.
     Winged(WingedParams),
+    /// An animal of a species, real or fabled (#577): see [`crate::animal`].
+    ///
+    /// A build from before it reads it as [`Self::Unknown`], as it does a
+    /// winged one.
+    Animal(AnimalParams),
     /// A body this build does not know about, preserved as written.
     Unknown {
         /// The `$type` that was read.
@@ -700,6 +709,7 @@ impl Serialize for Archetype {
             Archetype::Humanoid(params) => (HUMANOID_TYPE, serde_json::to_value(params)),
             Archetype::Quadruped(params) => (QUADRUPED_TYPE, serde_json::to_value(params)),
             Archetype::Winged(params) => (WINGED_TYPE, serde_json::to_value(params)),
+            Archetype::Animal(params) => (ANIMAL_TYPE, serde_json::to_value(params)),
             Archetype::Unknown { type_name, fields } => {
                 let mut map = serializer.serialize_map(Some(fields.len() + 1))?;
                 map.serialize_entry("$type", type_name)?;
@@ -751,6 +761,9 @@ impl<'de> Deserialize<'de> for Archetype {
             WINGED_TYPE => serde_json::from_value(body)
                 .map(Archetype::Winged)
                 .map_err(D::Error::custom),
+            ANIMAL_TYPE => serde_json::from_value(body)
+                .map(Archetype::Animal)
+                .map_err(D::Error::custom),
             _ => Ok(Archetype::Unknown {
                 type_name,
                 fields: match body {
@@ -780,6 +793,7 @@ impl Archetype {
             Archetype::Humanoid(_) => 1,
             Archetype::Quadruped(_) => 2,
             Archetype::Winged(_) => winged::WINGED_TAG,
+            Archetype::Animal(_) => animal::ANIMAL_TAG,
             Archetype::Unknown { .. } => 0,
         }
     }
@@ -791,6 +805,7 @@ impl Archetype {
             Archetype::Humanoid(_) => "humanoid",
             Archetype::Quadruped(_) => "quadruped",
             Archetype::Winged(_) => "winged",
+            Archetype::Animal(_) => "animal",
             Archetype::Unknown { type_name, .. } => type_name,
         }
     }
@@ -802,7 +817,11 @@ impl Archetype {
     /// [`Archetype::skeleton`] hands back.
     #[must_use]
     pub fn is_understood(&self) -> bool {
-        !matches!(self, Archetype::Unknown { .. })
+        match self {
+            Archetype::Humanoid(_) | Archetype::Quadruped(_) | Archetype::Winged(_) => true,
+            Archetype::Animal(params) => params.is_understood(),
+            Archetype::Unknown { .. } => false,
+        }
     }
 
     /// Clamps the wrapped parameters into range.
@@ -815,6 +834,7 @@ impl Archetype {
             Archetype::Humanoid(params) => params.sanitize(),
             Archetype::Quadruped(params) => params.sanitize(),
             Archetype::Winged(params) => params.sanitize(),
+            Archetype::Animal(params) => params.sanitize(),
             Archetype::Unknown { .. } => {}
         }
     }
@@ -831,6 +851,7 @@ impl Archetype {
             Archetype::Humanoid(params) => params.anatomy(),
             Archetype::Quadruped(params) => params.anatomy(),
             Archetype::Winged(params) => params.anatomy(),
+            Archetype::Animal(params) => params.anatomy(),
             Archetype::Unknown { .. } => Anatomy::HUMAN,
         }
     }
@@ -844,6 +865,7 @@ impl Archetype {
             Archetype::Humanoid(params) => params.composite_priors(),
             Archetype::Quadruped(params) => params.composite_priors(),
             Archetype::Winged(params) => params.composite_priors(),
+            Archetype::Animal(params) => params.composite_priors(),
             Archetype::Unknown { .. } => CompositePriors::PERSON,
         }
     }
@@ -855,6 +877,7 @@ impl Archetype {
             Archetype::Humanoid(params) => params.iris(shade),
             Archetype::Quadruped(params) => params.iris(shade),
             Archetype::Winged(params) => params.iris(shade),
+            Archetype::Animal(params) => params.iris(shade),
             Archetype::Unknown { .. } => crate::face::eye::iris_pigment(shade),
         }
     }
@@ -871,6 +894,7 @@ impl Archetype {
             Archetype::Humanoid(params) => params.skeleton(composites),
             Archetype::Quadruped(params) => params.skeleton(composites),
             Archetype::Winged(params) => params.skeleton(composites),
+            Archetype::Animal(params) => params.skeleton(composites),
             Archetype::Unknown { .. } => HumanoidParams::default().skeleton(composites),
         }
     }
@@ -883,6 +907,7 @@ impl Archetype {
         match self {
             Archetype::Quadruped(params) => params.reroll_family(rolls),
             Archetype::Winged(params) => params.reroll_family(rolls),
+            Archetype::Animal(params) => params.reroll_kind(rolls, None),
             Archetype::Humanoid(_) | Archetype::Unknown { .. } => {}
         }
     }
@@ -896,6 +921,7 @@ impl Archetype {
             Archetype::Humanoid(params) => params.reroll(category, rolls, composites),
             Archetype::Quadruped(params) => params.reroll(category, rolls, composites),
             Archetype::Winged(params) => params.reroll(category, rolls, composites),
+            Archetype::Animal(params) => params.reroll(category, rolls, composites),
             Archetype::Unknown { .. } => {}
         }
     }
@@ -907,6 +933,7 @@ impl Archetype {
             Archetype::Humanoid(params) => params.encode(out),
             Archetype::Quadruped(params) => params.encode(out),
             Archetype::Winged(params) => params.encode(out),
+            Archetype::Animal(params) => params.encode(out),
             Archetype::Unknown { .. } => {}
         }
     }
@@ -923,6 +950,7 @@ impl Archetype {
             1 => Ok(Archetype::Humanoid(HumanoidParams::decode(bytes)?)),
             2 => Ok(Archetype::Quadruped(QuadrupedParams::decode(bytes)?)),
             winged::WINGED_TAG => Ok(Archetype::Winged(WingedParams::decode(bytes)?)),
+            animal::ANIMAL_TAG => Ok(Archetype::Animal(AnimalParams::decode(bytes)?)),
             other => Err(PlanDecodeError::UnknownArchetype(other)),
         }
     }

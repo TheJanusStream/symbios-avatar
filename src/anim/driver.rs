@@ -2403,6 +2403,7 @@ impl Driver {
         if let Some(eyes) = inputs.eyes {
             eyes.blink(&mut posed, closure);
         }
+        rig.follow(&mut posed);
         Some(Driven {
             pose: posed,
             closure,
@@ -2902,6 +2903,7 @@ impl Driver {
         if let Some(eyes) = inputs.eyes {
             eyes.blink(&mut posed, closure);
         }
+        rig.follow(&mut posed);
         self.source = Source::Rest;
         self.transition = None;
         self.stepped = None;

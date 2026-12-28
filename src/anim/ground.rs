@@ -383,8 +383,36 @@ where
             }
         }
     }
+    if holding != Foot::Carried && rig.four_legged() && rig.wings.is_none() {
+        lay_toes(rig, pose, &footing.planted, &beneath);
+    }
 
     footing
+}
+
+/// Lays the toes of a beast's planted feet along the ground.
+///
+/// Its foot is stood upright whatever the ground does, so that what meets a
+/// slope is the toes: level as at rest, a wolf's went 17 mm into a hill of 20
+/// degrees it stood facing (#577). Turned about the contact joint, which stays
+/// where it was planted. A stride lays them itself, with the roll of the step
+/// (`super::quadruped::articulate`).
+fn lay_toes<F>(rig: &Rig, pose: &mut Pose, limbs: &[Limb], beneath: &F)
+where
+    F: Fn(Vec3) -> Option<Ground>,
+{
+    for &limb in limbs {
+        let joints = rig.extremity_joints(limb);
+        let [ankle, contact, _, ..] = joints[..] else {
+            continue;
+        };
+        let posed = pose.forward_to(rig, &[ankle, contact]);
+        let up = beneath(posed.positions[contact]).map_or(Vec3::Y, |ground| ground.normal);
+        if up != Vec3::Y {
+            let along = det::from_rotation_arc(Vec3::Y, up.normalize_or(Vec3::Y));
+            pose.rotations[contact] = posed.rotations[ankle].inverse() * along;
+        }
+    }
 }
 
 /// How far above the floor a contact joint rests when the body stands.

@@ -1,0 +1,18 @@
+[package]
+name = "furrier"
+version = "0.0.0"
+edition = "2024"
+publish = false
+
+# Makes the one hide every four-legged animal wears, `assets/hide.bin`. See `src/main.rs`.
+[workspace]
+
+[dependencies]
+glam = "0.33"
+png = "0.18"
+rayon = "1"
+symbios-avatar = { path = "../.." }
+
+[profile.release]
+debug = false
+incremental = true

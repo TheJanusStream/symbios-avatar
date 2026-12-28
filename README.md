@@ -3,14 +3,16 @@
 Parametric humanoid and creature bodies from records of a few kilobytes. The
 engine-agnostic half of the pair; [`bevy_symbios_avatar`] binds it to Bevy.
 
-Creatures are generated entirely from code. People grow from one human figure
+Creatures are generated from code, and the animals of the new families from one
+hide of ours, `assets/hide.bin`, stretched over the page of numbers each species
+is. People grow from one human figure
 the crate carries, `assets/human.bin`: half a megabyte of shape data derived
 from Google's free scan model, and some seventy directions that move it from as
 real as a scan to a cartoon. `assets/wear.bin` holds the cut of 26 garments,
 sculpted for that figure by a tool of ours and fitted to every body it can take.
 Hair, eyes, paint, dyes, weaves and ornaments are generated.
 
-The third asset is motion: `assets/clips.bin` holds twelve animations
+The fourth asset is motion: `assets/clips.bin` holds twelve animations
 retargeted from a CC0 reference library. It is a development reference rather
 than a runtime motion source — runtime motion is procedural — and it is behind
 an off-by-default feature. See [`docs/clips.md`](docs/clips.md) for which clip
@@ -21,6 +23,8 @@ creature   Record  ──►  Skeleton  ──►  control cage  ──►  Catm
            (~2 KiB)     (capsules)     (quad-dominant)    (smooth, all-quad)
 
 person     Record  ──►  Skeleton  ──►  measured figure, moved by the sliders  ──►  render mesh
+
+animal     Record  ──►  a species' page, bent by the sliders  ──►  sculpt and skeleton  ──►  the hide laid over it
 ```
 
 ```rust
@@ -46,6 +50,12 @@ A creature's stages are public - `build_cage`, `catmull_clark`, `skin::bind`,
 the examples consume.
 
 ## What it does
+
+- **An animal is a species of a family, and a species is a page of numbers.** `Archetype::Animal` names it - so far the
+  dogs: wolf, fox, two house dogs, a nine-tailed fox and a three-headed hound - and bends it by twelve sliders, from the
+  real animal to a cub or a caricature. Species of one family cross, coats and colours are free, and up to five heads
+  and nine tails move with the first. Its hair is a `Pelt`: how long it is and which way it lies at every point, for a
+  renderer to stand up in layers.
 
 - **A body is a record, not a mesh.** Fourteen plan axes for a person
   (nineteen for a quadruped, with its pupils, nose and feet as parts, any
@@ -437,6 +447,8 @@ MIT, for the code.
 Apache License 2.0: [`assets/NOTICE-GNM.md`](assets/NOTICE-GNM.md) says what was taken and what was changed.
 
 `assets/wear.bin`, the garments, is our own design, cut to fit that figure.
+
+`assets/hide.bin`, the animals' hide and feet, is our own design too.
 
 `assets/clips.bin` is derived from [mesh2motion](https://github.com/scottpetrovic/mesh2motion-app)'s
 animations, which are CC0 1.0 — a public-domain dedication that asks for nothing,

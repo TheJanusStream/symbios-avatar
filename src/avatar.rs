@@ -251,6 +251,13 @@ pub struct Parts {
         serde(default, skip_serializing_if = "Option::is_none")
     )]
     pub adornments: Option<face::beast::Adornments>,
+    /// What else is drawn with the eyes, whole, coloured and held by its own
+    /// joints: an animal's teeth and tongue, and the eyes of its further heads.
+    #[cfg_attr(
+        feature = "serde-avatar",
+        serde(default, skip_serializing_if = "Option::is_none")
+    )]
+    pub beside: Option<PolyMesh>,
     /// A colour over the atlas at each body vertex, or empty for none: a
     /// beast's palate, which its shut jaw hides (#367).
     #[cfg_attr(feature = "serde-avatar", serde(skip))]
@@ -388,6 +395,15 @@ pub struct Avatar {
     /// a coarser grid, bound and placed as the near fur is.
     #[cfg_attr(feature = "serde-avatar", serde(default))]
     pub far_hair: Option<AvatarMesh>,
+    /// The fur that stands on the [`MeshKind::Skin`] entry of [`Self::meshes`],
+    /// a vertex of it each, if this is an animal with any: what a renderer
+    /// draws over the painted coat where the body is near
+    /// ([`crate::animal::Pelt::shells`]).
+    #[cfg_attr(
+        feature = "serde-avatar",
+        serde(default, skip_serializing_if = "Option::is_none")
+    )]
+    pub pelt: Option<crate::animal::Pelt>,
     /// The parts the merge was made from.
     pub parts: Parts,
 }
@@ -443,6 +459,7 @@ impl Avatar {
             Archetype::Unknown { .. } => {
                 return crate::human::build(record, &HumanoidParams::default(), config);
             }
+            Archetype::Animal(params) => return params.animal().build(config),
             Archetype::Quadruped(_) | Archetype::Winged(_) => {}
         }
         let skeleton = record.skeleton();
@@ -614,7 +631,9 @@ impl Avatar {
             Archetype::Winged(params) => {
                 texture::coat::paint_coat(&geometry, &rig, &params.coat(), &anatomy, None)
             }
-            Archetype::Humanoid(_) | Archetype::Unknown { .. } => return None,
+            Archetype::Humanoid(_) | Archetype::Animal(_) | Archetype::Unknown { .. } => {
+                return None;
+            }
         };
 
         // **A beast's fur** (#369): the hair system's grown layer on the
@@ -660,6 +679,7 @@ impl Avatar {
             budget: Budget::default(),
             finish: None,
             far_hair,
+            pelt: None,
             skin: painted,
             cloth: None,
             rig,
@@ -667,6 +687,7 @@ impl Avatar {
                 fur,
                 beast,
                 adornments,
+                beside: None,
                 tint,
                 feet,
                 eyes,
@@ -925,14 +946,21 @@ impl Avatar {
             }
         }
 
-        if globes.faces.is_empty() {
+        let mut drawn = if globes.faces.is_empty() {
+            PolyMesh::new()
+        } else {
+            globes.set_normals(globes.vertex_normals());
+            globes.transformed(to_body).split_uv_seams()
+        };
+        if let Some(beside) = &self.parts.beside {
+            drawn.append(beside);
+        }
+        if drawn.faces.is_empty() {
             return Vec::new();
         }
-        globes.set_normals(globes.vertex_normals());
-        let placed = globes.transformed(to_body);
         vec![AvatarMesh {
             kind: MeshKind::Eye,
-            mesh: placed.split_uv_seams(),
+            mesh: drawn,
         }]
     }
 
@@ -951,6 +979,7 @@ impl Avatar {
         if let Some(eyes) = &self.parts.eyes {
             eyes.blink(&mut own, closure);
         }
+        self.rig.follow(&mut own);
         self.rig.drape(&mut own);
         let posed = own.forward(&self.rig);
         self.drawn(closure)

@@ -194,16 +194,18 @@ fn avatar_report(dir: &std::path::Path, name: &str, record: &AvatarRecord) -> us
             eprintln!("cannot write {}: {error}", path.display());
         }
     }
+    // An animal's sheet has its smaller sizes behind the full one.
+    let texels = (avatar.skin.width * avatar.skin.height * 4) as usize;
+    let full = |pixels: &Vec<u8>| pixels[..texels].to_vec();
     for (suffix, pixels) in [
         ("albedo", &avatar.skin.albedo),
         ("normal", &avatar.skin.normal),
         ("orm", &avatar.skin.roughness),
     ] {
         let path = dir.join(format!("{name}_{suffix}.png"));
-        let saved =
-            image::RgbaImage::from_raw(avatar.skin.width, avatar.skin.height, pixels.clone())
-                .ok_or("pixel buffer is the wrong size".to_string())
-                .and_then(|image| image.save(&path).map_err(|e| e.to_string()));
+        let saved = image::RgbaImage::from_raw(avatar.skin.width, avatar.skin.height, full(pixels))
+            .ok_or("pixel buffer is the wrong size".to_string())
+            .and_then(|image| image.save(&path).map_err(|e| e.to_string()));
         if let Err(error) = saved {
             eprintln!("cannot write {}: {error}", path.display());
         }

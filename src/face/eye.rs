@@ -472,6 +472,28 @@ impl Eyes {
         }
     }
 
+    /// An animal's eyes (`crate::animal`): globes with an iris of their own on
+    /// pivots relative to the `head` joint, each turned the way it rests, behind
+    /// lids that are the skin's own. The left eye comes first.
+    pub(crate) fn turned(
+        head: usize,
+        pivots: [Vec3; 2],
+        rests: [Quat; 2],
+        radius: f32,
+        swing: [f32; 2],
+        iris: Iris,
+        params: &EyeParams,
+    ) -> Self {
+        let mut eyes = Self::set(head, pivots, radius, swing, params);
+        for (eye, rest) in [&mut eyes.left, &mut eyes.right].into_iter().zip(rests) {
+            let placed = Mat4::from_translation(eye.pivot) * Mat4::from_quat(rest);
+            eye.globe = beast_globe(radius, &iris).transformed(placed);
+            eye.rest = rest;
+            eye.iris = iris;
+        }
+        eyes
+    }
+
     /// Seats a beast's eyes where its plan declared them (#367).
     ///
     /// Its eyes were placed with its skull ([`BeastHead`]), so this reads the
@@ -879,6 +901,21 @@ impl Iris {
         }
     }
 
+    /// An animal's of a real species (`crate::animal`): what its lids leave
+    /// bare is iris to the corners.
+    /// Provenance: **tuned by render**.
+    pub(crate) fn animal(pupil: Pupil) -> Self {
+        let pupil = match pupil {
+            Pupil::Round => (0.40, 0.40),
+            Pupil::Slit => (0.11, 0.52),
+            Pupil::Bar => (0.52, 0.22),
+        };
+        Self {
+            pupil,
+            limbus: ANIMAL_LIMBUS,
+        }
+    }
+
     /// Whether the pupil is round.
     fn round(&self) -> bool {
         self.pupil.0 == self.pupil.1
@@ -903,6 +940,9 @@ impl Iris {
         if *self == Self::HUMAN {
             return human_colour(direction, params);
         }
+        if self.limbus == ANIMAL_LIMBUS {
+            return self.animal_colour(direction, params);
+        }
         let polar = direction.z.clamp(-1.0, 1.0).acos();
         let edge = self.pupil_edge(direction.y.atan2(direction.x));
         if polar < edge {
@@ -915,6 +955,27 @@ impl Iris {
         } else {
             SCLERA_COLOUR
         }
+    }
+
+    /// An animal's: a dark rim that runs into the colour, and the upper lid's
+    /// shade over it.
+    fn animal_colour(&self, towards: Vec3, params: &EyeParams) -> Vec3 {
+        let ramp = |from: f32, to: f32, at: f32| {
+            let t = ((at - from) / (to - from)).clamp(0.0, 1.0);
+            t * t * (3.0 - 2.0 * t)
+        };
+        let polar = towards.z.clamp(-1.0, 1.0).det_acos();
+        let around = towards.y.det_atan2(towards.x);
+        let edge = self.pupil_edge(around);
+        if polar < edge {
+            return PUPIL_COLOUR * 0.35;
+        }
+        let along = ((polar - edge) / (0.86 - edge)).clamp(0.0, 1.0);
+        let fibre = (around * 7.0 + 0.7).det_sin() * 0.6 + (around * 11.0).det_sin() * 0.4;
+        let body = Vec3::from(params.inner).lerp(Vec3::from(params.outer), along);
+        let lit = body * (1.0 + 0.10 * fibre) * (1.0 + 0.25 * ramp(0.05, -0.45, towards.y));
+        let rimmed = lit.lerp(Vec3::from(params.ring) * 0.6, ramp(0.55, 0.98, along));
+        rimmed * (1.0 - 0.55 * ramp(0.05, 0.50, towards.y))
     }
 }
 
@@ -964,6 +1025,9 @@ const BEAST_OPENING: f32 = 1.45;
 /// pupil, and a white showing round it reads as alarm.
 /// Provenance: **tuned by render** (#367).
 const BEAST_LIMBUS: f32 = 0.80;
+
+/// The same of an animal of `crate::animal`, and what one is known by.
+const ANIMAL_LIMBUS: f32 = 1.10;
 
 /// A person's eyeball, with a latitude ring either side of every colour boundary.
 ///

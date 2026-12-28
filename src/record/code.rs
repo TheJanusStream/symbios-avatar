@@ -20,6 +20,11 @@ use crate::texture::SkinParams;
 
 /// Format version, bumped when the byte layout changes.
 ///
+/// **15** - an animal of a species (tag 4, #581), and nothing else: two bytes
+/// for its species' name and two for its coat's, its heads and tails, a mask of
+/// the colours it chose with three bytes for each, its cross, and its sliders.
+/// It carries neither composites nor a complexion, which no animal has.
+///
 /// **14** - a winged code ends with its surfaces (#423) after its head's three
 /// spans, which this version always carries: a byte of which follow, then a
 /// bird's plumage - eight colours a byte a channel, its pattern, its gloss and
@@ -134,7 +139,10 @@ use crate::texture::SkinParams;
 /// a clean refusal rather than a body nobody asked for. Codes are for passing a
 /// look between people and re-encoding one was never a round trip; the record
 /// is the canonical avatar and reads unchanged.
-pub const SHARE_CODE_VERSION: u8 = 14;
+pub const SHARE_CODE_VERSION: u8 = 15;
+
+/// The version a winged code that carries its surfaces is written at.
+const SURFACES_VERSION: u8 = 14;
 
 /// The last version whose winged code carries no surfaces (#423).
 const PRE_SURFACES_VERSION: u8 = 13;
@@ -241,6 +249,13 @@ pub enum ShareCodeError {
 pub fn encode(archetype: &Archetype, composites: &Composites, skin: &SkinParams) -> String {
     use crate::plan::{put_signed, put_unit};
 
+    // An animal has neither a person's composites nor a person's skin.
+    if matches!(archetype, Archetype::Animal(_)) {
+        let mut payload = vec![SHARE_CODE_VERSION];
+        archetype.encode(&mut payload);
+        payload.push(checksum(&payload));
+        return group(&base32_encode(&payload));
+    }
     // Only a beast whose colours or ornaments a reader of version 11 would lose,
     // and after that, whose stiffness a reader of version 10 would get wrong. The
     // layout of version 12 carries the stiffness whatever it is.
@@ -274,7 +289,7 @@ pub fn encode(archetype: &Archetype, composites: &Composites, skin: &SkinParams)
         _ => None,
     };
     let version = match (&colours, stiffness, head, surfaces) {
-        (_, _, _, Some(_)) => SHARE_CODE_VERSION,
+        (_, _, _, Some(_)) => SURFACES_VERSION,
         (_, _, Some(_), None) => PRE_SURFACES_VERSION,
         (Some(_), _, None, None) => PRE_BEAKS_VERSION,
         (None, Some(_), None, None) => PRE_COLOURS_VERSION,
@@ -350,6 +365,16 @@ pub fn decode(code: &str) -> Result<(Archetype, Composites, SkinParams), ShareCo
     } else {
         Archetype::decode(&mut payload)?
     };
+    if matches!(archetype, Archetype::Animal(_)) {
+        if version < SHARE_CODE_VERSION {
+            return Err(PlanDecodeError::UnknownArchetype(archetype.tag()).into());
+        }
+        return if payload.is_empty() {
+            Ok((archetype, Composites::default(), SkinParams::default()))
+        } else {
+            Err(ShareCodeError::Trailing(payload.len()))
+        };
+    }
     // A code older than the composites block described a body that had none,
     // so the neutral ones are what it meant — not a gap to be guessed at.
     let composites = if version <= PRE_COMPOSITES_VERSION {
@@ -703,11 +728,7 @@ mod tests {
             },
         ];
         for plumage in off {
-            assert_eq!(
-                version_of(&code(plumage)),
-                SHARE_CODE_VERSION,
-                "{plumage:?}"
-            );
+            assert_eq!(version_of(&code(plumage)), SURFACES_VERSION, "{plumage:?}");
         }
         // Every plumage read back from a code writes that code again.
         let steps = [
@@ -737,7 +758,7 @@ mod tests {
         // owl's 10.
         let mut old = base32_decode(&owl).expect("decodes");
         old.pop();
-        old[0] = SHARE_CODE_VERSION;
+        old[0] = SURFACES_VERSION;
         crate::WingedParams::default().put_head(&mut old);
         old.push(1);
         Plumage::OWL.encode(&mut old);
@@ -761,7 +782,7 @@ mod tests {
             &Composites::default(),
             &SkinParams::default(),
         );
-        assert_eq!(version_of(&coated), SHARE_CODE_VERSION);
+        assert_eq!(version_of(&coated), SURFACES_VERSION);
         let (Archetype::Winged(back), _, _) = decode(&coated).expect("decodes") else {
             panic!("archetype changed");
         };

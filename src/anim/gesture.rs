@@ -735,7 +735,7 @@ pub fn for_body(rig: &Rig, name: &str) -> Option<Clip> {
         return super::winged::rests::for_body(rig, name);
     }
     rig.four_legged()
-        .then(|| super::emote::by_name(name))
+        .then(|| super::emote::on(rig, name))
         .flatten()
         .or_else(|| by_name(name))
 }

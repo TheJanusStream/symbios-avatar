@@ -146,6 +146,7 @@ pub(crate) fn build(
         finish,
         budget: Budget::default(),
         far_hair,
+        pelt: None,
         parts: Parts {
             body,
             weights,
@@ -155,6 +156,7 @@ pub(crate) fn build(
             eyes: Some(eyes),
             beast: None,
             adornments: None,
+            beside: None,
             tint: Vec::new(),
             fur: None,
             feet: Vec::new(),
