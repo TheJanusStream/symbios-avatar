@@ -21,7 +21,7 @@ use crate::mesh::PolyMesh;
 use crate::prim;
 use crate::rig::{Rig, Role, landmark};
 
-use crate::plan::{BeastHead, Pupil};
+use crate::plan::Pupil;
 
 /// How a body's eyes are shaped and set.
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
@@ -199,22 +199,14 @@ pub struct Eye {
     pub swing: [f32; 2],
 }
 
+/// How far the lids of an eye written without it turned: the upper does most of
+/// the work, as a real one does; the lower barely moves.
 #[cfg(feature = "serde-avatar")]
 fn shell_swing() -> [f32; 2] {
-    Eye::SHELL_SWING
+    [1.45, 0.45]
 }
 
 impl Eye {
-    /// How far the lids swing between open and shut.
-    ///
-    /// The upper lid does most of the work, as a real one does; the lower barely
-    /// moves. Splitting it evenly is the giveaway that a blink was animated by
-    /// someone who did not look at one.
-    const UPPER_SWING: f32 = 1.45;
-    /// How far the lower lid swings.
-    const LOWER_SWING: f32 = 0.45;
-    /// Both, for an eye whose lids are the shells built here.
-    const SHELL_SWING: [f32; 2] = [Self::UPPER_SWING, Self::LOWER_SWING];
     /// How far past rest a lid may be WIDENED, as negative closure.
     ///
     /// The owner-side bound on [`super::Expression`]'s lids channel: the
@@ -420,25 +412,6 @@ pub struct Eyes {
     pub range: Option<f32>,
 }
 
-/// The turn from looking down `+Z` to looking along `gaze`, with the eye's
-/// across held level at rest (#367's critic).
-///
-/// **What keeps a horse's bar pupil a bar.** Turned the shortest way, an
-/// eye on the side of a nodding head carries the nod into its pupil, and a
-/// horse's bar, which stays level as the head drops to graze, came out
-/// tipped a fifth of a turn. Held level, the bar is across the world and a
-/// slit up it, and the lids close up and down it.
-fn level(gaze: Vec3) -> Quat {
-    let ahead = gaze.normalize_or(Vec3::Z);
-    let up = (Vec3::Y - ahead * ahead.y).normalize_or(Vec3::Y);
-    Quat::from_mat3(&glam::Mat3::from_cols(up.cross(ahead), up, ahead))
-}
-
-/// How far a beast's `depth` axis sinks or raises its globe, as a share of
-/// the globe's radius at either end of the axis.
-/// Provenance: **tuned by render** (#367).
-const BEAST_DEPTH: f32 = 0.25;
-
 impl Eyes {
     /// A person's eyes (`crate::human`): globes on pivots the figure carries,
     /// relative to the `head` joint, behind lids that are the skin's own.
@@ -492,47 +465,6 @@ impl Eyes {
             eye.iris = iris;
         }
         eyes
-    }
-
-    /// Seats a beast's eyes where its plan declared them (#367).
-    ///
-    /// Its eyes were placed with its skull ([`BeastHead`]), so this reads the
-    /// seat and turns it into the head joint's space. `head` is the joint
-    /// the pair hangs from - the cranium's, which is the declared head's
-    /// origin.
-    ///
-    /// The record's eye axes keep their meaning: `size` scales the globe
-    /// about the seat's own, `depth` sinks it along its gaze or raises it,
-    /// `aperture` opens the lids as on a person, and the colours are the
-    /// iris's. `spacing` is a person's: `eyeSet` sets a beast's.
-    #[must_use]
-    pub fn seat(rig: &Rig, head: usize, beast: &BeastHead, params: &EyeParams) -> Self {
-        let seat = beast.eye;
-        let origin = rig.joints[head].position;
-        let radius = seat.radius * (0.85 + 0.30 * params.size.clamp(0.0, 1.0));
-        let gaze = seat.facing * Vec3::Z;
-        let sunk = seat.centre - gaze * (BEAST_DEPTH * radius * params.depth.clamp(-1.0, 1.0));
-        let iris = Iris::beast(seat.pupil);
-        // The right eye is the left's reflection across the midline: its
-        // centre's `x` negated, and its gaze with it.
-        let mirror = Vec3::new(-1.0, 1.0, 1.0);
-        let place = |centre: Vec3, gaze: Vec3, side: f32| {
-            eye(
-                side,
-                beast.body(centre) - origin,
-                level(beast.turn * gaze),
-                radius,
-                params,
-                &iris,
-            )
-        };
-        Self {
-            left: place(sunk, gaze, 1.0),
-            right: place(sunk * mirror, gaze * mirror, -1.0),
-            head,
-            params: *params,
-            range: None,
-        }
     }
 
     /// Both eyes as one mesh, posed at the given closure.
@@ -614,19 +546,6 @@ impl Eyes {
         ]
         .into_iter()
         .filter_map(|(mesh, joint)| joint.map(|joint| (mesh, joint)))
-    }
-
-    /// The same walk, for editing the shells in place.
-    ///
-    /// Used to hand each lid the atlas region the packer reserved for it.
-    pub fn lids_mut(&mut self) -> impl Iterator<Item = &mut PolyMesh> {
-        [
-            &mut self.left.upper_lid,
-            &mut self.left.lower_lid,
-            &mut self.right.upper_lid,
-            &mut self.right.lower_lid,
-        ]
-        .into_iter()
     }
 
     /// Writes a blink onto a pose.
@@ -750,18 +669,6 @@ impl Eyes {
 /// Provenance: **the research's**, the owl's the middle of S12's range, the
 /// discless bird's the peafowl's habit rather than the starling's limit.
 pub const BIRD_EYE_RANGE: [f32; 2] = [0.052, 0.175];
-
-/// How far the eyes of a winged body turn (#424): a bird's own range by how
-/// full its disc is (`disc`, `0` none to `1` an owl's), toward a beast's
-/// [`OCULAR_LIMIT`] by how little of the body is bird (`bird`, `0..=1`) - a
-/// bat's and a glider's eyes are a beast's.
-#[must_use]
-pub fn winged_range(bird: f32, disc: f32) -> f32 {
-    let disc = disc.clamp(0.0, 1.0);
-    let bird = bird.clamp(0.0, 1.0);
-    let own = BIRD_EYE_RANGE[1] + (BIRD_EYE_RANGE[0] - BIRD_EYE_RANGE[1]) * disc;
-    OCULAR_LIMIT + (own - OCULAR_LIMIT) * bird
-}
 
 /// Furthest an eye turns from straight ahead before the head takes over, in
 /// radians.
@@ -1013,12 +920,6 @@ fn human_colour(towards: Vec3, params: &EyeParams) -> Vec3 {
     SCLERA_COLOUR.lerp(Vec3::new(0.86, 0.72, 0.68), 0.55 * corner) * shade
 }
 
-/// How much wider the lids open than [`UPPER_MARGIN`] and [`LOWER_MARGIN`] say:
-/// an iris fills most of a beast's eye, and a lid line drawn over it leaves a
-/// heavy-lidded stare.
-/// Provenance: **tuned by render** (#367).
-const BEAST_OPENING: f32 = 1.45;
-
 /// How far round a beast's iris reaches from its gaze, in radians.
 ///
 /// Most of what its lids leave bare: an animal's eye reads as all iris and
@@ -1092,154 +993,6 @@ fn beast_globe(radius: f32, iris: &Iris) -> PolyMesh {
     prim::sphere_rings_warped(radius, &rings, SEGMENTS)
 }
 
-/// Where the lids meet, as an azimuth either side of the gaze.
-///
-/// The canthi, and the only two points on the eye where both lids are. Sixty
-/// degrees lands the visible corner at 0.87 of the globe's radius off the
-/// midline, which is a fissure as long as the eye is wide — and it falls exactly
-/// on a vertex at [`SEGMENTS`], so the corner is a corner rather than a chord
-/// across one.
-/// Provenance: **derived**, and doubly so — 60 degrees puts the corner at
-/// 0.87 R off the midline, a fissure as long as the eye is wide, and it is
-/// also exactly a multiple of the [`SEGMENTS`] spacing so the corner lands on
-/// a vertex. Two independent reasons for one number is the strongest kind.
-const CANTHUS: f32 = std::f32::consts::FRAC_PI_3;
-
-/// Where the upper lid's margin sits at the midline, in radians above the gaze,
-/// with the lids shut and with them at their widest.
-///
-/// **The aperture lives in the margin now, not in a rest rotation.** It used to
-/// be a rigid turn applied to a circular cap, which could open and shut the eye
-/// but could not change the SHAPE of what it left bare. Shut is the upper margin
-/// BELOW the lower one, so the two overlap; there is no separate closed state to
-/// keep in step.
-/// Provenance: **tuned by render**; see [`LOWER_MARGIN`] for the measurement
-/// the pair was checked against.
-const UPPER_MARGIN: (f32, f32) = (-0.105, 0.681);
-
-/// The same for the lower lid, in radians below the gaze.
-///
-/// At the default aperture the pair open 52° of latitude, against life's 11 mm
-/// of palpebral fissure on a 12.1 mm globe, which is 52°.
-/// Provenance: **looked up, then tuned by render** — 11 mm of palpebral
-/// fissure on a 12.1 mm globe is 52 degrees, which is what the pair opens.
-const LOWER_MARGIN: (f32, f32) = (-0.070, -0.463);
-
-/// How far the lateral canthus sits above the medial one, in radians.
-///
-/// One to two millimetres in life, and absent from the first specification for
-/// this entirely: level canthi read flat and sad. It cancels out of where the
-/// two margins meet, so it tilts the fissure without opening a gap at either
-/// corner.
-/// Provenance: **looked up, then tuned by render** — one to two millimetres
-/// in life.
-const CANTHAL_TILT: f32 = 0.035;
-
-/// How far round the lid's rim is sampled.
-///
-/// Twenty-four puts a vertex every 15°, which is what makes [`CANTHUS`] a point
-/// rather than a chord, and keeps four lids inside `tests/budget.rs`'s dominance
-/// guard — they are charted into the head's atlas, so they count as skin.
-/// Provenance: **derived** from two constraints at once — it must divide
-/// [`CANTHUS`] exactly, and four lids must stay inside `tests/budget.rs`'s
-/// dominance guard.
-const SEGMENTS: usize = 24;
-
-/// How far the lid's rim may reach below the pole, in radians.
-///
-/// The margin would carry on past the canthus to the far side of the globe,
-/// where nothing can see it and every ring spent on it sags the shell into the
-/// eye. Capped at 112°, which is past where the skin closes over on every seed
-/// measured (97° to 101° lateral).
-/// Provenance: **derived** from the built surface — 112 degrees is past
-/// where the skin closes over on every seed measured, 97 to 101 lateral.
-const RIM_LIMIT: f32 = 1.955;
-
-/// Where a lid's margin sits at an azimuth from the gaze, in radians of
-/// elevation.
-///
-/// **The two margins cross at exactly one pair of azimuths, and that is the
-/// point.** Both are the same cosine, which is zero at `±`[`CANTHUS`] and
-/// nowhere else in range, so `upper` and `lower` are equal there whatever the
-/// aperture and whatever the tilt — the lids meet at two corners by
-/// construction. Past the canthus the cosine goes negative, so the upper margin
-/// drops below the eye's equator while the lower rises above it and the two
-/// overlap: there is no bare band outside the fissure, which is the defect a
-/// margin without this crossing leaves.
-fn margin(azimuth: f32, side: f32, open: f32, upper: bool) -> f32 {
-    let (shut, wide) = if upper { UPPER_MARGIN } else { LOWER_MARGIN };
-    let reach = shut + (wide * BEAST_OPENING - shut) * open;
-    let along = (azimuth / (2.0 * CANTHUS)).clamp(-1.0, 1.0);
-    reach * (std::f32::consts::PI * along).cos()
-        + CANTHAL_TILT * (azimuth / CANTHUS).clamp(-1.0, 1.0) * side
-}
-
-/// How far a lid's shell stands off its eye's pivot, in globe radii: its
-/// outer surface. See [`eye`] for why 1.08.
-const LID_SHELL: f32 = 1.08;
-
-/// Builds one of a beast's eyes at `pivot`.
-fn eye(side: f32, pivot: Vec3, rest: Quat, radius: f32, params: &EyeParams, iris: &Iris) -> Eye {
-    let placed = Mat4::from_translation(pivot) * Mat4::from_quat(rest);
-    let globe = beast_globe(radius, iris).transformed(placed);
-
-    // A lid is a shell clear of the globe, so it never intersects the eye it
-    // covers. **1.08 rather than 1.06, and it is the rim's doing.** The surface
-    // between two rings is a chord, and a rim that now reaches 112° instead of
-    // 72° puts three rings 37° apart — a chord that sags to 0.947 of the shell,
-    // which at 1.06 passes 0.9996 of the globe and z-fights it.
-    let shell = radius * LID_SHELL;
-    let thickness = radius * 0.10;
-    let open = params.aperture.clamp(0.0, 1.0);
-
-    let lid = |upper: bool| {
-        // `prim::margin_shell` domes around +Y and counts its segments from +X,
-        // so a segment at `turn` sits at gaze azimuth `FRAC_PI_2 - turn` and the
-        // rim's polar angle is a quarter turn less the margin's elevation. The
-        // lower lid is the same shell brought under the eye by a half turn about
-        // X, which negates both, hence the mirrored azimuth and the sign.
-        let half = std::f32::consts::FRAC_PI_2;
-        let rim: Vec<f32> = (0..SEGMENTS)
-            .map(|segment| {
-                let turn = std::f32::consts::TAU * segment as f32 / SEGMENTS as f32;
-                let azimuth = if upper { half - turn } else { half + turn };
-                let at = margin(wrap(azimuth), side, open, upper);
-                let polar = if upper { half - at } else { half + at };
-                polar.min(RIM_LIMIT)
-            })
-            .collect();
-        let flip = if upper {
-            Quat::IDENTITY
-        } else {
-            Quat::from_rotation_x(std::f32::consts::PI)
-        };
-        prim::margin_shell(shell, thickness, &rim, 3).transformed(placed * Mat4::from_quat(flip))
-    };
-
-    Eye {
-        globe,
-        upper_lid: lid(true),
-        lower_lid: lid(false),
-        pivot,
-        upper_joint: None,
-        lower_joint: None,
-        globe_joint: None,
-        radius,
-        swing: Eye::SHELL_SWING,
-        side,
-        rest,
-        iris: *iris,
-    }
-}
-
-/// An angle brought into `-π..=π`, so an azimuth round the back of the globe is
-/// read as the far side of the fissure rather than as many turns from it.
-fn wrap(angle: f32) -> f32 {
-    use std::f32::consts::{PI, TAU};
-    let turned = (angle + PI).rem_euclid(TAU);
-    turned - PI
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1266,7 +1019,7 @@ mod tests {
     fn beast(params: &EyeParams) -> Eyes {
         of(&crate::AvatarRecord {
             eyes: *params,
-            archetype: Archetype::Quadruped(crate::QuadrupedParams::default()),
+            archetype: Archetype::Animal(crate::animal::named("wolf")),
             ..crate::AvatarRecord::default()
         })
         .1
@@ -1533,19 +1286,13 @@ mod tests {
     }
 
     #[test]
-    fn every_part_of_an_eye_is_a_solid() {
+    fn a_globe_is_a_solid() {
         let params = EyeParams::default();
-        assert!(eyes(&params).left.globe.is_closed_manifold());
-        let pair = beast(&params);
-        for (name, mesh) in [
-            ("globe", &pair.left.globe),
-            ("upper lid", &pair.left.upper_lid),
-            ("lower lid", &pair.left.lower_lid),
-        ] {
+        for pair in [eyes(&params), beast(&params)] {
             assert!(
-                mesh.is_closed_manifold(),
-                "{name} is not closed: {:?}",
-                mesh.manifold_report()
+                pair.left.globe.is_closed_manifold(),
+                "{:?}",
+                pair.left.globe.manifold_report()
             );
         }
     }
@@ -1623,107 +1370,6 @@ mod tests {
     }
 
     #[test]
-    fn a_blink_reaches_further_down_the_front_of_the_globe_than_an_open_lid() {
-        // On the midline alone;
-        // `the_lids_close_at_corners_rather_than_leaving_a_band` asks the rest.
-        let pair = beast(&EyeParams::default());
-        let eye = &pair.left;
-
-        let exposed = |closure: f32| {
-            let upper = eye.upper_lid.transformed(eye.lid_transform(closure, true));
-            let lower = eye.lower_lid.transformed(eye.lid_transform(closure, false));
-            // How far down the front of the globe each lid reaches, measured as
-            // the frontmost point each covers.
-            let front_of = |mesh: &PolyMesh| {
-                mesh.positions
-                    .iter()
-                    .map(|point| (eye.rest.inverse() * (*point - eye.pivot)).z)
-                    .fold(f32::MIN, f32::max)
-            };
-            let covered = front_of(&upper).max(front_of(&lower));
-            eye.radius - covered
-        };
-
-        assert!(
-            exposed(1.0) < exposed(0.0),
-            "shutting the lids should cover more of the eye"
-        );
-        assert!(
-            exposed(1.0) < eye.radius * 0.25,
-            "a shut eye should be almost entirely covered"
-        );
-    }
-
-    /// How much of the globe the lids leave bare at one azimuth from the gaze,
-    /// in degrees of latitude, and where the middle of that gap sits.
-    ///
-    /// **Sampled on the globe's own surface, not off the lids' bounding box.**
-    /// A lid's rim is a curve, so its lowest point is out at the canthus
-    /// rather than over the pupil, and a test that reads `bounds()` is reading
-    /// the corner while claiming to measure the opening — the way
-    /// `a_resting_aperture_sets_how_open_the_eyes_start` would invert on a
-    /// rim that is not a circle.
-    fn bare(eye: &Eye, azimuth: f32) -> (f32, f32) {
-        let upper = eye.upper_lid.transformed(eye.lid_transform(0.0, true));
-        let lower = eye.lower_lid.transformed(eye.lid_transform(0.0, false));
-        let (sin, cos) = azimuth.to_radians().sin_cos();
-        let (mut gap, mut sum) = (0.0f32, 0.0f32);
-        for tick in -890..=890 {
-            let latitude = (tick as f32 * 0.1).to_radians();
-            let on_globe = eye.pivot
-                + eye.rest
-                    * Vec3::new(sin * latitude.cos(), latitude.sin(), cos * latitude.cos())
-                    * eye.radius;
-            if !upper.contains(on_globe) && !lower.contains(on_globe) {
-                gap += 0.1;
-                sum += tick as f32 * 0.1;
-            }
-        }
-        (gap, if gap > 0.0 { sum * 0.1 / gap } else { 0.0 })
-    }
-
-    #[test]
-    fn the_lids_close_at_corners_rather_than_leaving_a_band() {
-        // What makes an eye read as an eye rather than as a bead in a ring: the
-        // lids MEET, at a medial and a lateral canthus, so the uncovered region
-        // is a lens. Both lids used to be domes concentric with the
-        // globe, 71.6° in half-angle and set 163° apart at the default aperture.
-        // Two caps summing 143° cannot close a 163° gap, so the uncovered set
-        // was an ANNULUS, with no corner at any aperture.
-        //
-        // Sampled round the globe rather than on the midline, which is the whole
-        // point: `a_blink_reaches_further_down_the_front_of_the_globe_than_an_
-        // open_lid` looks only where the lids always did meet.
-        let pair = beast(&EyeParams::default());
-        let eye = &pair.left;
-        let open: Vec<(i32, f32)> = (0..=9)
-            .map(|step| {
-                let azimuth = 10.0 * step as f32;
-                (azimuth as i32, bare(eye, azimuth).0)
-            })
-            .collect();
-
-        // Shut by the canthus and stays shut past it. Sampled at 70° and beyond
-        // rather than at the canthus itself, because a lens closes to nothing
-        // gradually and its last degree is a chord of the rim.
-        for &(azimuth, gap) in &open {
-            if azimuth >= 70 {
-                assert!(
-                    gap < 2.0,
-                    "past the canthus the lids leave {gap:.1}° of the globe bare at \
-                     {azimuth}°; the gap by azimuth is {open:?}"
-                );
-            }
-        }
-        // And it is a lens rather than a slit: still open over the pupil.
-        assert!(
-            open[0].1 > 30.0,
-            "the fissure is only {:.1}° tall at the midline",
-            open[0].1
-        );
-    }
-
-    #[test]
     fn lids_swing_further_above_the_eye_than_below_it() {
         // Real blinks are mostly the upper lid. Splitting the motion evenly is
         // the giveaway that nobody looked at one.
@@ -1732,32 +1378,6 @@ mod tests {
         let upper = eye.lid_rotation(1.0, true).to_axis_angle().1;
         let lower = eye.lid_rotation(1.0, false).to_axis_angle().1;
         assert!(upper > lower * 2.0, "upper {upper:.2} vs lower {lower:.2}");
-    }
-
-    #[test]
-    fn a_resting_aperture_sets_how_open_the_eyes_start() {
-        // **Measured over the pupil, not off the lid's bounding box.** This read
-        // `upper_lid.bounds().0.y` and asked that a narrowed lid hang lower.
-        // That was true only while the rim was a circle: with a margin curve the
-        // lid's lowest point is out at the canthus, where it dips furthest below
-        // the eye's equator precisely BECAUSE the eye is wide open, so the test
-        // inverted while the aperture did exactly what it says (#81).
-        let at = |aperture: f32| {
-            let pair = beast(&EyeParams {
-                aperture,
-                ..Default::default()
-            });
-            bare(&pair.left, 0.0).0
-        };
-        let (shut, narrow, wide) = (at(0.0), at(0.3), at(1.0));
-        assert!(
-            shut < 1.0,
-            "at aperture zero the lids left {shut:.1}° of the globe bare over the pupil"
-        );
-        assert!(
-            narrow < wide * 0.8,
-            "a narrowed eye opened {narrow:.1}° against a wide one's {wide:.1}°"
-        );
     }
 
     #[test]
@@ -1862,73 +1482,5 @@ mod tests {
             "{inside} in and {outside} out at the edge"
         );
         assert!(mesh.is_closed_manifold());
-    }
-
-    #[test]
-    fn a_turned_eye_closes_about_its_own_across_and_looks_from_its_rest() {
-        let params = EyeParams::default();
-        let rest = Quat::from_rotation_y(1.0);
-        let turned = eye(
-            1.0,
-            Vec3::ZERO,
-            rest,
-            0.01,
-            &params,
-            &Iris::beast(Pupil::Round),
-        );
-        // Shutting swings the lid about the eye's own across, which the rest
-        // has carried round with it.
-        let (axis, angle) = turned.lid_rotation(1.0, true).to_axis_angle();
-        assert!(angle > 1.0);
-        assert!(
-            axis.abs_diff_eq(rest * Vec3::X, 1.0e-4),
-            "it swung about {axis}"
-        );
-        // Looking where it rests is no turn at all.
-        let ahead = turned.gaze_rotation(rest * Vec3::Z, OCULAR_LIMIT);
-        assert!(ahead.angle_between(Quat::IDENTITY) < 1.0e-4);
-        // And a person's eye, unturned, closes about the head's across.
-        let person = eye(1.0, Vec3::ZERO, Quat::IDENTITY, 0.01, &params, &Iris::HUMAN);
-        assert_eq!(
-            person.lid_rotation(1.0, true),
-            Quat::from_rotation_x(Eye::UPPER_SWING)
-        );
-    }
-
-    #[test]
-    fn a_seated_eye_holds_its_across_level_however_the_head_is_carried() {
-        use crate::plan::{BodyPlan, Composites, QuadrupedParams};
-        for neck_carriage in [-1.0, 0.0, 0.55, 1.0] {
-            let params = QuadrupedParams {
-                neck_carriage,
-                eye_set: 0.85,
-                pupil: Pupil::Bar,
-                ..QuadrupedParams::default()
-            };
-            let skeleton = params.skeleton(&Composites::default());
-            let beast = skeleton.beast_head.expect("a quadruped declares its head");
-            let rig = Rig::from_skeleton(&skeleton).expect("the body rigs");
-            let head = rig
-                .in_zone(crate::plan::Zone::Head)
-                .into_iter()
-                .min_by(|&a, &b| {
-                    let off = |joint: usize| rig.joints[joint].position.distance(beast.origin);
-                    off(a).total_cmp(&off(b))
-                })
-                .expect("a head");
-            let eyes = Eyes::seat(&rig, head, &beast, &EyeParams::default());
-            for eye in [&eyes.left, &eyes.right] {
-                let across = eye.rest * Vec3::X;
-                assert!(
-                    across.y.abs() < 1.0e-4,
-                    "neck carriage {neck_carriage}: a bar tips {:.3} out of level",
-                    across.y
-                );
-                // And it still looks where the head seated it.
-                let gaze = beast.turn * beast.eye.facing * Vec3::Z;
-                let looks = eye.rest * Vec3::Z;
-                assert!((looks.x.abs() - gaze.x.abs()).abs() < 1.0e-4);
-            }
-        }
     }
 }

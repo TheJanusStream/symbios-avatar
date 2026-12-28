@@ -48,7 +48,7 @@
 //! winged body.
 //!
 //! **And a bird looks with its head** (research-10 fact 5): its eyes turn
-//! their [`crate::face::eye::winged_range`] - an owl's three degrees - and
+//! their [`BIRD_EYE_RANGE`](crate::face::eye::BIRD_EYE_RANGE) - an owl's three degrees - and
 //! the driver's glance turns its head further and in a quick saccade
 //! ([`glance_config`], [`head_saccade`]).
 //!
@@ -58,6 +58,7 @@
 
 use glam::{Quat, Vec3};
 
+use super::plumed;
 use crate::anim::clip::{Clip, Key, Target, Track};
 use crate::anim::emote::GET_UP;
 use crate::anim::gaze::GazeConfig;
@@ -105,6 +106,10 @@ pub const ROSTER: &[&str] = &[
     "Stretch",
     "Shake",
     "Head Tilt",
+    plumed::PECK,
+    plumed::CALL,
+    plumed::DISPLAY,
+    plumed::ONE_LEG,
 ];
 
 /// The names `rig` can be asked for: its leading family's roster, or none on
@@ -112,6 +117,7 @@ pub const ROSTER: &[&str] = &[
 #[must_use]
 pub fn roster(rig: &Rig) -> &'static [&'static str] {
     match super::kinship(rig).map(|kin| kin.leading) {
+        Some(WingedFamily::Bird) if plumed::is_one(rig) => plumed::ROSTER,
         Some(WingedFamily::Bird) => BIRD,
         Some(WingedFamily::Bat) => BAT,
         Some(WingedFamily::Glider) => GLIDER,
@@ -129,8 +135,8 @@ pub fn for_body(rig: &Rig, name: &str) -> Option<Clip> {
     }
     Some(match name {
         GET_UP => Clip::new(Vec::new()),
-        "Perch" => perch(drop(rig, PERCH_DROP)),
-        "Roost" => roost(drop(rig, ROOST_DROP)),
+        "Perch" => perch(drop(rig, PERCH_DROP), grips(rig)),
+        "Roost" => roost(drop(rig, ROOST_DROP), grips(rig)),
         "Rest" | "Curl" => curled(),
         "Preen" | "Groom" => preen(kin),
         "Wing Stretch" if kin.leading == WingedFamily::Bird => bird_stretch(rig),
@@ -138,14 +144,14 @@ pub fn for_body(rig: &Rig, name: &str) -> Option<Clip> {
         "Stretch" => glider_stretch(rig),
         "Shake" => shake(kin),
         "Head Tilt" => head_tilt(kin),
-        _ => return None,
+        other => return plumed::clip(rig, other),
     })
 }
 
 /// Whether `name` is one of a winged body's rests, which keep their own
 /// time and are held until the body gets up.
 fn is_state(name: &str) -> bool {
-    matches!(name, "Perch" | "Roost" | "Rest" | "Curl")
+    matches!(name, "Perch" | "Roost" | "Rest" | "Curl" | plumed::ONE_LEG)
 }
 
 /// How long the rest `name` takes `rig` to go into and to get up from, in
@@ -159,6 +165,7 @@ fn timing(rig: &Rig, name: &str) -> Option<(f32, f32)> {
     let [down, up] = match name {
         "Perch" => PERCH_TIME,
         "Roost" => ROOST_TIME,
+        plumed::ONE_LEG => plumed::ONE_LEG_TIME,
         // A bat's rest and a glider's curl are one motion, timed by the
         // glider's share as it is curled by it.
         _ => {
@@ -236,9 +243,22 @@ const ROOST_DROP: f32 = 0.36;
 /// How far a perching bird's toes close, `0..1`.
 /// Provenance: **tuned by render** (#424).
 const PERCH_GRIP: f32 = 1.0;
+/// And one of [`crate::animal`], whose toes are three times as long: closed whole
+/// on level ground it stands on its knuckles with its claws in the floor.
+/// Provenance: **tuned by render**.
+const LIGHT_GRIP: f32 = 0.3;
+
+/// How far the toes of `rig` close as it perches.
+fn grips(rig: &Rig) -> f32 {
+    if plumed::is_one(rig) {
+        LIGHT_GRIP
+    } else {
+        PERCH_GRIP
+    }
+}
 
 /// A track that eases in to `toward` by `arrive` and stays.
-fn settled(target: Target, toward: Vec3, arrive: f32) -> Track {
+pub(super) fn settled(target: Target, toward: Vec3, arrive: f32) -> Track {
     Track::new(
         target,
         [
@@ -251,7 +271,7 @@ fn settled(target: Target, toward: Vec3, arrive: f32) -> Track {
 
 /// A track that eases in to `toward` from `from` by `arrive`, holds it until
 /// `leave`, and eases back out by `gone`.
-fn held(target: Target, toward: Vec3, [from, arrive, leave, gone]: [f32; 4]) -> Track {
+pub(super) fn held(target: Target, toward: Vec3, [from, arrive, leave, gone]: [f32; 4]) -> Track {
     let mut keys = vec![Key::new(0.0, Vec3::ZERO)];
     if from > 0.0 {
         keys.push(Key::new(from, Vec3::ZERO));
@@ -269,7 +289,7 @@ fn held(target: Target, toward: Vec3, [from, arrive, leave, gone]: [f32; 4]) -> 
 
 /// The keys of a sway `swings` times each way between `from` and `to`,
 /// `size` at its widest along `along`, eased in and out from rest.
-fn sway(from: f32, to: f32, swings: usize, size: f32, along: Vec3) -> Vec<Key> {
+pub(super) fn sway(from: f32, to: f32, swings: usize, size: f32, along: Vec3) -> Vec<Key> {
     let steps = swings * 2;
     #[expect(clippy::cast_precision_loss, reason = "a handful of keys")]
     let keys = (0..=steps).map(|step| {
@@ -291,7 +311,7 @@ fn sway(from: f32, to: f32, swings: usize, size: f32, along: Vec3) -> Vec<Key> {
 
 /// Both hind feet held where they stand, in the world, while the body moves
 /// over them.
-fn planted(limbs: &[Limb]) -> Vec<Track> {
+pub(super) fn planted(limbs: &[Limb]) -> Vec<Track> {
     limbs
         .iter()
         .map(|&limb| {
@@ -323,10 +343,10 @@ fn drop(rig: &Rig, asked: f32) -> f32 {
 /// **No gaze of its own**: the crouch lowers the body without turning it, so
 /// the head stays level, and a perched bird goes on looking about in its
 /// head saccades as it stands.
-fn perch(drop: f32) -> Clip {
+fn perch(drop: f32, grip: f32) -> Clip {
     let mut tracks = vec![
         settled(Target::Root, Vec3::NEG_Y * drop, 1.0),
-        settled(Target::Grip, Vec3::Z * PERCH_GRIP, 0.7),
+        settled(Target::Grip, Vec3::Z * grip, 0.7),
     ];
     tracks.extend(planted(&[Limb::HindLeft, Limb::HindRight]));
     Clip::new(tracks)
@@ -335,10 +355,10 @@ fn perch(drop: f32) -> Clip {
 /// A bird's roost, `drop` of its leg's reach down: see the module's notes.
 /// **A state**. The head goes back
 /// once the body has come most of the way down.
-fn roost(drop: f32) -> Clip {
+fn roost(drop: f32, grip: f32) -> Clip {
     let mut tracks = vec![
         settled(Target::Root, Vec3::NEG_Y * drop, 0.6),
-        settled(Target::Grip, Vec3::Z * PERCH_GRIP, 0.5),
+        settled(Target::Grip, Vec3::Z * grip, 0.5),
         Track::new(Target::Gaze, [Key::new(0.0, Vec3::ZERO)]).in_world(),
         Track::new(
             Target::Tuck,
@@ -474,7 +494,11 @@ fn bird_stretch(rig: &Rig) -> Clip {
         rig,
         |lift| Clip::new([stretched(STRETCH_LEG + Vec3::Y * lift)]),
         one[1],
-    );
+    ) + if plumed::is_one(rig) {
+        CLAWS_CLEAR
+    } else {
+        0.0
+    };
     Clip::new([
         left,
         right,
@@ -498,6 +522,11 @@ const STRETCH_UP: Vec3 = Vec3::new(0.5, 0.75, 0.0);
 const STRETCH_LEG: Vec3 = Vec3::new(0.15, 0.25, -0.6);
 const STRETCH_FAN: f32 = 0.9;
 
+/// How much further a bird of [`crate::animal`] lifts its stretched leg, in the
+/// leg's reach: its claws are longer than the joints they hang on.
+/// Provenance: **tuned by measurement**.
+const CLAWS_CLEAR: f32 = 0.06;
+
 /// How far off the ground a folded wing must stand to be laid all the way
 /// down in a stretch, in metres; one nearer is laid down by its share of it.
 const STRETCH_CLEAR: f32 = 0.12;
@@ -519,8 +548,8 @@ const STRETCH_PATH: [f32; 5] = [0.5, 0.625, 0.75, 0.875, 1.0];
 /// wing whose feathers clear it there, and on a body with none.
 fn stretch_raise(rig: &Rig, raise: f32) -> f32 {
     let limb = Limb::ForeLeft;
-    let vanes: Vec<crate::wing::Vane> = crate::wing::vanes(rig)
-        .into_iter()
+    let vanes: Vec<&crate::wing::Vane> = crate::wing::vanes(rig)
+        .iter()
         .filter(|vane| rig.joints[vane.joint].zone == Zone::Extremity(limb))
         .collect();
     if vanes.is_empty() {
@@ -825,7 +854,7 @@ fn glider_share(kin: Kinship) -> f32 {
 
 /// Turns `joint` by `turn`, a rotation in the body's frame as the root is
 /// posed, about the joint itself: everything it carries goes with it.
-fn turn_in_body(rig: &Rig, pose: &mut Pose, joint: usize, turn: Quat) {
+pub(super) fn turn_in_body(rig: &Rig, pose: &mut Pose, joint: usize, turn: Quat) {
     let Some(root) = rig.joints.iter().position(|joint| joint.parent.is_none()) else {
         return;
     };
@@ -1059,7 +1088,7 @@ pub(crate) fn wings_taken(rig: &Rig, clip: &Clip, time: f32) -> Vec<(Limb, f32)>
 const WING_TAKE: f32 = 0.1;
 
 /// Smoothstep: eased in and out over `0..1`.
-fn smooth(share: f32) -> f32 {
+pub(super) fn smooth(share: f32) -> f32 {
     let share = share.clamp(0.0, 1.0);
     share * share * (3.0 - 2.0 * share)
 }
@@ -1218,6 +1247,7 @@ pub(crate) fn tuck(rig: &Rig, pose: &mut Pose, offset: Vec3) {
     let own = if upright { TUCK_DIP } else { 0.0 };
     let dip = own * share + leaned + offset.y * quarter;
     pose.rotations[head] *= Rot::x(dip);
+    plumed::nestle(rig, pose, share, side);
 }
 
 /// How far a tucked head turns about the body's up, in radians; the share of
@@ -1357,10 +1387,7 @@ impl Under {
     /// The plane under `pose`'s trunk on `ground`, or `None` where that is
     /// the level floor itself, or nothing answers under the trunk.
     fn of(rig: &Rig, pose: &Pose, ground: &dyn Fn(Vec3) -> Option<Ground>) -> Option<Self> {
-        let (Some(&pelvis), Some(&withers)) = (
-            rig.in_zone(Zone::Pelvis).first(),
-            rig.in_zone(Zone::Chest).last(),
-        ) else {
+        let (Some(pelvis), Some(withers)) = (rig.trunk().next(), rig.withers()) else {
             return None;
         };
         let posed = pose.forward(rig);
@@ -1570,7 +1597,7 @@ fn lowest_skin(rig: &Rig, pose: &Pose) -> f32 {
 
 /// How far below a membrane's spar its skin may reach, in metres: a glider's
 /// patagium sags 24 mm under the spar that roots it in the chest.
-const SPAR_DEPTH: f32 = 0.03;
+const SPAR_DEPTH: f32 = 0.006;
 
 /// Step 3 of [`curl_on`]: a resting body's legs folded under it, each foot sent
 /// to the ground below where its girdle has gone and drawn in toward it, and
@@ -1719,6 +1746,9 @@ const CURL_HEAD_DOWN: f32 = 0.5;
 /// 6.2: "wings folded"), a glider's paws gathered under it.
 const CURL_DRAW: [f32; 3] = [0.45, 0.3, 0.1];
 
+/// How far a tail's skin stands out past its rings, bent as sharply as here.
+const TAIL_SKIN: f32 = 1.12;
+
 /// How far round a curled glider's tail wraps along the ground, in radians.
 const TAIL_WRAP: f32 = 3.4;
 
@@ -1765,7 +1795,7 @@ fn wrap_tail(rig: &Rig, pose: &mut Pose, share: f32, ground: Option<Floor>) {
         // larger half, which on a bat-glider cross's tail is twice its
         // radius - and a little more.
         let it = &rig.joints[joint];
-        let ring = it.radius * it.scale.x.max(it.scale.y).max(1.0) + CURL_CLEARANCE;
+        let ring = it.radius * it.scale.x.max(it.scale.y).max(1.0) * TAIL_SKIN + CURL_CLEARANCE;
         // Turned by the share of the wrap this bone covers, toward the left
         // (+X) for a tail running back.
         let turn = -TAIL_WRAP * share * length / total;
@@ -1787,7 +1817,7 @@ fn wrap_tail(rig: &Rig, pose: &mut Pose, share: f32, ground: Option<Floor>) {
     // a long tail lowered with the body went, half wrapped, 34 mm into.
     for (index, target) in targets.iter_mut().enumerate().skip(1) {
         let it = &rig.joints[tail[index]];
-        let ring = it.radius * it.scale.x.max(it.scale.y).max(1.0) + CURL_CLEARANCE;
+        let ring = it.radius * it.scale.x.max(it.scale.y).max(1.0) * TAIL_SKIN + CURL_CLEARANCE;
         *target = posed.positions[tail[index]].lerp(*target, share);
         target.y = match floor {
             Some(floor) => target.y.max(ring + floor(*target)),
@@ -1807,7 +1837,8 @@ fn wrap_tail(rig: &Rig, pose: &mut Pose, share: f32, ground: Option<Floor>) {
             .map(|(index, &joint)| {
                 let mut at = posed.positions[joint];
                 let it = &rig.joints[joint];
-                let ring = it.radius * it.scale.x.max(it.scale.y).max(1.0) + CURL_CLEARANCE;
+                let ring =
+                    it.radius * it.scale.x.max(it.scale.y).max(1.0) * TAIL_SKIN + CURL_CLEARANCE;
                 let short = ring + (ground.under)(at) - at.y;
                 if index > 0 && short > 0.0 {
                     at.y += ground.tilted * short;
@@ -1909,7 +1940,7 @@ mod tests {
 
     #[test]
     fn a_reversed_clip_ends_where_the_clip_began() {
-        let clip = perch(PERCH_DROP);
+        let clip = perch(PERCH_DROP, PERCH_GRIP);
         let back = backward(&clip);
         for (track, reversed) in clip.tracks.iter().zip(&back.tracks) {
             assert_eq!(

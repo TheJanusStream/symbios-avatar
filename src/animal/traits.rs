@@ -12,6 +12,7 @@ use super::coat::Hair;
 use super::page::{NECK, Page, SKULL};
 use super::parts::EarSeat;
 use super::sculpt::HeadFrame;
+use super::species::BARE;
 use crate::det::DetMath;
 
 /// The heights at the withers an animal may stand at, in metres: a small cat's
@@ -133,9 +134,20 @@ impl Animal {
     /// The same animal, bent by its sliders.
     #[must_use]
     pub fn bent(mut self, by: &Traits) -> Self {
+        if let Some(bird) = self.bird {
+            let (bird, taller) = bird.bent(by);
+            self.bird = Some(bird);
+            self.tall =
+                (self.tall * by.times(by.size, 1.7, 0.78) * taller).clamp(HEIGHTS.0, HEIGHTS.1);
+            return self;
+        }
         let page = &mut self.page;
         let stout = stoutness(page).map(|(own, height)| *own / height);
+        let low = lowest(page);
         let hung = page.tail.map(|row| row[0]);
+        // An ear that is a fan already, an elephant's, does not keep up with a
+        // young one's head: it would cover the animal to the hips.
+        let fan = ((page.ears[3] - 0.65) / 0.30).clamp(0.0, 1.0);
         muzzle(page, by.times(by.muzzle, 1.8, 0.50));
         dome(page, by.young);
         head(page, by.times(by.head, 1.8, 1.62));
@@ -143,8 +155,9 @@ impl Animal {
         eyes(page, by.young);
         page.eye[3] = held_back(page.eye[3]);
         ears(page, by.times(by.ears, 2.1, 0.92), by.young);
+        page.ears[3] *= 1.0 - 0.26 * fan * by.young;
         neck(page, by.times(by.neck, 2.1, 0.62));
-        heft(page, by.times(by.heft, 1.75, 1.10));
+        heft(page, by.times(by.heft, 1.75, 1.10), low);
         long(page, by.times(by.long, 1.6, 0.86));
         page.foot *= by.times(by.heft, 1.2, 1.30);
         for radius in page.arm[..3].iter_mut().chain(&mut page.leg[..3]) {
@@ -152,11 +165,21 @@ impl Animal {
         }
         let taller = legs(page, by.times(by.legs, 1.8, 0.74));
         off_the_ground(page, stout);
-        self.hair = hair(&self.hair, by.times(by.fur, 2.3, 1.12) / taller);
+        // What stands on a pig or an elephant is no fur: made longer it is a
+        // patch here and there.
+        let bare = self.scaled.is_none() && self.hair.body < BARE;
+        let fur = if bare { 0.0 } else { by.fur };
+        self.hair = hair(&self.hair, by.times(fur, 2.3, 1.12) / taller);
         // A lion's mane comes with the years.
         self.hair.mane *= 1.0 - by.young;
         self.young = by.young;
-        clear(page, self.hair.belly);
+        // One whose legs stand out to the side carries its belly low.
+        let sprawls = self.scaled.is_some() && page.fore[2][2] > 0.4;
+        clear(
+            page,
+            self.hair.belly,
+            if sprawls { 0.12 } else { low.min(TROTTING) },
+        );
         tail(page, by.times(by.tail, 1.9, 0.68), self.hair.tail, &hung);
         self.tall = (self.tall * by.times(by.size, 1.7, 0.78) * taller).clamp(HEIGHTS.0, HEIGHTS.1);
         self
@@ -185,6 +208,17 @@ impl Animal {
             mane: mix(self.hair.mane, other.hair.mane),
             plumes: mix(self.hair.plumes, other.hair.plumes),
             scaled: mix(self.hair.scaled, other.hair.scaled),
+        };
+        if let (Some(mine), Some(theirs)) = (&mut self.bird, &other.bird) {
+            let page = mine.page.toward(&theirs.page, share);
+            if share > 0.5 {
+                *mine = *theirs;
+            }
+            mine.page = page;
+        }
+        self.scaled = match (self.scaled, other.scaled) {
+            (Some(mine), Some(theirs)) => Some(mine.crossed(&theirs, share)),
+            (mine, _) => mine,
         };
         if share > 0.5 {
             self.pupil = other.pupil;
@@ -303,14 +337,23 @@ fn off_the_ground(page: &mut Page, species: [f32; 5]) {
     }
 }
 
+/// How low a species' own belly hangs.
+fn lowest(page: &Page) -> f32 {
+    page.trunk.iter().map(|row| row[2]).fold(f32::MAX, f32::min)
+}
+
+/// How high a belly has to be at least: a trotting trunk goes a fifth of its height
+/// down for its legs to reach.
+const TROTTING: f32 = 0.24;
+
 /// Keeps a belly and its hair off the ground, and ears that would hang into it.
 ///
-/// A trotting trunk goes a fifth of its height down for its legs to reach.
-fn clear(page: &mut Page, belly: f32) {
+/// `trotting` is how low it may be for its gait: [`TROTTING`], or less where a
+/// species' own is lower, as a hedgehog's, whose gait heeds it.
+fn clear(page: &mut Page, belly: f32, trotting: f32) {
     const LOW: f32 = 0.06;
-    const TROTTING: f32 = 0.24;
     for row in &mut page.trunk {
-        let least = (LOW + belly).max(TROTTING);
+        let least = (LOW + belly).max(trotting);
         row[2] = row[2].max(least).min(row[1] - 0.1);
     }
     // A head carried low comes up with the end of its neck before its chin
@@ -349,13 +392,13 @@ fn neck(page: &mut Page, by: f32) {
 
 /// Makes it heavier: wide and deep in the trunk, thick in limb and neck, and
 /// the legs stand as much further out.
-fn heft(page: &mut Page, by: f32) {
+fn heft(page: &mut Page, by: f32, low: f32) {
     let lesser = by.det_powf(0.55);
     let thin = *page;
     for row in &mut page.trunk {
         row[3] *= by;
         let deep = row[1] - row[2];
-        row[2] = (row[1] - deep * by.det_powf(0.45)).max(0.16);
+        row[2] = (row[1] - deep * by.det_powf(0.45)).max(low.min(0.16));
     }
     for row in page.fore.iter_mut().chain(&mut page.hind) {
         let wide = thin.trunk_at(row[1])[3];
@@ -498,6 +541,27 @@ mod tests {
                 assert!((a - b).abs() < 1e-5, "{}: {a} against {b}", own.name);
             }
             assert!((plain.tall - bent.tall).abs() < 1e-5, "{}", own.name);
+        }
+    }
+
+    /// A shaggy wolf made a pig is a pig: the slider stays where it was, and there
+    /// is no fur for it to lengthen.
+    #[test]
+    fn a_bare_skin_stays_bare() {
+        let shaggy = Traits {
+            fur: 1.0,
+            ..Traits::default()
+        };
+        let longer = |own: &species::Species| {
+            let plain = Animal::of(own, &own.coats[0]);
+            plain.bent(&shaggy).hair != plain.bent(&Traits::default()).hair
+        };
+        let bare = ["pig", "elephant", "rhinoceros", "hippopotamus"];
+        for name in bare {
+            assert!(!longer(species::named(name).expect(name)), "{name}");
+        }
+        for name in ["wolf", "wild boar", "mammoth"] {
+            assert!(longer(species::named(name).expect(name)), "{name}");
         }
     }
 }

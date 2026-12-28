@@ -1,5 +1,10 @@
 # Winged anatomy: what the bird, the bat and the glider are built to, and where they depart
 
+> **Of the bodies before the species.** What this file measures was built from a graph of joints
+> and is gone: a bird, a bat or a glider is a species' page now (`src/animal/`). It is kept for its
+> numbers and their sources, which the flight, the gaits and the rests still go by. The tool it
+> names for measuring a body, `wingprobe`, is gone too.
+
 The winged plan (epic #418, its first visible phase #420) is built to measured
 animals, as the quadruped is (docs/quadruped-anatomy.md). This file holds the
 targets, family by family, with the dossier rows they come from; the owner's

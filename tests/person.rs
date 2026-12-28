@@ -8,8 +8,8 @@
 use symbios_avatar::anim::driver::{Driver, Inputs, Source, level_ground};
 use symbios_avatar::anim::{Heading, Posed, gesture};
 use symbios_avatar::{
-    Archetype, Avatar, AvatarConfig, AvatarRecord, ClipLibrary, Extra, Limb, Pose, QuadrupedParams,
-    Quat, Rig, Role, Stirring, Vec3, WingedParams, Zone,
+    Archetype, Avatar, AvatarConfig, AvatarRecord, ClipLibrary, Extra, Limb, Pose, Quat, Rig, Role,
+    Stirring, Vec3, Zone,
 };
 
 const STEP: f32 = 1.0 / 60.0;
@@ -136,11 +136,8 @@ fn bend(rig: &Rig, posed: &Posed, limb: Limb, way: Vec3) -> (f32, f32) {
 #[test]
 fn only_a_person_has_a_build() {
     assert!(rig_of(|_| {}).build.is_some());
-    for archetype in [
-        Archetype::Quadruped(QuadrupedParams::default()),
-        Archetype::Winged(WingedParams::default()),
-    ] {
-        let avatar = Avatar::build(&AvatarRecord::new("Beast", archetype)).expect("builds");
+    for kind in ["wolf", "raven"] {
+        let avatar = Avatar::build(&crate::kinds::animal(kind)).expect("builds");
         assert!(
             avatar.rig.build.is_none(),
             "a beast would be moved as a person is"

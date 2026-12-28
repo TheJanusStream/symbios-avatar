@@ -323,6 +323,13 @@ fn carry_head(rig: &Rig, pose: &mut Pose, along: Vec3, ahead: f32) {
     if ahead == 0.0 {
         return;
     }
+    // A neck of many joints carries it with all of them: its last piece is too
+    // short to reach so far.
+    let chain = rig.in_zone(Zone::Neck);
+    if chain.len() > 2 {
+        super::plumed::carry_head(rig, pose, &chain, head, along * ahead);
+        return;
+    }
     let posed = pose.forward(rig);
     let from = posed.positions[head] - posed.positions[neck];
     // Exactly `ahead` along the walk, the neck keeping its length: the head
@@ -343,6 +350,7 @@ fn carry_head(rig: &Rig, pose: &mut Pose, along: Vec3, ahead: f32) {
     pose.rotations[neck] = (above.inverse() * neck_world).normalize();
     pose.rotations[head] = (neck_world.inverse() * posed.rotations[head]).normalize();
 }
+
 /// How much further a bat's and a glider's back folds and stretches in a
 /// bound than a beast's at a gallop. Provenance: **chosen by render** (#424):
 /// at a beast's, a bat's and a glider's bounding backs moved through 0.38
@@ -444,6 +452,11 @@ where
     if rig.four_legged() || !pose.fits(rig) {
         return;
     }
+    // Feathers that are known corner by corner are held there: off the ground, or as
+    // low as they lie at rest. Their roots stand together at the wrist, and a wing
+    // turned up by those let its tips down.
+    let vanes = crate::wing::vanes(rig);
+    let clear = FEATHERS_CLEAR * rig.extent();
     for limb in [Limb::ForeLeft, Limb::ForeRight] {
         let Some(&root) = rig.in_zone(Zone::UpperLimb(limb)).first() else {
             continue;
@@ -463,15 +476,32 @@ where
                 }
             })
             .collect();
-        // The wing's furthest joint from its root, across the ground, and
+        // What is held up, each a place on a joint, and how high.
+        let held: Vec<(usize, Vec3, f32)> = if vanes.is_empty() {
+            carried
+                .iter()
+                .map(|&joint| (joint, Vec3::ZERO, rig.joints[joint].position.y))
+                .collect()
+        } else {
+            vanes
+                .iter()
+                .filter(|vane| carried.contains(&vane.joint))
+                .flat_map(|vane| vane.corners.map(|corner| (vane.joint, corner)))
+                .map(|(joint, corner)| {
+                    let rests = rig.joints[joint].position.y + corner.y;
+                    (joint, corner, rests.min(clear))
+                })
+                .collect()
+        };
+        // The wing's furthest place from its root, across the ground, and
         // how far: the lever every lift is reckoned on and turned toward, so
         // a lift is as smooth as the depth it answers, whichever joint is
         // lowest.
-        let Some((far, reach)) = carried
+        let Some((far, reach)) = held
             .iter()
-            .map(|&joint| {
-                let lever = rig.joints[joint].position - rig.joints[root].position;
-                (joint, Vec3::new(lever.x, 0.0, lever.z).length())
+            .map(|&(joint, from, _)| {
+                let lever = rig.joints[joint].position + from - rig.joints[root].position;
+                ((joint, from), Vec3::new(lever.x, 0.0, lever.z).length())
             })
             .max_by(|a, b| a.1.total_cmp(&b.1))
         else {
@@ -481,25 +511,32 @@ where
             continue;
         }
         let posed = pose.forward(rig);
-        // About the axis square to it, so the furthest joint rises; by the
-        // most any joint well out along it asks, its depth over its own lever.
-        let lever = posed.positions[far] - posed.positions[root];
+        let place = |(joint, from): (usize, Vec3)| {
+            if from == Vec3::ZERO {
+                posed.positions[joint]
+            } else {
+                posed.positions[joint] + posed.rotations[joint] * from
+            }
+        };
+        // About the axis square to it, so the furthest place rises; by the
+        // most any place well out along it asks, its depth over its own lever.
+        let lever = place(far) - posed.positions[root];
         let toward = Vec3::new(lever.x, 0.0, lever.z);
         let Some(axis) = toward.cross(Vec3::Y).try_normalize() else {
             continue;
         };
         let toward = toward.normalize_or_zero();
-        let asked = carried
+        let asked = held
             .iter()
-            .filter_map(|&joint| {
-                let at = posed.positions[joint];
+            .filter_map(|&(joint, from, wanted)| {
+                let at = place((joint, from));
                 let out = (at - posed.positions[root]).dot(toward);
                 if out < 0.5 * reach {
                     return None;
                 }
                 let below = ground(at)?;
                 let up = below.normal.normalize_or(Vec3::Y);
-                let short = rig.joints[joint].position.y - (at - below.position).dot(up);
+                let short = wanted - (at - below.position).dot(up);
                 Some((short - WING_SLACK) / out)
             })
             .fold(0.0f32, f32::max);
@@ -514,6 +551,10 @@ where
             (above.inverse() * Rot::axis_angle(axis, angle) * posed.rotations[root]).normalize();
     }
 }
+
+/// How far off the ground a bird's folded feathers are held, as a share of its
+/// height, unless they lie lower at rest.
+const FEATHERS_CLEAR: f32 = 0.02;
 
 /// How far under its rest height a folded wing may ride before
 /// [`hold_wings`] lifts it, in metres: a millimetre.
@@ -1072,10 +1113,7 @@ fn lift_belly<F>(rig: &Rig, pose: &mut Pose, ground: &F, share: f32)
 where
     F: Fn(Vec3) -> Option<Ground>,
 {
-    let (Some(&pelvis), Some(&withers)) = (
-        rig.in_zone(Zone::Pelvis).first(),
-        rig.in_zone(Zone::Chest).last(),
-    ) else {
+    let (Some(pelvis), Some(withers)) = (rig.trunk().next(), rig.withers()) else {
         return;
     };
     let posed = pose.forward(rig);
@@ -1090,9 +1128,8 @@ where
     // ground by its own ring: a body standing or going on the level, which
     // is most of them, pays no reading of its skin.
     let floor = below.position.dot(up);
-    if (0..rig.len()).all(|joint| {
-        !trunk(rig.joints[joint].zone)
-            || posed.positions[joint].dot(up) - floor > TRUNK_CLEAR * rig.joints[joint].radius
+    if rig.trunk().all(|joint| {
+        posed.positions[joint].dot(up) - floor > TRUNK_CLEAR * rig.joints[joint].radius
     }) {
         return;
     }

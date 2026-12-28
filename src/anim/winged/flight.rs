@@ -85,6 +85,7 @@
 //! beat was adding is let go of from rest, so a bat's braking strokes stop
 //! with its landing.
 
+use super::plumed;
 use glam::{Quat, Vec3};
 
 use crate::det::{self, DetMath, Rot};
@@ -277,7 +278,7 @@ const PUSH_LEAN: f32 = 0.35;
 
 /// How far over its stroke's lowest reach a body that carries itself
 /// hovers: a share of the reach, and of its height.
-const CLEAR_REACH: f32 = 0.15;
+pub(super) const CLEAR_REACH: f32 = 0.15;
 /// See [`CLEAR_REACH`].
 const CLEAR: f32 = 0.08;
 
@@ -475,54 +476,65 @@ const LET_GO: f32 = 10.0;
 /// as its stroke rose and let go in a frame, a cross's wingtip went from
 /// 40 mm a frame to 203 as a flare's last upstroke left the ground. A raise
 /// that goes only lifts the wing further off the ground.
-const RELEASE: f32 = 4.0;
+pub(super) const RELEASE: f32 = 4.0;
 
 /// What a flier's body reads, from its rig: its families, its size, and the
 /// numbers they make.
 #[derive(Clone, Copy, Debug)]
-struct Build {
-    flaps: bool,
+pub(super) struct Build {
+    pub(super) flaps: bool,
     /// Whether its wings carry flight feathers, which reach past the joints
     /// they ride.
-    feathered: bool,
+    pub(super) feathered: bool,
     /// Whether a bird leads the body, whose wings open as its legs push; a
     /// bat's and a glider's at the push's end.
-    early: bool,
-    rate: f32,
-    width: f32,
-    fold: f32,
-    downstroke: f32,
-    sweep: f32,
-    dihedral: f32,
-    dive: f32,
-    heave: f32,
-    pitch: f32,
-    cruise: f32,
+    pub(super) early: bool,
+    pub(super) rate: f32,
+    pub(super) width: f32,
+    pub(super) fold: f32,
+    pub(super) downstroke: f32,
+    pub(super) sweep: f32,
+    pub(super) dihedral: f32,
+    pub(super) dive: f32,
+    pub(super) heave: f32,
+    pub(super) pitch: f32,
+    pub(super) cruise: f32,
     /// How far the trunk is raised at rest, in radians: what flying levels.
-    raised: f32,
-    pivot: Vec3,
-    leg: f32,
-    push: f32,
-    crouch: f32,
+    pub(super) raised: f32,
+    pub(super) pivot: Vec3,
+    pub(super) leg: f32,
+    pub(super) push: f32,
+    pub(super) crouch: f32,
     /// How far the legs it stands on may fold, as a crouch or a landing
     /// takes them: see [`CROUCH_FOLD`].
-    folds: f32,
-    height: f32,
+    pub(super) folds: f32,
+    pub(super) height: f32,
     /// How high its belly stands over the ground.
-    belly: f32,
+    pub(super) belly: f32,
     /// How high a body that carries itself hovers over the ground.
-    hover: f32,
+    pub(super) hover: f32,
     /// The speed its legs give it as its feet leave, from its crouch over
     /// its push.
-    legs: f32,
+    pub(super) legs: f32,
+    /// How much longer everything eased takes than on a bird: `1` on every
+    /// winged body, more on one on four legs ([`super::borne`]).
+    pub(super) slower: f32,
+    /// How much of a beat's heave is left at its cruise.
+    pub(super) least: f32,
+    /// How fast the clock runs on while it does not beat, against its rate.
+    pub(super) glides_on: f32,
+    /// How far its nose goes up, against one on four legs of a common length.
+    pub(super) rears: f32,
 }
 
 impl Build {
     fn of(rig: &Rig) -> Option<Self> {
-        let wings = rig.wings.as_ref()?;
+        let Some(wings) = rig.wings.as_ref() else {
+            return Self::borne(rig);
+        };
         let flier: Kinship = wings.kinship(rig);
         let pelvis = *rig.in_zone(Zone::Pelvis).first()?;
-        let withers = *rig.in_zone(Zone::Chest).last()?;
+        let withers = rig.withers()?;
         let (hip, shoulder) = (rig.joints[pelvis].position, rig.joints[withers].position);
         let run = shoulder - hip;
         let trunk = run.length().max(1e-3);
@@ -549,11 +561,12 @@ impl Build {
         let folds = rig
             .ground_contacts()
             .into_iter()
-            .filter_map(|limb| rig.limb_chain(limb))
-            .map(|[root, mid, tip]| {
-                let [root, mid, tip] = [root, mid, tip].map(|joint| rig.joints[joint].position);
+            .filter_map(|limb| Some((limb, rig.limb_chain(limb)?)))
+            .map(|(limb, chain)| {
+                let [root, mid, tip] = chain.map(|joint| rig.joints[joint].position);
                 let (upper, lower) = (root.distance(mid), mid.distance(tip));
                 CROUCH_FOLD * (root.distance(tip) - (upper - lower).abs()).max(0.0)
+                    + plumed::crouches(rig, limb)
             })
             .fold(f32::MAX, f32::min);
         // **And deep and long enough to be seen** (#424, the look review):
@@ -567,7 +580,7 @@ impl Build {
         let legs_of = rig.ground_contacts();
         let belly = (0..rig.len())
             .filter(|&joint| match rig.joints[joint].zone {
-                Zone::Pelvis | Zone::Abdomen | Zone::Chest => true,
+                Zone::Pelvis | Zone::Abdomen | Zone::Chest => rig.is_trunk(joint),
                 Zone::UpperLimb(limb) | Zone::LowerLimb(limb) | Zone::Extremity(limb) => {
                     limb.is_fore() && !legs_of.contains(&limb)
                 }
@@ -629,7 +642,7 @@ impl Build {
             flaps,
             feathered: !wings.tail.is_empty(),
             early: flier.leading == crate::plan::WingedFamily::Bird,
-            rate: beats(RATE.0, RATE.1) * size.det_powf(RATE_EXPONENT),
+            rate: rate_of(&flier, trunk),
             width,
             fold: beats(FOLD.0, FOLD.1),
             downstroke: beats(DOWNSTROKE.0, DOWNSTROKE.1),
@@ -649,6 +662,10 @@ impl Build {
             hover,
             belly: belly.max(0.0),
             legs: std::f32::consts::FRAC_PI_2 * crouch / push,
+            slower: 1.0,
+            least: 0.2,
+            glides_on: 1.0,
+            rears: 1.0,
         })
     }
 
@@ -701,6 +718,15 @@ impl Build {
     }
 }
 
+/// How many beats a second a winged body of these families flies at, its trunk
+/// `trunk` long.
+pub(super) fn rate_of(flier: &Kinship, trunk: f32) -> f32 {
+    let reference = flier.mix(REFERENCE_TRUNK.0, REFERENCE_TRUNK.1, REFERENCE_TRUNK.2);
+    let size = trunk / reference;
+    // A glider's share beats as a bat's, as in [`Build::of`].
+    flier.mix(RATE.0, RATE.1, RATE.1) * size.det_powf(RATE_EXPONENT)
+}
+
 /// What a mode asks of each eased value.
 #[derive(Clone, Copy, Debug)]
 struct Targets {
@@ -718,103 +744,120 @@ struct Targets {
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct Aloft {
     /// The mode it is posed in.
-    mode: FlightMode,
+    pub(super) mode: FlightMode,
     /// Seconds in it.
-    in_mode: f32,
+    pub(super) in_mode: f32,
     /// Seconds since a takeoff from the ground began, while its push lasts.
-    pushing: Option<f32>,
+    pub(super) pushing: Option<f32>,
     /// Seconds since the landing began.
-    landing: Option<f32>,
+    pub(super) landing: Option<f32>,
     /// The beat's clock, in beats.
-    phase: f32,
+    pub(super) phase: f32,
     /// How fast the clock runs against its own rate, following a host's.
-    pace: f32,
+    pub(super) pace: f32,
     /// Whether the clock was held at the bottom of a takeoff's first
     /// upstroke, which then rises from the wing's rest rather than from a
     /// stroke's bottom: until the clock passes nought, the first top.
-    lifting: bool,
+    pub(super) lifting: bool,
     /// The rate it ran at last frame.
-    rate: f32,
-    extension: f32,
-    width: f32,
+    pub(super) rate: f32,
+    pub(super) extension: f32,
+    pub(super) width: f32,
     /// How fast the beat is widening, a second.
-    widening: f32,
-    raise: f32,
-    sweep: f32,
-    tail: f32,
-    tuck: f32,
-    level: f32,
+    pub(super) widening: f32,
+    pub(super) raise: f32,
+    pub(super) sweep: f32,
+    pub(super) tail: f32,
+    pub(super) tuck: f32,
+    pub(super) level: f32,
     /// How fast the trunk is levelling, a second.
-    levelling: f32,
-    flare: f32,
+    pub(super) levelling: f32,
+    pub(super) flare: f32,
     /// The rudder's yaw and the wings' difference in a turn.
-    rudder: f32,
-    banked: f32,
+    pub(super) rudder: f32,
+    pub(super) banked: f32,
     /// How slow the body flies against its cruise, `0..1`: what the beat
     /// bobs it by.
-    slow: f32,
+    pub(super) slow: f32,
     /// How far its root is held up by feet that would sink, `0..1`: through
     /// a takeoff and a landing, eased in and out, and not in the air between,
     /// where a host may carry a body as low as it likes.
-    grounding: f32,
+    pub(super) grounding: f32,
     /// How far its feet are held to the ground, `0..1`.
-    planted: f32,
+    pub(super) planted: f32,
     /// A body that carries itself: its height over where it stood, and how
     /// fast it is climbing.
-    height: f32,
-    climb: f32,
+    pub(super) height: f32,
+    pub(super) climb: f32,
     /// What the takeoff carries the root by, over and above the hover:
     /// the crouch and the push.
-    offset: f32,
+    pub(super) offset: f32,
     /// Where the root was carried when the landing began, which its absorb
     /// eases out from.
-    landed_from: f32,
+    pub(super) landed_from: f32,
     /// How deep this landing's absorb goes: none for one asked on the
     /// ground.
-    depth: f32,
+    pub(super) depth: f32,
     /// Whether this landing's absorb has played out.
-    absorbed: bool,
+    pub(super) absorbed: bool,
     /// Whether the flight began on the ground in its landing, with nothing
     /// to come down from.
-    grounded: bool,
+    pub(super) grounded: bool,
     /// How far the trunk rides the ground under its feet, `0..1`, as the
     /// ground sources ride it (#435): through a push off the ground and a
     /// landing down on it, coming and going over [`RIDE`]. Nothing on the
     /// level, which has nothing to ride.
-    riding: f32,
+    pub(super) riding: f32,
     /// Where the root was carried when a takeoff asked of a landing down on
     /// its feet began (#435), which its crouch eases down from: that takeoff
     /// crouches first, whoever carries the body. `None` for any other.
-    crouch_from: Option<f32>,
+    pub(super) crouch_from: Option<f32>,
     /// Whether the body carries itself, as the last frame was stepped.
-    carried: bool,
+    pub(super) carried: bool,
     /// What the beat was adding when a landing or a takeoff off its feet
     /// began, let go of over [`LET_GO`] (#435): the wing's elevation and
     /// sweep and the trunk's pitch, in radians, and its heave, in metres,
     /// each by [`Self::left`].
-    residue: [f32; 4],
+    pub(super) residue: [f32; 4],
     /// How much of [`Self::residue`] is left, `1` to `0`, and how fast it
     /// is going.
-    left: f32,
-    leaving: f32,
+    pub(super) left: f32,
+    pub(super) leaving: f32,
     /// How much of [`Self::residue`]'s heave and of [`Self::low`] is left,
     /// and how fast it is going: see [`LET_GO`].
-    heave_left: f32,
-    heave_leaving: f32,
+    pub(super) heave_left: f32,
+    pub(super) heave_leaving: f32,
     /// How far under its rest a feathered wing was when its beat was let go
     /// of, in radians, let go of with the heave: see [`LET_GO`].
-    low: f32,
+    pub(super) low: f32,
     /// How far the wings were held off the ground, as a share of the raise,
     /// when the beat was let go of: what holds it off as long as what was
     /// let go of lasts, folded or not.
-    kept: f32,
+    pub(super) kept: f32,
     /// How far each wing was raised off the ground on the last frame posed,
     /// left and right, in radians, and how long that frame was: what a raise
     /// is let go of from ([`RELEASE`]). Kept by [`Self::pose`], which takes
     /// `&mut self` for it: a `Cell` here made the `Driver` lose `Sync`, which
     /// every consumer keeping one in a Bevy component needs.
-    raised: [f32; 2],
-    stepped: f32,
+    pub(super) raised: [f32; 2],
+    pub(super) stepped: f32,
+    /// What only a body on four legs has ([`super::borne`]): how far its nose is
+    /// up, in radians, and how fast it rises; how far its fore feet are held to
+    /// the ground, `0..1`, which leave it first and come down last; whether this
+    /// is a takeoff's first beat; and what its wings were posed by.
+    pub(super) nose: f32,
+    pub(super) nosing: f32,
+    /// How far it reaches out in its flare, `0..1`, and how fast that goes.
+    pub(super) reaches: f32,
+    pub(super) reaching: f32,
+    pub(super) fore: f32,
+    pub(super) first: bool,
+    pub(super) shown: Option<super::borne::Strokes>,
+    /// How wide it beat, against its full stroke, and where in the beat it was,
+    /// when its beat was let go of.
+    pub(super) was: [f32; 2],
+    /// How far its feet were under the ground when the flight began.
+    pub(super) sank: Option<f32>,
 }
 
 /// Moves `value` toward `target` through a first-order lag of `tau`
@@ -827,7 +870,7 @@ fn ease(value: f32, target: f32, tau: f32, delta: f32) -> f32 {
 }
 
 /// A smooth step from `0` at `0` to `1` at `1`.
-fn smooth(t: f32) -> f32 {
+pub(super) fn smooth(t: f32) -> f32 {
     let t = t.clamp(0.0, 1.0);
     t * t * (3.0 - 2.0 * t)
 }
@@ -931,7 +974,33 @@ impl Aloft {
             kept: 0.0,
             raised: [0.0; 2],
             stepped: 0.0,
+            nose: 0.0,
+            nosing: 0.0,
+            reaches: 0.0,
+            reaching: 0.0,
+            fore: if takeoff { 1.0 } else { 0.0 },
+            first: takeoff,
+            shown: None,
+            was: [0.0; 2],
+            sank: None,
         })
+    }
+
+    /// A body that opened its wings before its host flew it, in a leap: they go on
+    /// from `air` of the way open.
+    pub(crate) fn opened(mut self, air: f32) -> Self {
+        self.extension = air;
+        self
+    }
+
+    /// What the wings on a four-legged body's back were posed by.
+    pub(crate) fn shown(&self) -> Option<super::borne::Strokes> {
+        self.shown
+    }
+
+    /// Whether it is landing and down on the ground.
+    pub(crate) fn is_down(&self) -> bool {
+        self.landing.is_some()
     }
 
     /// What it was posed doing.
@@ -970,7 +1039,7 @@ impl Aloft {
     }
 
     /// How far an upstroke folds the wing this frame.
-    fn folded(&self, build: &Build) -> f32 {
+    pub(super) fn folded(&self, build: &Build) -> f32 {
         if build.width <= f32::EPSILON {
             return 0.0;
         }
@@ -1051,7 +1120,7 @@ impl Aloft {
         let speed = if air.is_finite() { air.length() } else { 0.0 };
         self.slow = ease(
             self.slow,
-            (1.0 - speed / build.cruise.max(1e-3)).clamp(0.2, 1.0),
+            (1.0 - speed / build.cruise.max(1e-3)).clamp(build.least, 1.0),
             EASE_LEVEL,
             delta,
         );
@@ -1121,6 +1190,7 @@ impl Aloft {
         let rate = build.rate
             * match mode {
                 FlightMode::Takeoff => TAKEOFF_RATE,
+                FlightMode::Glide | FlightMode::Soar | FlightMode::Dive => build.glides_on,
                 _ => 1.0,
             };
         self.rate = rate;
@@ -1187,7 +1257,7 @@ impl Aloft {
         let targets = self.targets(&build, mode, pushed, opening);
         // A push opens a bird's wings in its tenth of a second, so its first
         // downstroke is a downstroke and not the wing still unfolding.
-        let opening = if pushed { EASE_PUSH } else { 1.0 };
+        let opening = build.slower * if pushed { EASE_PUSH } else { 1.0 };
         // And no faster than [`EXTENSION_RATE`]: a lag moves fastest on its
         // first frame, and a wing's joints turn up to a half turn over its
         // range, so a push's opening turned a bird's feather 1.5 radians in a
@@ -1209,7 +1279,7 @@ impl Aloft {
         } else {
             EXTENSION_RATE
         };
-        let most = rate * delta;
+        let most = rate * delta / build.slower;
         self.extension = self.extension + (eased - self.extension).clamp(-most, most);
         // The beat's width critically damped, so it sets off from rest: a
         // lag widened a gliding bat's beat into its flare by a fifth of the
@@ -1223,15 +1293,15 @@ impl Aloft {
             self.width = (targets.width + (off + carry * delta) * decay).max(0.0);
             self.widening = (self.widening - omega * carry * delta) * decay;
         }
-        self.raise = ease(self.raise, targets.raise, EASE_LIMBS, delta);
-        self.sweep = ease(self.sweep, targets.sweep, EASE_LIMBS, delta);
+        self.raise = ease(self.raise, targets.raise, EASE_LIMBS * build.slower, delta);
+        self.sweep = ease(self.sweep, targets.sweep, EASE_LIMBS * build.slower, delta);
         self.tail = ease(self.tail, targets.tail, EASE_TAIL, delta);
-        self.tuck = ease(self.tuck, targets.tuck, EASE_LIMBS, delta);
+        self.tuck = ease(self.tuck, targets.tuck, EASE_LIMBS * build.slower, delta);
         // Critically damped, so it sets off from rest: a first-order lag
         // levelled a bird out of its upright push at its fastest in the
         // first frame after lift-off, a snap.
         {
-            let omega = 2.0 / EASE_LEVEL;
+            let omega = 2.0 / (EASE_LEVEL * build.slower);
             let off = self.level - targets.level;
             let carry = self.levelling + omega * off;
             let decay = (-omega * delta).det_exp();
@@ -1242,13 +1312,13 @@ impl Aloft {
         self.rudder = ease(
             self.rudder,
             (RUDDER.0 * turn).clamp(-RUDDER.1, RUDDER.1),
-            EASE_TAIL,
+            EASE_TAIL * build.slower,
             delta,
         );
         self.banked = ease(
             self.banked,
             (BANKED.0 * turn).clamp(-BANKED.1, BANKED.1),
-            EASE_LIMBS,
+            EASE_LIMBS * build.slower,
             delta,
         );
 
@@ -1284,11 +1354,14 @@ impl Aloft {
             self.touch_down(&build, carriage);
         }
 
-        let grounded = if pushed || matches!(mode, FlightMode::Takeoff | FlightMode::Land) {
-            1.0
-        } else {
-            0.0
-        };
+        // One on four legs has its hind feet on the ground while it still flares.
+        let reaches = rig.wings.is_none() && mode == FlightMode::Flare;
+        let grounded =
+            if pushed || reaches || matches!(mode, FlightMode::Takeoff | FlightMode::Land) {
+                1.0
+            } else {
+                0.0
+            };
         self.grounding = ease(self.grounding, grounded, EASE_GROUNDING, delta);
 
         // The feet: held to the ground through a push, let go as it ends,
@@ -1317,7 +1390,8 @@ impl Aloft {
         // far as they are folded under it: half spread, the legs the absorb
         // bends are still wings, and sinking it put a glider's paws and a
         // cross's arms into the ground (#424, the look review).
-        let on_wings = rig.ground_contacts().iter().any(|limb| limb.is_fore());
+        let on_wings =
+            rig.wings.is_some() && rig.ground_contacts().iter().any(|limb| limb.is_fore());
         let folded = (1.0 - self.drawn_extension(rig)).powi(2);
         if let Some(landing) = self.landing.as_mut() {
             *landing += delta;
@@ -1336,11 +1410,18 @@ impl Aloft {
         } else if !pushed {
             self.offset = ease(self.offset, 0.0, EASE_LIMBS, delta);
         }
+        if rig.wings.is_none() {
+            let through = self
+                .pushing
+                .filter(|_| pushed)
+                .map(|since| (since - anticipation) / build.push);
+            self.step_borne(&build, through, delta);
+        }
     }
 
     /// What the beat adds this frame: the wing's elevation and sweep and the
     /// trunk's pitch, in radians, and its heave, in metres.
-    fn stroke(&self, build: &Build) -> [f32; 4] {
+    pub(super) fn stroke(&self, build: &Build) -> [f32; 4] {
         let pi = std::f32::consts::PI;
         let u = build.stroke_at(self.phase);
         let share = if build.width > f32::EPSILON {
@@ -1404,6 +1485,7 @@ impl Aloft {
         self.heave_leaving = 0.0;
         self.extension = (self.extension - self.folded(build)).clamp(0.0, 1.0);
         self.kept = (self.extension / RAISE_OPEN).min(1.0);
+        self.was = [self.width / build.width.max(f32::EPSILON), self.phase];
         self.width = 0.0;
         self.widening = 0.0;
     }
@@ -1426,6 +1508,7 @@ impl Aloft {
             None => -build.first(anticipation) * build.rate * TAKEOFF_RATE,
         };
         self.lifting = build.rising(anticipation).is_some();
+        self.first = true;
         self.pace = 1.0;
         self.pushing = Some(0.0);
         self.crouch_from = Some(self.offset);
@@ -1560,6 +1643,10 @@ impl Aloft {
     where
         F: Fn(Vec3) -> Option<Ground>,
     {
+        if rig.wings.is_none() {
+            self.pose_borne(rig, pose, &ground, carriage);
+            return;
+        }
         let fresh = pose.clone();
         let extension = self.drawn_extension(rig);
         // Not a folded wing, which is the ground posture's own; nor a wing
@@ -1585,7 +1672,7 @@ impl Aloft {
         }
         // Its flight feathers too, each card where it is drawn (#440).
         let vanes = crate::wing::vanes(rig);
-        let mut short = self.under_ground(rig, pose, &ground, &vanes);
+        let mut short = self.under_ground(rig, pose, &ground, vanes);
         let mut lift = [0.0f32; 2];
         // Raised until clear, and never further than helps: a pass that
         // leaves a wing further under than the last is undone.
@@ -1604,7 +1691,7 @@ impl Aloft {
                 carriage,
                 next.map(|lift| lift * scale),
             );
-            let after = self.under_ground(rig, &trial, &ground, &vanes);
+            let after = self.under_ground(rig, &trial, &ground, vanes);
             if after[0].max(after[1]) >= worst {
                 break;
             }
@@ -1669,7 +1756,10 @@ impl Aloft {
             let from = posed.positions[shoulder];
             // A feather reaches past the joint it rides by up to its own
             // length, outward along the wing: a crow's primaries two humeri.
-            let overhang = if wings.tail.is_empty() {
+            // Reckoned only where the feathers themselves are not known: a wing
+            // that opens has them pointing back and up, and reckoned outward it
+            // was thrown up off the ground in two frames as a raven took off.
+            let overhang = if wings.tail.is_empty() || !vanes.is_empty() {
                 0.0
             } else {
                 upper.last().map_or(0.0, |&elbow| {
@@ -1780,7 +1870,8 @@ impl Aloft {
             let hip = rig.joints[chain[0]].position;
             let home = rig.joints[foot].position;
             let reach = Rot::x(-FLARE_LEGS * flare) * (home - hip);
-            let target = hip + reach * (1.0 - TUCK * self.tuck);
+            let folds = wings.aloft.map_or(TUCK, |_| 0.0);
+            let target = hip + reach * (1.0 - folds * self.tuck);
             if target.distance(home) > 1e-5 {
                 solve_contact_toward(rig, pose, limb, target, pole);
             }
@@ -1843,6 +1934,12 @@ impl Aloft {
                     pose.rotations[joint] = (each * pose.rotations[joint]).normalize();
                 }
             }
+        }
+
+        if let Some(aloft) = wings.aloft {
+            plumed::lay_back(rig, pose, self.tuck * (1.0 - self.planted));
+            plumed::lay_tail(rig, pose, &aloft, self.level * (1.0 - self.planted));
+            plumed::hold_neck(rig, pose, aloft.neck * self.level * (1.0 - self.planted));
         }
 
         // The beat's heave, a slow beat's, and what carries the root.

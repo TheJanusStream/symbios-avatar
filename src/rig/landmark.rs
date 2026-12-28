@@ -247,7 +247,7 @@ fn limb_anchor(rig: &Rig, joint: usize) -> Anchor {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::plan::{BodyPlan, HumanoidParams, QuadrupedParams};
+    use crate::plan::{BodyPlan, HumanoidParams};
 
     fn biped() -> Landmarks {
         Rig::from_skeleton(&HumanoidParams::default().skeleton(&crate::Composites::default()))
@@ -334,10 +334,11 @@ mod tests {
 
     #[test]
     fn a_quadruped_reports_a_tail_and_four_limbs() {
-        let marks =
-            Rig::from_skeleton(&QuadrupedParams::default().skeleton(&crate::Composites::default()))
-                .expect("rigs")
-                .landmarks();
+        let marks = Rig::from_skeleton(
+            &crate::animal::named("wolf").skeleton(&crate::Composites::default()),
+        )
+        .expect("rigs")
+        .landmarks();
 
         assert!(marks.has(Landmark::TailBase));
         assert!(marks.has(Landmark::Crown));

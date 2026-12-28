@@ -85,7 +85,7 @@ impl HeadFrame {
     }
 
     /// The turn of a ball laid along the head.
-    fn lying(&self, yaw: f32) -> Quat {
+    pub(super) fn lying(&self, yaw: f32) -> Quat {
         self.turn * Rot::x(-std::f32::consts::FRAC_PI_2) * Rot::y(yaw.to_radians())
     }
 
@@ -148,7 +148,7 @@ impl Sculpt {
     }
 }
 
-fn trunk(form: &mut Form, page: &Page) {
+pub(super) fn trunk(form: &mut Form, page: &Page) {
     let keys = page
         .trunk
         .iter()
@@ -160,7 +160,7 @@ fn trunk(form: &mut Form, page: &Page) {
     form.loft(Vec3::ZERO, Rot::x(std::f32::consts::FRAC_PI_2), keys, 0.0);
 }
 
-fn neck(form: &mut Form, page: &Page) {
+pub(super) fn neck(form: &mut Form, page: &Page) {
     let end = |[y, z, ..]: [f32; 5]| Vec3::new(0.0, y, z);
     let from = end(page.neck[0]);
     let turn = along(end(page.neck[page.neck.len() - 1]) - from);
@@ -183,7 +183,7 @@ fn muscle(form: &mut Form, a: Vec3, b: Vec3, reach: f32, radii: [f32; 2], blend:
     form.ball((a + b) * 0.5 + off, long, along(run), blend);
 }
 
-fn fore(form: &mut Form, page: &Page, hoofed: bool) {
+pub(super) fn fore(form: &mut Form, page: &Page, hoofed: bool) {
     let soft = page.soft;
     let [top, point, elbow, wrist, knuckle] = page.fore.map(place);
     // Drawn in toward the withers, which stand so far ahead of the blade's top.
@@ -263,7 +263,7 @@ fn fore(form: &mut Form, page: &Page, hoofed: bool) {
     form.cone(wrist, knuckle, [wrist_r * 0.88, cannon], 1.0, 0.02 * soft);
 }
 
-fn hind(form: &mut Form, page: &Page) {
+pub(super) fn hind(form: &mut Form, page: &Page) {
     let soft = page.soft;
     let [hip, stifle, hock, knuckle, seat] = page.hind.map(place);
     let [gaskin, hock_r, cannon, deep, wide] = page.leg;
@@ -317,7 +317,7 @@ fn hind(form: &mut Form, page: &Page) {
     form.cone(hock, knuckle, [hock_r * 0.80, cannon], 1.0, 0.02 * soft);
 }
 
-fn skull(form: &mut Form, page: &Page, hoofed: bool) {
+pub(super) fn skull(form: &mut Form, page: &Page, hoofed: bool) {
     let head = HeadFrame::of(page);
     let long = head.long;
     // A small head is not run into its neck as widely as a large one: it would

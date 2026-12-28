@@ -22,15 +22,14 @@
 //! multiples of the joint radius they must clear. The parameter sweep in
 //! `tests/plan.rs` walks the whole space and asserts every combination meshes.
 
-/// What every choice a plan stores by name shares (#366, #367, #368): its
-/// list, its name both ways, its share-code byte both ways, and its serde as
-/// the name. Each is a fieldless enum whose default is the plan's own, and a
-/// name or byte this build does not know reads as that default, so a record
-/// from a newer build keeps everything else whole.
+/// What every choice written by its name shares (#366, #367): its list, its name
+/// both ways, and its serde as the name. Each is a fieldless enum with a default,
+/// and a name this build does not know reads as that, so a record from a newer build
+/// keeps everything else whole.
 macro_rules! named {
     ($kind:ident: $($variant:ident => $name:literal),+ $(,)?) => {
         impl $kind {
-            /// Every choice, in the order their share-code bytes run.
+            /// Every choice.
             pub const ALL: [$kind; named!(@count $($variant)+)] = [$($kind::$variant),+];
 
             /// Its name, as written in a record.
@@ -49,20 +48,6 @@ macro_rules! named {
                     .into_iter()
                     .find(|choice| choice.name() == name)
                     .unwrap_or_default()
-            }
-
-            /// Its byte on a share code.
-            fn code(self) -> u8 {
-                Self::ALL
-                    .iter()
-                    .position(|&choice| choice == self)
-                    .unwrap_or(0) as u8
-            }
-
-            /// The choice a share-code byte names, or the default for one
-            /// this build does not know.
-            fn from_code(code: u8) -> Self {
-                Self::ALL.get(code as usize).copied().unwrap_or_default()
             }
         }
 
@@ -87,20 +72,11 @@ macro_rules! named {
 
 mod anatomy;
 mod animal;
-pub(crate) mod beast_foot;
-pub(crate) mod beast_head;
-mod coat;
 mod composites;
 pub(crate) mod derive;
-mod fur;
 mod humanoid;
-pub mod kin;
-mod ornament;
-mod plumage;
-mod quadruped;
+mod pupil;
 mod winged;
-pub(crate) mod winged_foot;
-mod winged_fur;
 mod zone;
 
 use rand::SeedableRng;
@@ -110,45 +86,21 @@ use serde::{Deserialize, Serialize};
 use crate::skeleton::Skeleton;
 
 pub use anatomy::{Anatomy, FootKind, HeadKind, Legs, TrunkKind};
+pub(crate) use animal::ANIMAL_TAG;
 pub use animal::{AnimalParams, Cross, OwnColours};
-pub use beast_foot::BeastFeet;
-pub use beast_head::BeastHead;
-pub use coat::{Agouti, Coat, CoatChannel, CoatColours, Fantasy, Pattern, Pigment, White};
 pub use composites::{
     AGE_PIVOT, AGE_RANGE, BODY_FAT_RANGE, CompositePriors, Composites, DEFAULT_AGE,
     DEFAULT_BODY_FAT,
 };
-pub use fur::Fur;
 pub use humanoid::HumanoidParams;
-pub use kin::{Blended, Kin, Lineage};
-pub use ornament::{
-    Antlers, CURVE_RANGE, FLUTES_RANGE, FORK_RANGE, Horn, LENGTH_RANGE, ORNAMENT_SWATCHES,
-    Ornament, OrnamentKind, Ornaments, POINTS_RANGE, TAPER_RANGE, THICKNESS_RANGE, TWIST_RANGE,
-};
-pub use plumage::{Plumage, PlumagePattern};
-pub use quadruped::{Family, Feet, Nose, Pupil, QuadrupedParams};
-pub use winged::{WingedFamily, WingedParams};
-pub use winged_foot::{Toes, WingedFoot};
-pub(crate) use winged_fur::WingedMarks;
+pub use pupil::Pupil;
+pub use winged::WingedFamily;
 pub use zone::{Limb, Zone};
 
 /// Smallest and largest biped stature accepted, in metres.
 #[must_use]
 pub fn humanoid_height_range() -> (f32, f32) {
     humanoid::HEIGHT_RANGE
-}
-
-/// Smallest and largest quadruped back height accepted, in metres.
-#[must_use]
-pub fn quadruped_height_range() -> (f32, f32) {
-    quadruped::HEIGHT_RANGE
-}
-
-/// Smallest and largest winged head-and-body length in the plan's
-/// conservative range, in metres (#420): a cat's to a dog's at a game's scale.
-#[must_use]
-pub fn winged_size_range() -> (f32, f32) {
-    winged::SIZE_RANGE
 }
 
 /// A group of axes that can be locked or re-rolled together.
@@ -650,10 +602,6 @@ pub enum PlanDecodeError {
 
 /// Type name of the humanoid variant, in the shared definitions lexicon.
 pub const HUMANOID_TYPE: &str = "network.symbios.avatar.defs#humanoid";
-/// Type name of the quadruped variant.
-pub const QUADRUPED_TYPE: &str = "network.symbios.avatar.defs#quadruped";
-/// Type name of the winged variant (#420): a bird, a bat, a glider.
-pub const WINGED_TYPE: &str = "network.symbios.avatar.defs#winged";
 /// Type name of the animal variant, in the shared definitions lexicon.
 pub const ANIMAL_TYPE: &str = "network.symbios.avatar.defs#animal";
 
@@ -680,14 +628,6 @@ pub const ANIMAL_TYPE: &str = "network.symbios.avatar.defs#animal";
 pub enum Archetype {
     /// An upright biped.
     Humanoid(HumanoidParams),
-    /// A four-legged creature.
-    Quadruped(QuadrupedParams),
-    /// A winged creature (#420): a bird, a bat, a sugar glider or a cross.
-    ///
-    /// **A build from before it reads it as [`Self::Unknown`]**, and builds
-    /// the honest stand-in: nothing about the plan is on a field an older
-    /// reader knows, so its record survives that reader's rewrite whole.
-    Winged(WingedParams),
     /// An animal of a species, real or fabled (#577): see [`crate::animal`].
     ///
     /// A build from before it reads it as [`Self::Unknown`], as it does a
@@ -707,8 +647,6 @@ impl Serialize for Archetype {
         use serde::ser::SerializeMap;
         let (type_name, body) = match self {
             Archetype::Humanoid(params) => (HUMANOID_TYPE, serde_json::to_value(params)),
-            Archetype::Quadruped(params) => (QUADRUPED_TYPE, serde_json::to_value(params)),
-            Archetype::Winged(params) => (WINGED_TYPE, serde_json::to_value(params)),
             Archetype::Animal(params) => (ANIMAL_TYPE, serde_json::to_value(params)),
             Archetype::Unknown { type_name, fields } => {
                 let mut map = serializer.serialize_map(Some(fields.len() + 1))?;
@@ -755,12 +693,6 @@ impl<'de> Deserialize<'de> for Archetype {
             HUMANOID_TYPE => serde_json::from_value(body)
                 .map(Archetype::Humanoid)
                 .map_err(D::Error::custom),
-            QUADRUPED_TYPE => serde_json::from_value(body)
-                .map(Archetype::Quadruped)
-                .map_err(D::Error::custom),
-            WINGED_TYPE => serde_json::from_value(body)
-                .map(Archetype::Winged)
-                .map_err(D::Error::custom),
             ANIMAL_TYPE => serde_json::from_value(body)
                 .map(Archetype::Animal)
                 .map_err(D::Error::custom),
@@ -791,8 +723,6 @@ impl Archetype {
     pub fn tag(&self) -> u8 {
         match self {
             Archetype::Humanoid(_) => 1,
-            Archetype::Quadruped(_) => 2,
-            Archetype::Winged(_) => winged::WINGED_TAG,
             Archetype::Animal(_) => animal::ANIMAL_TAG,
             Archetype::Unknown { .. } => 0,
         }
@@ -803,8 +733,6 @@ impl Archetype {
     pub fn name(&self) -> &str {
         match self {
             Archetype::Humanoid(_) => "humanoid",
-            Archetype::Quadruped(_) => "quadruped",
-            Archetype::Winged(_) => "winged",
             Archetype::Animal(_) => "animal",
             Archetype::Unknown { type_name, .. } => type_name,
         }
@@ -818,7 +746,7 @@ impl Archetype {
     #[must_use]
     pub fn is_understood(&self) -> bool {
         match self {
-            Archetype::Humanoid(_) | Archetype::Quadruped(_) | Archetype::Winged(_) => true,
+            Archetype::Humanoid(_) => true,
             Archetype::Animal(params) => params.is_understood(),
             Archetype::Unknown { .. } => false,
         }
@@ -832,8 +760,6 @@ impl Archetype {
     pub fn sanitize(&mut self) {
         match self {
             Archetype::Humanoid(params) => params.sanitize(),
-            Archetype::Quadruped(params) => params.sanitize(),
-            Archetype::Winged(params) => params.sanitize(),
             Archetype::Animal(params) => params.sanitize(),
             Archetype::Unknown { .. } => {}
         }
@@ -849,8 +775,6 @@ impl Archetype {
     pub fn anatomy(&self) -> Anatomy {
         match self {
             Archetype::Humanoid(params) => params.anatomy(),
-            Archetype::Quadruped(params) => params.anatomy(),
-            Archetype::Winged(params) => params.anatomy(),
             Archetype::Animal(params) => params.anatomy(),
             Archetype::Unknown { .. } => Anatomy::HUMAN,
         }
@@ -863,8 +787,6 @@ impl Archetype {
     pub fn composite_priors(&self) -> CompositePriors {
         match self {
             Archetype::Humanoid(params) => params.composite_priors(),
-            Archetype::Quadruped(params) => params.composite_priors(),
-            Archetype::Winged(params) => params.composite_priors(),
             Archetype::Animal(params) => params.composite_priors(),
             Archetype::Unknown { .. } => CompositePriors::PERSON,
         }
@@ -875,8 +797,6 @@ impl Archetype {
     pub fn iris(&self, shade: f32) -> [f32; 3] {
         match self {
             Archetype::Humanoid(params) => params.iris(shade),
-            Archetype::Quadruped(params) => params.iris(shade),
-            Archetype::Winged(params) => params.iris(shade),
             Archetype::Animal(params) => params.iris(shade),
             Archetype::Unknown { .. } => crate::face::eye::iris_pigment(shade),
         }
@@ -892,8 +812,6 @@ impl Archetype {
     pub fn skeleton(&self, composites: &Composites) -> Skeleton {
         match self {
             Archetype::Humanoid(params) => params.skeleton(composites),
-            Archetype::Quadruped(params) => params.skeleton(composites),
-            Archetype::Winged(params) => params.skeleton(composites),
             Archetype::Animal(params) => params.skeleton(composites),
             Archetype::Unknown { .. } => HumanoidParams::default().skeleton(composites),
         }
@@ -905,8 +823,6 @@ impl Archetype {
     /// draw, and an unknown body is left alone for [`Self::reroll`]'s reason.
     pub fn reroll_kind(&mut self, rolls: &Rolls) {
         match self {
-            Archetype::Quadruped(params) => params.reroll_family(rolls),
-            Archetype::Winged(params) => params.reroll_family(rolls),
             Archetype::Animal(params) => params.reroll_kind(rolls, None),
             Archetype::Humanoid(_) | Archetype::Unknown { .. } => {}
         }
@@ -919,8 +835,6 @@ impl Archetype {
     pub fn reroll(&mut self, category: Category, rolls: &Rolls, composites: &Composites) {
         match self {
             Archetype::Humanoid(params) => params.reroll(category, rolls, composites),
-            Archetype::Quadruped(params) => params.reroll(category, rolls, composites),
-            Archetype::Winged(params) => params.reroll(category, rolls, composites),
             Archetype::Animal(params) => params.reroll(category, rolls, composites),
             Archetype::Unknown { .. } => {}
         }
@@ -931,8 +845,6 @@ impl Archetype {
         out.push(self.tag());
         match self {
             Archetype::Humanoid(params) => params.encode(out),
-            Archetype::Quadruped(params) => params.encode(out),
-            Archetype::Winged(params) => params.encode(out),
             Archetype::Animal(params) => params.encode(out),
             Archetype::Unknown { .. } => {}
         }
@@ -948,8 +860,6 @@ impl Archetype {
         *bytes = rest;
         match tag {
             1 => Ok(Archetype::Humanoid(HumanoidParams::decode(bytes)?)),
-            2 => Ok(Archetype::Quadruped(QuadrupedParams::decode(bytes)?)),
-            winged::WINGED_TAG => Ok(Archetype::Winged(WingedParams::decode(bytes)?)),
             animal::ANIMAL_TAG => Ok(Archetype::Animal(AnimalParams::decode(bytes)?)),
             other => Err(PlanDecodeError::UnknownArchetype(other)),
         }
@@ -971,10 +881,6 @@ impl Archetype {
             1 => Ok(Archetype::Humanoid(HumanoidParams::decode_pre_families(
                 bytes,
             )?)),
-            2 => Ok(Archetype::Quadruped(QuadrupedParams::decode_pre_families(
-                bytes,
-            )?)),
-            winged::WINGED_TAG => Ok(Archetype::Winged(WingedParams::decode_pre_families(bytes)?)),
             other => Err(PlanDecodeError::UnknownArchetype(other)),
         }
     }
@@ -991,8 +897,6 @@ impl Archetype {
         *bytes = rest;
         match tag {
             1 => Ok(Archetype::Humanoid(HumanoidParams::decode_legacy(bytes)?)),
-            2 => Ok(Archetype::Quadruped(QuadrupedParams::decode_legacy(bytes)?)),
-            winged::WINGED_TAG => Ok(Archetype::Winged(WingedParams::decode_legacy(bytes)?)),
             other => Err(PlanDecodeError::UnknownArchetype(other)),
         }
     }
@@ -1012,12 +916,6 @@ impl Archetype {
             1 => Ok(Archetype::Humanoid(
                 HumanoidParams::decode_pre_distribution(bytes)?,
             )),
-            2 => Ok(Archetype::Quadruped(
-                QuadrupedParams::decode_pre_distribution(bytes)?,
-            )),
-            winged::WINGED_TAG => Ok(Archetype::Winged(WingedParams::decode_pre_distribution(
-                bytes,
-            )?)),
             other => Err(PlanDecodeError::UnknownArchetype(other)),
         }
     }
@@ -1037,10 +935,6 @@ impl Archetype {
             1 => Ok(Archetype::Humanoid(HumanoidParams::decode_pre_chest(
                 bytes,
             )?)),
-            2 => Ok(Archetype::Quadruped(QuadrupedParams::decode_pre_chest(
-                bytes,
-            )?)),
-            winged::WINGED_TAG => Ok(Archetype::Winged(WingedParams::decode_pre_chest(bytes)?)),
             other => Err(PlanDecodeError::UnknownArchetype(other)),
         }
     }
@@ -1058,10 +952,6 @@ impl Archetype {
         *bytes = rest;
         match tag {
             1 => Ok(Archetype::Humanoid(HumanoidParams::decode_reserved(bytes)?)),
-            2 => Ok(Archetype::Quadruped(QuadrupedParams::decode_reserved(
-                bytes,
-            )?)),
-            winged::WINGED_TAG => Ok(Archetype::Winged(WingedParams::decode_reserved(bytes)?)),
             other => Err(PlanDecodeError::UnknownArchetype(other)),
         }
     }
@@ -1349,7 +1239,7 @@ pub(crate) fn take_length(bytes: &mut &[u8]) -> Result<f32, PlanDecodeError> {
 }
 
 /// Pops one byte from the payload.
-fn take_byte(bytes: &mut &[u8]) -> Result<u8, PlanDecodeError> {
+pub(crate) fn take_byte(bytes: &mut &[u8]) -> Result<u8, PlanDecodeError> {
     let (&first, rest) = bytes.split_first().ok_or(PlanDecodeError::Truncated)?;
     *bytes = rest;
     Ok(first)
@@ -1535,30 +1425,24 @@ mod tests {
                 Anatomy::HUMAN,
             ),
             (
-                Archetype::Quadruped(QuadrupedParams::default()),
+                Archetype::Animal(crate::animal::named("wolf")),
                 Anatomy::BEAST,
             ),
             // #420: a bird stands on its hind pair, a bat and a glider on all
             // four, and the rig keeps whichever its plan declared.
             (
-                Archetype::Winged(WingedParams::default()),
+                Archetype::Animal(crate::animal::named("raven")),
                 Anatomy {
                     legs: Some(Legs::HIND),
                     ..Anatomy::BEAST
                 },
             ),
             (
-                Archetype::Winged(WingedParams {
-                    family: WingedFamily::Bat,
-                    ..Default::default()
-                }),
+                Archetype::Animal(crate::animal::named("fruit bat")),
                 Anatomy::BEAST,
             ),
             (
-                Archetype::Winged(WingedParams {
-                    family: WingedFamily::Glider,
-                    ..Default::default()
-                }),
+                Archetype::Animal(crate::animal::named("sugar glider")),
                 Anatomy::BEAST,
             ),
         ] {
@@ -1595,8 +1479,8 @@ mod tests {
 
     #[test]
     fn a_quadruped_faces_forward_and_puts_its_left_at_positive_x() {
-        let skeleton = Archetype::Quadruped(QuadrupedParams::default())
-            .skeleton(&crate::Composites::default());
+        let skeleton =
+            Archetype::Animal(crate::animal::named("wolf")).skeleton(&crate::Composites::default());
 
         // No foot to measure on this plan — its extremities are single nodes —
         // so facing is read off the two ends of the body instead: a head is
@@ -1616,60 +1500,18 @@ mod tests {
 
     #[test]
     fn a_winged_body_faces_forward_and_puts_its_left_at_positive_x() {
-        // #420, the quadruped's test on every family and a cross across the
-        // two postures: a head ahead of a tail, and each limb named Left at +X.
-        for (family, hybrid) in [
-            (WingedFamily::Bird, None),
-            (WingedFamily::Bat, None),
-            (WingedFamily::Glider, None),
-            (WingedFamily::Bird, Some(WingedFamily::Bat)),
-            (WingedFamily::Bat, Some(WingedFamily::Glider)),
-        ] {
-            let params = WingedParams {
-                family,
-                hybrid,
-                blend: if hybrid.is_some() { 0.5 } else { 0.0 },
-                ..Default::default()
-            };
-            let skeleton = Archetype::Winged(params).skeleton(&crate::Composites::default());
+        // #420, the quadruped's test on every family: a head ahead of a tail, and each limb named Left at +X.
+        for name in ["raven", "fruit bat", "sugar glider"] {
+            let skeleton = crate::animal::named(name).skeleton(&crate::Composites::default());
             let (_, head) = span(&skeleton, Zone::Head, |at| at.z);
             let (tail, _) = span(&skeleton, Zone::Tail, |at| at.z);
             assert!(
                 head > tail,
-                "{family:?} x {hybrid:?}: the head is at {:.1} mm and the tail at {:.1} mm",
+                "{name}: the head is at {:.1} mm and the tail at {:.1} mm",
                 head * 1000.0,
                 tail * 1000.0
             );
-            assert_left_limbs_are_at_positive_x(&skeleton, &format!("{family:?} x {hybrid:?}"));
-        }
-    }
-
-    #[test]
-    fn a_winged_share_code_payload_has_its_own_tag_and_no_older_layout() {
-        // #420: tag 3, read back whole; a layout older than version 10 never
-        // carried one, and an older build refuses the tag as unknown.
-        let winged = Archetype::Winged(WingedParams {
-            family: WingedFamily::Glider,
-            ..Default::default()
-        });
-        assert_eq!(winged.tag(), 3);
-        let mut payload = Vec::new();
-        winged.encode(&mut payload);
-        let mut read = payload.as_slice();
-        let Ok(Archetype::Winged(back)) = Archetype::decode(&mut read) else {
-            panic!("a winged payload reads back");
-        };
-        assert_eq!(back.family, WingedFamily::Glider);
-        assert!(read.is_empty());
-        for older in [
-            Archetype::decode_pre_families,
-            Archetype::decode_pre_distribution,
-            Archetype::decode_pre_chest,
-            Archetype::decode_reserved,
-            Archetype::decode_legacy,
-        ] {
-            let mut read = payload.as_slice();
-            assert_eq!(older(&mut read), Err(PlanDecodeError::UnknownArchetype(3)));
+            assert_left_limbs_are_at_positive_x(&skeleton, name);
         }
     }
 

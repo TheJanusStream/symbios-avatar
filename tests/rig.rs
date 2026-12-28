@@ -6,8 +6,8 @@
 //! that never appears is a part of the body nothing can address.
 
 use symbios_avatar::{
-    Archetype, AvatarRecord, CageConfig, Landmark, Limb, QuadrupedParams, Rig, SkinConfig, Zone,
-    build_cage, catmull_clark, rig::skin,
+    Archetype, AvatarRecord, CageConfig, Landmark, Limb, Rig, SkinConfig, Zone, build_cage,
+    catmull_clark, rig::skin,
 };
 
 /// Builds the full chain for one record and checks the invariants that must
@@ -53,11 +53,6 @@ fn every_rerolled_body_rigs_and_binds() {
         let mut biped = AvatarRecord::new("Biped", Archetype::default());
         biped.reroll(seed);
         assert_riggable(&biped, &format!("biped seed {seed}"));
-
-        let mut beast =
-            AvatarRecord::new("Beast", Archetype::Quadruped(QuadrupedParams::default()));
-        beast.reroll(seed);
-        assert_riggable(&beast, &format!("quadruped seed {seed}"));
     }
 }
 
@@ -125,19 +120,6 @@ fn no_bone_of_one_limb_holds_a_vertex_of_another() {
             count, 0,
             "biped seed {seed}: {count} vertices carry weight from another limb, worst {worst:.3}"
         );
-        // A quadruped has four limbs in two adjacent pairs, and the gate must
-        // close fore against hind on the same side as readily as left
-        // against right — while leaving every limb open to the trunk it
-        // grows from.
-        let mut beast =
-            AvatarRecord::new("Beast", Archetype::Quadruped(QuadrupedParams::default()));
-        beast.reroll(seed);
-        let (count, worst) = cross_limb_weight(&beast);
-        assert_eq!(
-            count, 0,
-            "quadruped seed {seed}: {count} vertices carry weight from another limb, worst \
-             {worst:.3}"
-        );
     }
 }
 
@@ -192,24 +174,18 @@ fn no_seed_rests_its_feet_touching() {
 
 #[test]
 fn every_zone_a_body_declares_reaches_the_surface() {
-    for (label, archetype) in [
-        ("biped", Archetype::default()),
-        ("beast", Archetype::Quadruped(QuadrupedParams::default())),
-    ] {
-        let record = AvatarRecord::new(label, archetype);
-        let skeleton = record.skeleton();
-        let cage = build_cage(&skeleton, &CageConfig::default()).expect("meshes");
-        let mesh = catmull_clark(&cage, 2);
-        let rig = Rig::from_skeleton(&skeleton).expect("rigs");
-        let zones = skin::bind(&mesh, &rig, &SkinConfig::default()).zone_map(&mesh, &rig);
+    let skeleton = AvatarRecord::default().skeleton();
+    let cage = build_cage(&skeleton, &CageConfig::default()).expect("meshes");
+    let mesh = catmull_clark(&cage, 2);
+    let rig = Rig::from_skeleton(&skeleton).expect("rigs");
+    let zones = skin::bind(&mesh, &rig, &SkinConfig::default()).zone_map(&mesh, &rig);
 
-        for joint in &rig.joints {
-            assert!(
-                zones.contains(&joint.zone),
-                "{label}: no surface belongs to {:?}",
-                joint.zone
-            );
-        }
+    for joint in &rig.joints {
+        assert!(
+            zones.contains(&joint.zone),
+            "no surface belongs to {:?}",
+            joint.zone
+        );
     }
 }
 

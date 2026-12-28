@@ -1,6 +1,6 @@
 //! How a kind of animal goes: one row of numbers a family.
 //!
-//! An animal of [`crate::animal`] is any of seven families on the same joints,
+//! An animal of [`crate::animal`] is any of many families on the same joints,
 //! and a cat does not walk as a cow does. What tells them apart is here and
 //! nowhere else: when each breaks into its next gait, how long its feet stay
 //! down, how much it springs, how its head, its shoulders, its back and its
@@ -9,6 +9,8 @@
 //!
 //! Every row is written for the withers at one, so a foal and a corgi move as
 //! what they are at their own size.
+
+mod wilds;
 
 use super::{Gait, Lead, Pattern, Phase};
 use crate::det::DetMath;
@@ -32,6 +34,40 @@ pub enum Manner {
     Cattle,
     /// A pig's: it patters.
     Pig,
+    /// A lizard's: legs out to the side, and the whole of it in waves from side to
+    /// side.
+    Lizard,
+    /// A crocodile's high walk: the belly off the ground, the tail behind.
+    Crocodile,
+    /// A tortoise's: slow, under a shell that does not bend.
+    Tortoise,
+    /// A dragon's: a great cat's, its long claws set down flatter.
+    Dragon,
+    /// One as long as a snake: a dragon's steps, and the whole of it winding.
+    Serpent,
+    /// A hare's: it hops at every speed.
+    Hare,
+    /// A squirrel's: a few quick steps, and then in bounds.
+    Squirrel,
+    /// A marten's: winding, and then in bounds with the back in an arch.
+    Weasel,
+    /// A mouse's or an otter's: the same with less of an arch, for a belly near
+    /// the ground.
+    Scamper,
+    /// A badger's: broad and near the ground, it bustles.
+    Badger,
+    /// A hedgehog's: nearer yet, its back straight.
+    Trundle,
+    /// An elephant's: a walk at every speed.
+    Elephant,
+    /// A rhinoceros's: heavy, the head low.
+    Rhino,
+    /// A hippopotamus's: the same with its belly near the ground.
+    Hippo,
+    /// A camel's: both legs of a side together.
+    Camel,
+    /// A giraffe's: from its walk straight into a rocking gallop.
+    Giraffe,
 }
 
 /// How an animal goes at its fastest.
@@ -43,6 +79,17 @@ pub(crate) enum Fast {
     Transverse,
     /// The hinds together and then the fores, with a long flight.
     Bound,
+    /// So at every speed, the slowest too, as a hare does.
+    Hop,
+    /// So from the end of the walk on, with no trot between, as a squirrel does.
+    Leap,
+    /// It never does anything but walk, as an elephant.
+    Amble,
+    /// Both leads on a side, and before that a pace instead of a trot, as a
+    /// camel does.
+    Pacing,
+    /// Both leads on a side from the end of the walk on, as a giraffe does.
+    Rocking,
 }
 
 /// One row. A triple is a value at a walk, at a trot and at a gallop, and what
@@ -287,15 +334,128 @@ const PIG: Terms = Terms {
     stream: [0.0, 0.0, 0.0],
 };
 
+const DRAGON: Terms = Terms {
+    stride: 1.95,
+    peel: [0.66, 0.98, 1.10],
+    lift: [1.05, 1.35, 1.45],
+    sway: 0.18,
+    neck: [0.14, 0.18, 0.30],
+    tail: [0.10, 0.08, 0.05],
+    stream: [0.08, 0.16, 0.24],
+    ..CAT
+};
+
+const SERPENT: Terms = Terms {
+    sway: 0.55,
+    // Its paws are long for its legs: folded under as far as a cat's, their
+    // claws pointed down into the ground.
+    fold: [0.75, 0.75, 0.75],
+    neck: [0.10, 0.14, 0.24],
+    tail: [0.17, 0.15, 0.12],
+    ..DRAGON
+};
+
+/// The legs of a diagonal go all but together, at a walk as at a run, and it
+/// never gallops: it runs.
+const LIZARD: Terms = Terms {
+    up: [0.55, 9.0, 14.0],
+    fast: Fast::Rotary,
+    stride: 1.75,
+    walk: [0.72, 0.60],
+    pair: 0.40,
+    ground: [0.80, 0.84, 0.86],
+    low: [0.0, 0.0, 0.010],
+    hips: [0.010, 0.016, 0.030],
+    withers: [0.010, 0.016, 0.030],
+    peel: [0.40, 0.60, 0.70],
+    lift: [0.70, 0.80, 0.90],
+    fold: [0.40, 0.50, 0.55],
+    sway: 0.42,
+    flex: 0.06,
+    shoulders: 0.04,
+    pelvis: 0.04,
+    blade: 0.30,
+    nod: [0.0, 0.0, 0.0],
+    neck: [0.0, 0.0, 0.0],
+    level: 0.8,
+    steady: [0.6, 0.6, 0.6],
+    tail: [0.16, 0.18, 0.18],
+    stream: [0.0, 0.0, 0.0],
+};
+
+const CROCODILE: Terms = Terms {
+    up: [0.55, 6.0, 9.0],
+    stride: 1.65,
+    walk: [0.74, 0.62],
+    pair: 0.36,
+    sway: 0.24,
+    lift: [0.60, 0.70, 0.80],
+    hips: [0.014, 0.020, 0.034],
+    withers: [0.012, 0.018, 0.034],
+    tail: [0.12, 0.12, 0.12],
+    ..LIZARD
+};
+
+/// Its back is one piece of bone and does not bend.
+const TORTOISE: Terms = Terms {
+    up: [0.60, 6.0, 9.0],
+    stride: 1.45,
+    walk: [0.78, 0.66],
+    pair: 0.30,
+    sway: 0.0,
+    flex: 0.0,
+    ground: [0.70, 0.72, 0.74],
+    lift: [0.55, 0.60, 0.70],
+    fold: [0.30, 0.35, 0.40],
+    shoulders: 0.05,
+    pelvis: 0.05,
+    hips: [0.012, 0.014, 0.020],
+    withers: [0.012, 0.014, 0.020],
+    nod: [0.05, 0.03, 0.0],
+    tail: [0.04, 0.04, 0.04],
+    ..LIZARD
+};
+
 /// The least and the most a foot is down at a trot and faster. A trot at half a
 /// stride is a shuffle.
 const ALOFT: [f32; 2] = [0.14, 0.455];
+
+/// The least a foot is down of one that never does anything but walk: with one
+/// landing after another, a foot is always on the ground.
+const ONE_DOWN: f32 = 0.28;
+
+/// The Froude number such a one goes over its feet as little at as it ever does.
+const HURRIES: f32 = 3.0;
 
 /// How far below a change's own speed a body slows before it changes back:
 /// [`super::pattern`]'s share.
 const DOWN: f32 = 0.8;
 
 impl Manner {
+    /// Whether it is one of the long ones, which have a head and a tail further from
+    /// their feet than a dog has and so nearer the ground when they bow.
+    pub(crate) fn is_long(self) -> bool {
+        matches!(
+            self,
+            Self::Lizard | Self::Crocodile | Self::Tortoise | Self::Dragon | Self::Serpent
+        )
+    }
+
+    /// Whether it is a wild mammal's, whose forearms are thicker against its height
+    /// than a dog's or lie nearer the ground.
+    pub(crate) fn is_stout(self) -> bool {
+        matches!(
+            self,
+            Self::Weasel
+                | Self::Scamper
+                | Self::Badger
+                | Self::Trundle
+                | Self::Rhino
+                | Self::Hippo
+                | Self::Elephant
+        )
+    }
+
     /// Its row.
     pub(crate) fn terms(self) -> &'static Terms {
         match self {
@@ -306,6 +466,22 @@ impl Manner {
             Self::Deer => &DEER,
             Self::Cattle => &CATTLE,
             Self::Pig => &PIG,
+            Self::Lizard => &LIZARD,
+            Self::Crocodile => &CROCODILE,
+            Self::Tortoise => &TORTOISE,
+            Self::Dragon => &DRAGON,
+            Self::Serpent => &SERPENT,
+            Self::Hare => &wilds::HARE,
+            Self::Squirrel => &wilds::SQUIRREL,
+            Self::Weasel => &wilds::WEASEL,
+            Self::Scamper => &wilds::SCAMPER,
+            Self::Badger => &wilds::BADGER,
+            Self::Trundle => &wilds::TRUNDLE,
+            Self::Elephant => &wilds::ELEPHANT,
+            Self::Rhino => &wilds::RHINO,
+            Self::Hippo => &wilds::HIPPO,
+            Self::Camel => &wilds::CAMEL,
+            Self::Giraffe => &wilds::GIRAFFE,
         }
     }
 
@@ -354,11 +530,15 @@ impl Manner {
 
     fn ranked(self, rank: usize, lead: Lead) -> Pattern {
         match (rank, self.terms().fast) {
-            (0, _) => Pattern::Walk,
+            (_, Fast::Hop) => Pattern::Bound(lead),
+            (_, Fast::Amble) | (0, _) => Pattern::Walk,
+            (_, Fast::Leap) => Pattern::Bound(lead),
+            (_, Fast::Rocking) => Pattern::Gallop(lead),
+            (1, Fast::Pacing) => Pattern::Pace,
             (1, _) => Pattern::Trot,
             (2, _) => Pattern::Canter(lead),
             (_, Fast::Rotary) => Pattern::RotaryGallop(lead),
-            (_, Fast::Transverse) => Pattern::Gallop(lead),
+            (_, Fast::Transverse | Fast::Pacing) => Pattern::Gallop(lead),
             (_, Fast::Bound) => Pattern::Bound(lead),
         }
     }
@@ -452,7 +632,16 @@ impl Way {
         let rank = self.manner.rank(pattern);
         if rank == 0 {
             let along = (froude / terms.up[0]).clamp(0.0, 1.0);
-            return terms.walk[0] + (terms.walk[1] - terms.walk[0]) * along;
+            let down = terms.walk[0] + (terms.walk[1] - terms.walk[0]) * along;
+            if terms.fast != Fast::Amble {
+                return down;
+            }
+            // One that never does anything but walk is held to what its legs
+            // limit all the same, or it goes lower the faster it goes.
+            let hurry = (froude / HURRIES).min(1.0);
+            let far = terms.ground[0] + (terms.ground[2] - terms.ground[0]) * hurry;
+            let stride = self.stride(froude).max(f32::EPSILON);
+            return down.min(far / stride).max(ONE_DOWN);
         }
         let stride = self.stride(froude).max(f32::EPSILON);
         (terms.ground[rank - 1] * self.room[1] / stride).clamp(ALOFT[0], ALOFT[1])
@@ -507,7 +696,7 @@ pub(crate) fn peeled(phase: Phase) -> f32 {
 mod tests {
     use super::*;
 
-    const ALL: [Manner; 7] = [
+    const ALL: [Manner; 23] = [
         Manner::Dog,
         Manner::Cat,
         Manner::Bear,
@@ -515,6 +704,22 @@ mod tests {
         Manner::Deer,
         Manner::Cattle,
         Manner::Pig,
+        Manner::Lizard,
+        Manner::Crocodile,
+        Manner::Tortoise,
+        Manner::Dragon,
+        Manner::Serpent,
+        Manner::Hare,
+        Manner::Squirrel,
+        Manner::Weasel,
+        Manner::Scamper,
+        Manner::Badger,
+        Manner::Trundle,
+        Manner::Elephant,
+        Manner::Rhino,
+        Manner::Hippo,
+        Manner::Camel,
+        Manner::Giraffe,
     ];
 
     #[test]
@@ -555,8 +760,15 @@ mod tests {
                 let froude = f32::from(step) * 0.05;
                 let pattern = manner.pattern(froude, Lead::Right);
                 let duty = way.duty(pattern, froude);
+                // An elephant has two feet up at a time when it hurries, and
+                // still never all four.
+                let least = if manner == Manner::Elephant {
+                    0.5 - manner.terms().pair.min(0.5 - manner.terms().pair)
+                } else {
+                    0.5
+                };
                 assert_eq!(
-                    duty > 0.5,
+                    duty >= least,
                     pattern == Pattern::Walk,
                     "{manner:?} at {froude}: {pattern:?}, a foot down {duty}"
                 );

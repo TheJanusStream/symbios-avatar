@@ -733,10 +733,8 @@ mod tests {
     }
 
     fn quadruped() -> Rig {
-        Rig::from_skeleton(
-            &crate::plan::QuadrupedParams::default().skeleton(&crate::Composites::default()),
-        )
-        .expect("rigs")
+        Rig::from_skeleton(&crate::animal::named("wolf").skeleton(&crate::Composites::default()))
+            .expect("rigs")
     }
 
     #[test]

@@ -78,7 +78,7 @@
 //! the world the caller lives in; the last is a layer laid over the body, and
 //! [`Inputs::over_settled`] is where it goes.
 
-use glam::{Vec2, Vec3};
+use glam::{Quat, Vec2, Vec3};
 
 use crate::det::{self, DetMath};
 use crate::face::{Expression, Eyes};
@@ -99,7 +99,7 @@ use super::spring::{SpringConfig, Springs};
 use super::swim::Swim;
 use super::transition::{self, Family};
 use super::turn::{TURN_REACH, Turn};
-use super::winged::flight::{Aloft, Flight, Flown};
+use super::winged::flight::{Aloft, Flight, FlightMode, Flown};
 use super::{Lead, Pattern, Target, gesture};
 
 /// The yaw rate a body standing still must turn at to step round rather than
@@ -643,10 +643,10 @@ pub struct Inputs<'a> {
     /// phase if the host keeps it, and the time to what it lands on. See
     /// [`super::winged::flight`].
     ///
-    /// **Read only on a body with wings** ([`Rig::wings`]), and under the
+    /// **Read only on a body that flies** ([`Rig::flier`]), and under the
     /// water and a shown motion, which outrank it; while it is given, the
-    /// body is [`Source::Fly`] and the vertical speed starts no leap. A
-    /// person or a beast given one moves exactly as it would without it.
+    /// body is [`Source::Fly`] and the vertical speed starts no leap. Any
+    /// other body given one moves exactly as it would without it.
     pub flight: Option<Flight>,
     /// How fast the body is turning, in radians a second, positive toward its
     /// own left.
@@ -986,6 +986,8 @@ pub struct Driver {
     /// the body, so a body that stops walking resumes its own idle rather than
     /// a reset one.
     idler: Idle,
+    /// How a bird of [`crate::animal`] looks about while it stands.
+    about: super::winged::plumed::About,
     /// The world plant-point ledger.
     footholds: Footholds,
     /// The gesture riding over the locomotion, if any.
@@ -1040,6 +1042,12 @@ pub struct Driver {
     /// A winged body's flight, while its host flies it (#424): its beat's
     /// clock and every value its pose eases through.
     aloft: Option<Aloft>,
+    /// What a four-legged flier that came down running did last, for as long as
+    /// its host still asks it to land: its gait has it already.
+    ran_on: Option<Flown>,
+    /// What takes its wings, and what else [`Rig::stir`] poses, over from a leap's
+    /// strokes to a flight's and back.
+    handed: Handed,
     /// How much of `winged::ground::keep_clear` the last frame drew, `0..=1`
     /// (#441): eased in and out across a rest and a swim, over twice the
     /// blend, rather than switched in a frame.
@@ -1121,6 +1129,63 @@ const WORN_TAIL: SpringConfig = SpringConfig {
 /// Provenance: **chosen by render**.
 const TAIL_FEELS: [f32; 2] = [3.0, 1.6];
 
+/// How fast a four-legged flier has to be when it comes down to run on, against
+/// the speed that carries its leg: a quick walk.
+const RUNS_ON: f32 = 0.35;
+
+/// What the joints [`Rig::stir`] poses were turned by when what poses them
+/// changed, let go of over a moment.
+#[derive(Clone, Debug, Default)]
+struct Handed {
+    /// How a wing's stood on the last frame, and how far every other one was
+    /// turned from where the body's own motion had it, which blends by itself.
+    was: Vec<Quat>,
+    /// How far off that is from where they would have gone, and seconds since.
+    off: Vec<Quat>,
+    since: f32,
+}
+
+impl Handed {
+    /// How long it takes, in seconds.
+    const OVER: f32 = 0.35;
+
+    fn ease(&mut self, rig: &Rig, own: &[Quat], posed: &mut Pose, switched: bool, delta: f32) {
+        let joints: Vec<usize> = super::winged::borne::stirred(rig).collect();
+        let wing = |joint: usize| rig.joints[joint].node.is_none();
+        let turned = |posed: &Pose, joint: usize| {
+            if wing(joint) {
+                posed.rotations[joint]
+            } else {
+                (posed.rotations[joint] * own[joint].inverse()).normalize()
+            }
+        };
+        if self.was.len() != joints.len() {
+            *self = Self::default();
+        } else if switched {
+            self.off = joints
+                .iter()
+                .zip(&self.was)
+                .map(|(&joint, was)| (*was * turned(posed, joint).inverse()).normalize())
+                .collect();
+            self.since = 0.0;
+        }
+        if !self.off.is_empty() {
+            self.since += delta;
+            let gone = (self.since / Self::OVER).min(1.0);
+            let left = 1.0 - gone * gone * (3.0 - 2.0 * gone);
+            for (&joint, off) in joints.iter().zip(&self.off) {
+                let turn = crate::det::slerp(Quat::IDENTITY, *off, left);
+                posed.rotations[joint] = (turn * posed.rotations[joint]).normalize();
+            }
+            if gone >= 1.0 {
+                self.off.clear();
+            }
+            rig.follow(posed);
+        }
+        self.was = joints.iter().map(|&at| turned(posed, at)).collect();
+    }
+}
+
 impl Driver {
     /// Moves what a person wears and nobody animates (#573): what goes by
     /// itself, wings that beat while the body is `airborne`, and the loose
@@ -1134,16 +1199,32 @@ impl Driver {
         rig: &Rig,
         posed: &mut Pose,
         inputs: &Inputs<'_>,
-        delta: f32,
-        airborne: bool,
+        (delta, airborne): (f32, bool),
+        curled: &[(usize, glam::Quat)],
     ) {
+        // Folded wings have nothing to hand over: a flight begins where they are.
+        let folded = self.stirring.air <= 0.0;
         self.stirring.advance(delta, airborne);
-        if rig.moving.is_empty() {
+        let flown = self.stirring.strokes.is_some();
+        self.stirring.strokes = self.aloft.as_ref().and_then(Aloft::shown);
+        if let Some(strokes) = &self.stirring.strokes {
+            // What they fold from when the flight is over.
+            self.stirring.air = strokes.extension;
+        }
+        if rig.moving.is_empty() && rig.tucks.is_empty() {
             rig.drape(posed);
             self.worn = None;
             return;
         }
+        let own = rig.flies.as_ref().map(|_| posed.rotations.clone());
         rig.stir(posed, &self.stirring);
+        for &(joint, turn) in curled {
+            posed.rotations[joint] = turn * posed.rotations[joint];
+        }
+        if let Some(own) = own {
+            let switched = !folded && flown != self.stirring.strokes.is_some();
+            self.handed.ease(rig, &own, posed, switched, delta);
+        }
         let mut worn = match self.worn.take() {
             Some(worn) if worn.iter().all(|springs| springs.fits(rig)) => worn,
             _ => [true, false].map(|on_head| {
@@ -1189,6 +1270,7 @@ impl Driver {
             stepped: None,
             blink: crate::face::Blink::seeded(seed),
             idler: Idle::seeded(seed),
+            about: super::winged::plumed::About::seeded(seed),
             footholds: Footholds::new(),
             gesture: None,
             gestured_at: None,
@@ -1205,6 +1287,8 @@ impl Driver {
             ridden: None,
             girdled: None,
             aloft: None,
+            ran_on: None,
+            handed: Handed::default(),
             kept: 1.0,
             kept_hands: 1.0,
             unseated: None,
@@ -1292,7 +1376,8 @@ impl Driver {
     /// [`None`] when it was not flying (#424).
     #[must_use]
     pub fn flight(&self, rig: &Rig) -> Option<Flown> {
-        self.aloft.as_ref().map(|aloft| aloft.flown(rig))
+        let flying = self.aloft.as_ref().map(|aloft| aloft.flown(rig));
+        flying.or(self.ran_on)
     }
 
     /// The gesture playing and how long it has played, in seconds: up to
@@ -1312,7 +1397,7 @@ impl Driver {
     /// what [`Self::drive`] asks, so a caller that has to know beforehand reads
     /// the same answer. Only [`Inputs::velocity`], [`Inputs::showing`] and
     /// [`Inputs::swimming`] are read, and whether the body is flying (#424) -
-    /// a winged body its host flies, never one with no wings. Asked before a
+    /// a body that flies and its host flies, never another. Asked before a
     /// frame, it does not yet see a leap that frame's own vertical speed will
     /// start, nor a flight that frame begins.
     #[must_use]
@@ -1524,14 +1609,42 @@ impl Driver {
         // blended from the landing's last pose as any change of source is.
         let flight = inputs
             .flight
-            .filter(|_| rig.wings.is_some() && !swimming && inputs.showing.is_none());
+            .filter(|_| rig.wings.is_some() || rig.flies.is_some())
+            .filter(|_| !swimming && inputs.showing.is_none());
+        // **One on four legs that comes down running runs on**: its gait takes it
+        // from the frame it is down in, where a bird stands its landing out, and
+        // for as long as its host still says so that landing is done.
+        if flight.is_none_or(|flight| flight.mode != FlightMode::Land) {
+            self.ran_on = None;
+        }
+        if rig.flies.is_some() && self.ran_on.is_none() {
+            let runs = RUNS_ON * (super::speed::GRAVITY * super::speed::leg_of(rig)).sqrt();
+            self.ran_on = self
+                .aloft
+                .as_ref()
+                .filter(|aloft| {
+                    let lands = flight.is_some_and(|flight| flight.mode == FlightMode::Land);
+                    lands
+                        && planar >= runs
+                        && (config.carriage == Carriage::Chassis || aloft.is_down())
+                })
+                .map(|aloft| Flown {
+                    settled: true,
+                    ..aloft.flown(rig)
+                });
+        }
+        let flight = flight.filter(|_| self.ran_on.is_none());
         if let Some(flight) = flight {
             self.airborne = None;
             let entered = match self.aloft.as_mut() {
                 Some(_) => true,
                 None => match Aloft::enter(rig, &flight, config.carriage) {
                     Some(aloft) => {
-                        self.aloft = Some(aloft);
+                        self.aloft = Some(if rig.flies.is_some() {
+                            aloft.opened(self.stirring.air)
+                        } else {
+                            aloft
+                        });
                         true
                     }
                     None => false,
@@ -1793,7 +1906,8 @@ impl Driver {
                 .filter(|(index, _)| gait.phase(*index, self.cycle).is_stance())
                 .map(|(_, &limb)| limb)
                 .collect();
-            self.idler.arrive(rig, &arrival, &bearing);
+            self.idler
+                .arrive_riding(rig, &arrival, &bearing, self.ridden.flatten());
         }
 
         // **Carry the CYCLE across a change of gait, not the number.** A cycle
@@ -2175,7 +2289,11 @@ impl Driver {
         // runs, and asking the clip rather than keeping a list of which
         // gestures involve the head is what keeps that true as the roster
         // grows.
+        // **A bird of [`crate::animal`] looks about all the time it stands**, by a
+        // clock of its own.
+        let looks = !aimed && idled.is_some() && self.about.look(rig, &mut pose, inputs.delta);
         if !aimed
+            && !looks
             && let Some(idled) = idled
             && let Some(target) = idled.glance
         {
@@ -2200,6 +2318,9 @@ impl Driver {
                     *turned = det::slerp(was, *turned, share);
                 }
             }
+        }
+        if resting {
+            self.rests.hold_up(rig, &mut pose);
         }
         if let Some(over) = inputs.over_settled {
             over(rig, &mut pose);
@@ -2307,6 +2428,12 @@ impl Driver {
         if !matches!(source, Source::Fly | Source::Gesture) {
             super::winged::ground::keep_toes_up(rig, &mut posed, &ground);
         }
+        if source == Source::Fly
+            && rig.wings.is_none()
+            && let Some(aloft) = &mut self.aloft
+        {
+            aloft.keep_up(rig, &mut posed, &ground);
+        }
         self.previous = self.current.take();
         self.drawn_over = delta;
         self.current = Some(posed.clone());
@@ -2380,7 +2507,26 @@ impl Driver {
         };
         springs.advance(rig, &mut posed, None, delta, &EARS);
         self.springs = Some(springs);
-        self.stir_worn(rig, &mut posed, inputs, delta, flying);
+        // The legs an animal draws up in the air reach for the ground it nears.
+        self.stirring.down = match flying.then(|| under(inputs.at)) {
+            _ if rig.tucks.is_empty() => 0.0,
+            Some(Some(floor)) => {
+                let over = (inputs.at.y - floor.position.y) / (2.0 * rig.joints[0].position.y);
+                let over = over.clamp(0.0, 1.0);
+                1.0 - over * over * (3.0 - 2.0 * over)
+            }
+            Some(None) => 0.0,
+            None => 1.0,
+        };
+        // What stirs is written over what it hangs as, but for a trunk (#584): one
+        // that a gesture has curled off the ground, or a swim over the water, sways
+        // as it is curled, and uncurls as the pose is blended out of it.
+        let curled = if rig.way.is_some() {
+            super::rest::curled(rig, &posed)
+        } else {
+            Vec::new()
+        };
+        self.stir_worn(rig, &mut posed, inputs, (delta, flying), &curled);
 
         // The blink rides AFTER the blend — see `Inputs::eyes`.
         let closure = self.closure(inputs, delta);

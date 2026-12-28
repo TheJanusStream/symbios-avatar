@@ -175,6 +175,11 @@ struct HindLeg {
     tibia: f32,
     meta: f32,
     stood: Fold,
+    /// Which way its stifle stands off the line from hip to hock, on the left
+    /// side, and how much of that a leg on its way out of its stance keeps:
+    /// see [`leaving`].
+    off: Vec3,
+    keeps: f32,
 }
 
 impl HindLeg {
@@ -185,7 +190,10 @@ impl HindLeg {
         let meta = angle_of(pad - hock);
         let tibia = angle_of(stifle - hock);
         let femur = angle_of(hip - stifle);
-        Self {
+        let along = (hock - hip).normalize_or(-Vec3::Y);
+        let square = |v: Vec3| v - along * v.dot(along);
+        let off = square(stifle - hip);
+        let mut leg = Self {
             femur: side_length(stifle - hip),
             tibia: side_length(stifle - hock),
             meta: side_length(pad - hock),
@@ -194,7 +202,13 @@ impl HindLeg {
                 hock: (tibia - meta).rem_euclid(2.0 * PI),
                 stifle: (tibia + PI - femur).rem_euclid(2.0 * PI),
             },
-        }
+            off: off.normalize_or(Vec3::Z),
+            keeps: 0.0,
+        };
+        let sent = square(hind_pole(hip, hock, &leg) - hip).normalize_or(leg.off);
+        let throws = off.length() * sent.distance(leg.off) / (leg.femur + leg.tibia);
+        leg.keeps = step(THROWN[0], THROWN[1], throws);
+        leg
     }
 
     /// Where the hock, the stifle and the hip stand over a pad at `pad`
@@ -362,30 +376,39 @@ fn shoulder_over_wrist(rig: &Rig, body: &Body) -> Vec3 {
     over
 }
 
+/// In steps of what share of a radian the pitch of a sit is looked for, and how many
+/// of them, paws and hooves: a deer long in the leg sits all but upright.
+const SIT_STEPS: u8 = 20;
+const SIT_MOST: [u8; 2] = [20, 27];
+
 /// The end of a sit: the chest pitched until the haunches touch the ground
 /// behind forelegs that stand, the hind legs folded down from the hips onto
 /// metatarsi laid flat, and how far that brings the hind pads forward.
-fn sat(rig: &Rig, body: &Body, hind: &HindLeg) -> Sat {
+///
+/// The metatarsi lie `slope` radians up from the pad to the hock: see [`thick`].
+fn sat(rig: &Rig, body: &Body, hind: &HindLeg, slope: f32) -> Sat {
     let target = shoulder_over_wrist(rig, body);
     let shoulder = body.fores[0].chain[0];
     let loin = 1.0 + SIT_LOIN[hooved(rig)];
     let pad = rig.joints[body.hinds[0].pad].position;
     // The body sat with its chest pitched `chest`, its hind legs folded
     // down from where that leaves the hips: the hock on the ground at the
-    // pad's own height, the femur sloping down to the stifle, the hock
-    // closing as far as the hip is high.
+    // pad's own height, or `slope` over it, the femur sloping down to the
+    // stifle, the hock closing as far as the hip is high.
     let seated = |chest: f32| {
         let mut pose = Pose::rest(rig);
         trunk(body, &mut pose, chest * loin, chest);
         pose.translation = target - pose.forward(rig).positions[shoulder];
         let hip = pose.forward(rig).positions[body.hinds[0].chain[0]];
-        let fold = folded_under(hind, hip.y - pad.y, SIT_FEMUR, HOCK_CLOSED[hooved(rig)]);
+        let closed = HOCK_CLOSED[hooved(rig)];
+        let fold = folded_under(hind, hip.y - pad.y, SIT_FEMUR, closed, slope);
         let ([from, _, _], _) = hind.up_from(Vec3::ZERO, fold);
         let step = hip.z - from.z - pad.z;
         for leg in &body.hinds {
             let at = rig.joints[leg.pad].position + Vec3::Z * step;
             fold_hind(rig, &mut pose, leg, hind, fold, at);
         }
+        lay_tail(rig, body, &mut pose);
         let sat = Sat {
             pelvis: chest * loin,
             fold,
@@ -393,8 +416,14 @@ fn sat(rig: &Rig, body: &Body, hind: &HindLeg) -> Sat {
         };
         (sat, haunch(rig, &pose.forward(rig)))
     };
-    let (mut low, mut high) = (0.0f32, 1.0f32);
-    for _ in 0..24 {
+    // The first pitch that brings them down: pitched further, the hocks open and
+    // carry the thighs up off the ground again before the pelvis goes into it.
+    let first = (1..=SIT_MOST[hooved(rig)])
+        .map(|step| f32::from(step) / f32::from(SIT_STEPS))
+        .find(|&chest| seated(chest).1 <= GROUND)
+        .unwrap_or(1.0);
+    let (mut low, mut high) = (first - 1.0 / f32::from(SIT_STEPS), first);
+    for _ in 0..20 {
         let middle = 0.5 * (low + high);
         if seated(middle).1 > GROUND {
             low = middle;
@@ -405,6 +434,36 @@ fn sat(rig: &Rig, body: &Body, hind: &HindLeg) -> Sat {
     seated(high).0
 }
 
+/// How far a sitting beast's metatarsi slope up from the pad to the hock, given
+/// that laid flat they had its feet `lift`ed off the ground, in radians.
+///
+/// **A metatarsus as thick as a pillar lies on its skin.** Laid at the height of
+/// its pad a rhinoceros's went into the ground by a thirtieth of its height, and
+/// the whole body with all four feet was raised by that. Its hock is held up by as
+/// much instead, and the feet stay where they stand.
+fn thick(rig: &Rig, body: &Body, hind: &HindLeg, sat: &Posed, lift: f32) -> f32 {
+    let shank = |zone| matches!(zone, Zone::LowerLimb(limb) if !limb.is_fore());
+    // What of the lift was for them.
+    let sunk = (lift - (lowest_in(rig, sat, shank) - GROUND)).max(0.0);
+    let over = sunk * much(rig, body, sunk);
+    (over / hind.meta.max(f32::EPSILON)).min(SLOPED).det_asin()
+}
+
+/// How far what skin sinks by is made good by the leg it is on, `0..=1`: see
+/// [`THICK`].
+fn much(rig: &Rig, body: &Body, sunk: f32) -> f32 {
+    let hip = rig.joints[body.hinds[0].chain[0]].position.y;
+    step(THICK[0] * hip, THICK[1] * hip, sunk)
+}
+
+/// From how deep on, in hip heights, the skin of a sitting beast's metatarsus or
+/// elbow has its leg folded otherwise for it, and from where on all of the way;
+/// and the sine of the most a metatarsus slopes.
+/// Provenance: **chosen** over what the skin of every slim leg sinks: a wolf's, a
+/// cat's and a horse's not a thousandth, a brown bear's a fiftieth.
+const THICK: [f32; 2] = [0.025, 0.045];
+const SLOPED: f32 = 0.6;
+
 /// How far a hock may close, in radians, paws and hooves: past it the skin
 /// blended across the joint folds into itself.
 /// Provenance: **the research's** (09, 2.0 and 2.3.1): a dog's tarsus
@@ -414,14 +473,18 @@ fn sat(rig: &Rig, body: &Body, hind: &HindLeg) -> Sat {
 const HOCK_CLOSED: [f32; 2] = [0.6, 1.0];
 
 /// A hind leg folded under a hip `rise` above its pad, the metatarsus flat
-/// on the ground: the femur sloping `femur` radians down to the stifle and
+/// on the ground, or `slope` radians up from the pad to the hock: the femur
+/// sloping `femur` radians down to the stifle and
 /// the hock closing as far as that leaves the hip high, and where a hock
 /// closed to [`HOCK_CLOSED`] still stands the hip too high, the stifle
 /// rising toward it instead.
-fn folded_under(hind: &HindLeg, rise: f32, femur: f32, closed: f32) -> Fold {
+fn folded_under(hind: &HindLeg, rise: f32, femur: f32, closed: f32, slope: f32) -> Fold {
+    // The hock's angle is off the metatarsus, and how high it stands is its own.
+    let rise = rise - hind.meta * slope.det_sin();
     let hock = ((rise - hind.femur * femur.det_sin()) / hind.tibia)
         .clamp(-1.0, 1.0)
         .det_asin();
+    let closed = closed - slope;
     let (hock, femur) = if hock >= closed {
         (hock, femur)
     } else {
@@ -429,17 +492,23 @@ fn folded_under(hind: &HindLeg, rise: f32, femur: f32, closed: f32) -> Fold {
         (closed, (left / hind.femur).clamp(-1.0, 1.0).det_asin())
     };
     Fold {
-        meta: 0.0,
-        hock,
+        // Not `-slope`, whose nought has a sign.
+        meta: 0.0 - slope,
+        hock: hock + slope,
         stifle: hock + femur,
     }
 }
 
-/// The lowest skin of the haunches: the pelvis and the thighs.
+/// The lowest skin of the haunches: the pelvis and the thighs, and the rump over
+/// the root of the tail where the skin is read.
 fn haunch(rig: &Rig, posed: &Posed) -> f32 {
-    lowest_in(rig, posed, |zone| {
-        zone == Zone::Pelvis || matches!(zone, Zone::UpperLimb(limb) if !limb.is_fore())
-    })
+    let skin = outline(rig).is_some();
+    let [low] = lowest_each(rig, posed, |joint| {
+        let zone = rig.joints[joint].zone;
+        let hind = matches!(zone, Zone::UpperLimb(limb) if !limb.is_fore());
+        (zone == Zone::Pelvis || hind || (skin && docked(rig, joint))).then_some(0)
+    });
+    low
 }
 
 /// Places the root over hind legs folded as `fold` says on pads at `pads`,
@@ -477,27 +546,44 @@ struct Ctx {
     reach: f32,
     /// Every joint a rest poses, which it poses from rest: all but the
     /// head's own parts past the skull - its ears and its jaw, which go on
-    /// doing whatever the body was doing with them.
+    /// doing whatever the body was doing with them. A trunk is no such part: it
+    /// is curled off the ground.
     owned: Vec<usize>,
+    /// Whether its head is held off the ground: see [`head_hangs`].
+    hangs: bool,
 }
 
 impl Ctx {
     fn read(rig: &Rig) -> Option<Self> {
         let body = Body::read(rig)?;
         let hind = HindLeg::read(rig, &body.hinds[0]);
-        let end = sat(rig, &body, &hind);
+        let end = sat(rig, &body, &hind, 0.0);
         let reach = rig.limb_reach(body.hinds[0].limb).unwrap_or(0.0);
         let head = rig.in_zone(Zone::Head).first().copied();
+        let hangs = head_hangs(rig, &body);
+        let trunk = if hangs { trunk_of(rig) } else { Vec::new() };
         let owned = (0..rig.len())
-            .filter(|&joint| rig.joints[joint].zone != Zone::Head || Some(joint) == head)
+            .filter(|&joint| {
+                rig.joints[joint].zone != Zone::Head
+                    || Some(joint) == head
+                    || trunk.contains(&joint)
+            })
             .collect();
-        Some(Self {
+        let mut ctx = Self {
             body,
             hind,
             end,
             reach,
             owned,
-        })
+            hangs,
+        };
+        let mut pose = Pose::rest(rig);
+        let lift = sit(rig, &ctx, &mut pose, 1.0, false).lift;
+        let slope = thick(rig, &ctx.body, &ctx.hind, &pose.forward(rig), lift);
+        if slope > 0.0 {
+            ctx.end = sat(rig, &ctx.body, &ctx.hind, slope);
+        }
+        Some(ctx)
     }
 
     /// Puts every joint a rest poses back at rest, so that what it poses is
@@ -566,6 +652,7 @@ pub(crate) struct Rests {
 struct Key {
     joints: Vec<(Vec3, f32, glam::Vec2, Option<usize>, Zone)>,
     feet: FootKind,
+    couches: bool,
     skin: usize,
 }
 
@@ -586,6 +673,7 @@ impl Key {
                 })
                 .collect(),
             feet: rig.anatomy.feet,
+            couches: rig.anatomy.couches,
             skin: rig.outline.as_ref().map_or(0, crate::rig::Outline::len),
         }
     }
@@ -644,6 +732,15 @@ impl Rests {
         }
     }
 
+    /// Holds a head that hangs near the ground off it once more, after whatever
+    /// the body looked at has turned it (#584).
+    pub(super) fn hold_up(&self, rig: &Rig, pose: &mut Pose) {
+        let solved = self.solved.as_ref().and_then(|(_, solved)| solved.as_ref());
+        if solved.is_some_and(|solved| solved.ctx.hangs) {
+            hold_head(rig, pose);
+        }
+    }
+
     /// Forgets the plane the last frame was laid on (#400): for a frame that
     /// is no rest's, or a body put into one where it stands.
     pub(super) fn unlay(&mut self) {
@@ -677,7 +774,7 @@ impl Solved {
                     true,
                 )
             } else {
-                (seated.pads, 0.0, false)
+                (seated.pads, 0.0, rig.anatomy.couches)
             };
             lain(rig, ctx, seated.hip.z, pads, roll, folded)
         });
@@ -688,6 +785,13 @@ impl Solved {
     /// over a pose its joints have been put back at rest in.
     fn pose(&mut self, rig: &Rig, pose: &mut Pose, rest: Rest, down: f32, rising: bool) {
         match rest {
+            // A body that couches goes down as a horse does, forehand first, and
+            // comes up the same way back.
+            Rest::Sit | Rest::Lie if rig.anatomy.couches => {
+                let (_, end, lowered) = self.lain(rig);
+                let lowered = lowered.clone();
+                lie_hooved(rig, &self.ctx, pose, &end, &lowered, down);
+            }
             Rest::Sit => {
                 sit(rig, &self.ctx, pose, down, rising);
             }
@@ -717,6 +821,7 @@ impl Solved {
 
     /// The pose `rest` holds at its end: solved once, down, and kept.
     fn held(&mut self, rig: &Rig, rest: Rest) -> &Pose {
+        let rest = if rig.anatomy.couches { Rest::Lie } else { rest };
         if rest == Rest::Lie && self.lying.is_none() {
             let mut pose = Pose::rest(rig);
             self.pose(rig, &mut pose, rest, 1.0, false);
@@ -745,7 +850,8 @@ pub(super) fn rest(
     if !pose.fits(rig) || down <= 0.0 {
         return;
     }
-    rests.posed = Some(tilt_at(rig, rest, down, rising));
+    let through = if rig.anatomy.couches { Rest::Sit } else { rest };
+    rests.posed = Some(tilt_at(rig, through, down, rising));
     let Some(solved) = rests.of(rig) else {
         return;
     };
@@ -982,6 +1088,26 @@ where
         two_bone(rig, pose, leg.chain, wanted, pole);
         let carried = pose.forward(rig).rotations[leg.chain[1]];
         pose.rotations[leg.chain[2]] = carried.inverse() * attitude;
+    }
+    // **A chin near the ground stays out of a rising one** (#584). The head keeps
+    // its own attitude while the body turns with the slope, and a rhinoceros
+    // lying uphill had its nose 95 mm in it.
+    let seen = |pose: &Pose| {
+        let mut posed = pose.forward(rig);
+        for at in &mut posed.positions {
+            *at = flat + laid.inverse() * (*at - flat - Vec3::Y * height);
+        }
+        for rotation in &mut posed.rotations {
+            *rotation = laid.inverse() * *rotation;
+        }
+        head_low(rig, &posed)
+    };
+    let (stands, lies) = (head_low(rig, &level), seen(pose));
+    // Never less than nothing, whatever the level's own reads: it is measured off the
+    // bones, and turned, a hedgehog's snout is what comes down, 2.7 mm into the slope.
+    let clear = stands.clamp(GROUND, held_clear(rig).max(GROUND));
+    if lies < clear {
+        raise_head(rig, pose, lies + (clear - lies) * tilt, &seen);
     }
     // **And as much of all that as the ground is far from level** (#413): a
     // plane a hair off it, a flat heightmap's millimetres or level ground set
@@ -1388,6 +1514,7 @@ fn sit(rig: &Rig, ctx: &Ctx, pose: &mut Pose, down: f32, rising: bool) -> Seated
     relay(pose, &pads);
     // Nothing of the haunches below the ground on the way: what the fold
     // would sink, the body rises by, and the legs reach down again.
+    lay_tail(rig, body, pose);
     let below = GROUND - haunch(rig, &pose.forward(rig));
     if below > 0.0 {
         pose.translation.y += below;
@@ -1397,6 +1524,7 @@ fn sit(rig: &Rig, ctx: &Ctx, pose: &mut Pose, down: f32, rising: bool) -> Seated
     let give = 1.0 - (1.0 - FORE_GIVE) * hip;
     let chest = bend_to_fores(rig, body, pose, pitch, give);
     stand_fores(rig, body, pose, 0.0);
+    let chest = off_its_elbows(rig, body, pose, pitch, chest);
     relay(pose, &pads);
     let inherited = pose.forward(rig).rotations[body.withers];
     relevel_head(rig, pose, inherited);
@@ -1447,6 +1575,8 @@ struct Lain {
     hip: f32,
     /// Where the hind pads lie.
     pads: [Vec3; 2],
+    /// How far the pelvis rolls onto its hip.
+    roll: f32,
 }
 
 /// The back of a lying body, what it rests on behind its chest: the pelvis
@@ -1526,6 +1656,36 @@ fn hind_pole(hip: Vec3, hock: Vec3, hind: &HindLeg) -> Vec3 {
     let length = hind.femur + hind.tibia;
     (hip + hock) * 0.5 + (bend + Vec3::Y * 0.5) * length + side
 }
+
+/// [`hind_pole`] for a leg folded as `fold` says, that has just left the stance or
+/// all but come back to it: on the side the stifle stands on there.
+///
+/// **A stifle that stands out is not thrown further out** (#584). Under a trunk as
+/// broad as its legs are long a hedgehog's hocks stand far outside its hips, and
+/// the pole's own way out put its stifle 12 mm from where it stood in the first
+/// moment of a sit, a twelfth of its height.
+fn leaving(hip: Vec3, hock: Vec3, hind: &HindLeg, fold: Fold) -> Vec3 {
+    let pole = hind_pole(hip, hock, hind);
+    if hind.keeps <= 0.0 {
+        return pole;
+    }
+    let stood = hind.stood;
+    let left = (fold.meta - stood.meta).abs()
+        + (fold.hock - stood.hock).abs()
+        + (fold.stifle - stood.stifle).abs();
+    let side = if hip.x < 0.0 { -1.0 } else { 1.0 };
+    let own = (hip + hock) * 0.5 + hind.off * Vec3::new(side, 1.0, 1.0) * (hind.femur + hind.tibia);
+    pole.lerp(own, hind.keeps * (1.0 - step(0.0, LEFT, left)))
+}
+
+/// How far a stifle would be thrown as a rest begins, in lengths of its leg, from
+/// which on it goes there from where it stands, and from which on wholly; and by
+/// how much its joints have turned until it has got there, in radians.
+/// Provenance: **measured** (#584): a wolf's is thrown 0.006, a horse's 0.08, a
+/// heavy cow's 0.0899, a hedgehog's 0.101, and over the hooved ones on purpose: they
+/// sit down as they did.
+const THROWN: [f32; 2] = [0.09, 0.1];
+const LEFT: f32 = 0.8;
 
 /// How far below the hip a lying hind leg's hock lies, in radians from
 /// level, before its stifle starts turning from ahead of the leg over to
@@ -1645,6 +1805,7 @@ fn lain(rig: &Rig, ctx: &Ctx, hip: f32, pads: [Vec3; 2], roll: f32, folded: bool
         elbows,
         hip: low,
         pads,
+        roll,
     };
     (lain, trunk)
 }
@@ -1819,7 +1980,7 @@ fn lie_hooved(rig: &Rig, ctx: &Ctx, pose: &mut Pose, end: &Lain, finished: &Pose
     // The hindquarters come down as the rear does; the chest pitches as
     // far as brings the withers down as the front does.
     let pitched = |pose: &mut Pose, chest: f32| {
-        rolled(body, pose, LIE_PELVIS * rear, chest, LIE_ROLL * rear);
+        rolled(body, pose, LIE_PELVIS * rear, chest, end.roll * rear);
         pose.translation = finished.translation * rear;
     };
     let wanted = at(body.withers).y + dropped * front;
@@ -1888,7 +2049,7 @@ fn rise_hooved(
         pose,
         lerp(LIE_PELVIS, seated.pelvis, risen),
         lerp(end.chest, seated.chest, risen),
-        LIE_ROLL * (1.0 - risen),
+        end.roll * (1.0 - risen),
     );
     pose.translation = finished.translation.lerp(seated.translation, risen);
     // Up to where the sit has its feet, lifted as far as it lifts them.
@@ -2074,11 +2235,330 @@ const LOOSE: f32 = 0.01;
 /// pole left where it was turned as the body rose over it, swung its cannon
 /// down, sank further, and took a horse's whole body 170 mm into the air in
 /// six passes (#377). How far the feet were lifted in all comes back.
+///
+/// **A head that hangs near the ground raises no body** (#584): a lying
+/// rhinoceros rested on its chin and an elephant on the tip of its trunk, the
+/// rest of both in the air. Such a head is held up off the ground instead.
 fn settle(
     rig: &Rig,
     body: &Body,
     pose: &mut Pose,
     haunches: bool,
+    legs: impl Fn(&mut Pose, f32),
+) -> f32 {
+    let hangs = head_hangs(rig, body);
+    let lifted = settle_body(rig, body, pose, haunches, hangs, legs);
+    if hangs {
+        hold_head(rig, pose);
+    }
+    lifted
+}
+
+/// How low a standing head hangs that is held up at rest, as a share of how
+/// high the withers' joint stands.
+/// Provenance: **chosen** (#584): over the chin of a rhinoceros and a trunk's
+/// tip, under every head that a lying body never rested on.
+const HANGS: f32 = 0.32;
+
+/// Whether the head reaches so far down while the body stands.
+fn head_hangs(rig: &Rig, body: &Body) -> bool {
+    let low = lowest_in(rig, &Pose::rest(rig).forward(rig), |zone| {
+        zone == Zone::Head
+    });
+    low < HANGS * rig.joints[body.withers].position.y
+}
+
+/// How far each joint of a trunk curls forward and up at most, how far the neck
+/// rises in all, and how much of that the head takes back, in radians.
+/// Provenance: **tuned by render** (#584).
+const HOLD_TRUNK: f32 = 0.42;
+const HOLD_NECK: f32 = 0.9;
+const HOLD_LEVEL: f32 = 0.45;
+/// How far off the ground it is held, as a share of how high its own head
+/// stands: a trunk is never quite still.
+const HOLD_CLEAR: f32 = 0.03;
+
+/// [`HOLD_CLEAR`] of `rig`, in metres.
+fn held_clear(rig: &Rig) -> f32 {
+    let head = rig.in_zone(Zone::Head).first().copied();
+    head.map_or(0.0, |head| HOLD_CLEAR * rig.joints[head].position.y)
+}
+
+/// Holds a head that hangs off the ground: its trunk curls, if it has one, and
+/// where that is not enough its neck rises.
+fn hold_head(rig: &Rig, pose: &mut Pose) {
+    let clear = GROUND + held_clear(rig);
+    raise_head(rig, pose, clear, &|pose| head_low(rig, &pose.forward(rig)));
+}
+
+/// How far a head and a tail may reach into the ground in a gesture, as a share
+/// of how high the hips stand.
+/// Provenance: **chosen** (#584): no more than the paws do.
+const ENDS: f32 = 0.015;
+
+/// How far the root of a tail lifts it at most for that, in radians.
+const ENDS_TAIL: f32 = 0.5;
+
+/// Keeps the head and the tail of an animal out of the ground through a gesture,
+/// whatever its measures are (#584): a hippopotamus that sniffed had its nose a
+/// seventh of its height in it, and a raccoon that shook itself its tail.
+pub(super) fn ends_up(rig: &Rig, pose: &mut Pose) {
+    if rig.way.is_none() || !rig.four_legged() {
+        return;
+    }
+    let clear = -ENDS * rig.joints[0].position.y;
+    let lows = |pose: &Pose| {
+        lowest_each::<2>(rig, &pose.forward(rig), |joint| {
+            match rig.joints[joint].zone {
+                Zone::Head => Some(0),
+                Zone::Tail => Some(1),
+                _ => None,
+            }
+        })
+    };
+    let [head, tail] = lows(pose);
+    if head < clear {
+        raise_head(rig, pose, clear, &|pose| head_low(rig, &pose.forward(rig)));
+    }
+    if tail < clear
+        && let Some(&dock) = rig.tail().first()
+    {
+        let was = pose.rotations[dock];
+        let (mut under, mut over) = (0.0f32, 1.0f32);
+        for _ in 0..8 {
+            let middle = 0.5 * (under + over);
+            pose.rotations[dock] = was * Rot::x(ENDS_TAIL * middle);
+            if lows(pose)[1] >= clear {
+                over = middle;
+            } else {
+                under = middle;
+            }
+        }
+        pose.rotations[dock] = was * Rot::x(ENDS_TAIL * over);
+    }
+}
+
+/// The lowest skin of the head.
+fn head_low(rig: &Rig, posed: &Posed) -> f32 {
+    lowest_in(rig, posed, |zone| zone == Zone::Head)
+}
+
+/// [`hold_head`], until its lowest point is `clear` high, as `low` measures it.
+fn raise_head(rig: &Rig, pose: &mut Pose, clear: f32, low: &dyn Fn(&Pose) -> f32) {
+    let head = rig.in_zone(Zone::Head).first().copied();
+    if low(pose) >= clear {
+        return;
+    }
+    let trunk = trunk_of(rig);
+    let necks = rig.in_zone(Zone::Neck);
+    let was = pose.clone();
+    let curled = |share: f32| {
+        let mut pose = was.clone();
+        for &joint in &trunk {
+            pose.rotations[joint] = Rot::x(-HOLD_TRUNK * share) * pose.rotations[joint];
+        }
+        pose
+    };
+    let start = curled(1.0);
+    let risen = |share: f32| {
+        let mut pose = start.clone();
+        for &joint in &necks {
+            pose.rotations[joint] *= Rot::x(-HOLD_NECK * share / necks.len() as f32);
+        }
+        if let Some(head) = head {
+            pose.rotations[head] *= Rot::x(HOLD_LEVEL * share);
+        }
+        pose
+    };
+    // The least of either that clears the ground.
+    let least = |by: &dyn Fn(f32) -> Pose| least_of(by, |pose| low(pose) >= clear);
+    *pose = if !trunk.is_empty() && low(&start) >= clear {
+        least(&curled)
+    } else {
+        least(&risen)
+    };
+}
+
+/// How far under the top of its back a swimming beast's chin hangs at most, as a
+/// share of how high that stands: with the back just awash, what is above the chin
+/// is nose and eyes.
+/// Provenance: **chosen** (#584): under a dog's, a horse's and a hare's, which hold
+/// their heads up as it is, and where a rhinoceros's neck still looks like one.
+const AFLOAT: f32 = 0.32;
+
+/// How far the neck rises for that in all, and how much of it the head takes back,
+/// in radians: less than on land, for a nose that is held up breathes.
+/// Provenance: **tuned by render** (#584).
+const AFLOAT_NECK: f32 = 1.2;
+const AFLOAT_LEVEL: f32 = 0.55;
+
+/// How far its trunk pitches nose up for that at most, in radians, where the neck is
+/// too short for it.
+/// Provenance: **tuned by render** (#584).
+const AFLOAT_PITCH: f32 = 0.4;
+
+/// Holds the head of a swimming animal up (#584): one that hangs low on land would
+/// swim under water, a rhinoceros's with its back in the air. The neck rises by the
+/// least that brings the chin up, so a head that is high enough stays as it is, and a
+/// trunk curls until its tip is over the back. Hands back how far the trunk of the
+/// body, whose joint is `root`, pitched for it.
+pub(super) fn chin_up(rig: &Rig, pose: &mut Pose, root: usize) -> f32 {
+    let Some(&neck) = rig.in_zone(Zone::Neck).first() else {
+        return 0.0;
+    };
+    let Some(withers) = rig.joints[neck].parent.filter(|_| rig.way.is_some()) else {
+        return 0.0;
+    };
+    let necks = rig.in_zone(Zone::Neck);
+    let head = rig.in_zone(Zone::Head).first().copied();
+    let top = |posed: &Posed| {
+        (0..rig.len())
+            .filter(|&joint| {
+                let it = &rig.joints[joint];
+                it.role == Role::Deform
+                    && !it.marker
+                    && it.zone.is_core()
+                    && !matches!(it.zone, Zone::Neck | Zone::Head | Zone::Tail)
+            })
+            .map(|joint| {
+                let it = &rig.joints[joint];
+                posed.positions[joint].y + it.radius * it.scale.y
+            })
+            .fold(posed.positions[withers].y, f32::max)
+    };
+    // The skull and the jaw: a trunk, an ear and a beard may hang in the water. The
+    // skin at the root of a trunk is the skull's too, so there the joints are asked.
+    let trunk = trunk_of(rig);
+    let chin = |posed: &Posed| {
+        let face = |joint: usize| {
+            let it = &rig.joints[joint];
+            it.zone == Zone::Head && it.role != Role::Spring && !it.marker
+        };
+        if trunk.is_empty() {
+            return lowest_each::<1>(rig, posed, |joint| face(joint).then_some(0))[0];
+        }
+        (0..rig.len())
+            .filter(|&joint| face(joint))
+            .map(|joint| {
+                let it = &rig.joints[joint];
+                posed.positions[joint].y - it.radius * it.scale.y
+            })
+            .fold(f32::MAX, f32::min)
+    };
+    let deep = AFLOAT * top(&Pose::rest(rig).forward(rig));
+    let clear = |pose: &Pose| {
+        let posed = pose.forward(rig);
+        chin(&posed) >= top(&posed) - deep
+    };
+    let mut pitched = 0.0;
+    if !clear(pose) {
+        let was = pose.clone();
+        let risen = |share: f32| {
+            let mut pose = was.clone();
+            #[expect(clippy::cast_precision_loss, reason = "a neck is a handful of joints")]
+            for &joint in &necks {
+                pose.rotations[joint] *= Rot::x(-AFLOAT_NECK * share / necks.len() as f32);
+            }
+            if let Some(head) = head {
+                pose.rotations[head] *= Rot::x(AFLOAT_LEVEL * share);
+            }
+            pose
+        };
+        *pose = least_of(&risen, clear);
+        // A hedgehog has next to no neck: such a one swims with its rump low.
+        if !clear(pose) {
+            let was = pose.rotations[root];
+            let (mut under, mut over) = (0.0f32, AFLOAT_PITCH);
+            for _ in 0..9 {
+                pitched = 0.5 * (under + over);
+                pose.rotations[root] = Rot::x(-pitched) * was;
+                if clear(pose) {
+                    over = pitched;
+                } else {
+                    under = pitched;
+                }
+            }
+            pitched = over;
+            pose.rotations[root] = Rot::x(-pitched) * was;
+        }
+    }
+    if let Some(&tip) = trunk.last() {
+        let was = pose.clone();
+        let back = top(&pose.forward(rig));
+        // Most at its root, so that it is held out ahead with its tip up.
+        #[expect(clippy::cast_precision_loss, reason = "a trunk is a few joints")]
+        let snorkel = |share: f32| {
+            let mut pose = was.clone();
+            for (at, &joint) in trunk.iter().enumerate() {
+                let most = SNORKEL * (trunk.len() - at) as f32 / trunk.len() as f32;
+                pose.rotations[joint] = Rot::x(-most * share) * pose.rotations[joint];
+            }
+            pose
+        };
+        *pose = least_of(&snorkel, |pose| pose.forward(rig).positions[tip].y >= back);
+    }
+    pitched
+}
+
+/// How far the root of a swimming beast's trunk curls up at most, in radians.
+/// Provenance: **tuned by render** (#584).
+const SNORKEL: f32 = 1.0;
+
+/// The pose of the least share for which `enough` holds, or of the whole.
+fn least_of(by: &dyn Fn(f32) -> Pose, enough: impl Fn(&Pose) -> bool) -> Pose {
+    let (mut under, mut over) = (0.0f32, 1.0f32);
+    for _ in 0..9 {
+        let middle = 0.5 * (under + over);
+        if enough(&by(middle)) {
+            over = middle;
+        } else {
+            under = middle;
+        }
+    }
+    by(over)
+}
+
+/// How each joint of its trunks is curled in `pose`.
+pub(super) fn curled(rig: &Rig, pose: &Pose) -> Vec<(usize, Quat)> {
+    let turned = |joint: usize| (joint, pose.rotations[joint]);
+    trunk_of(rig).into_iter().map(turned).collect()
+}
+
+/// The joints of its trunks: the rows of springs on a head that are longer than
+/// an ear's or a forelock's.
+fn trunk_of(rig: &Rig) -> Vec<usize> {
+    const LEAST: usize = 5;
+    let row = |tip: usize| {
+        let mut row = vec![tip];
+        while let Some(parent) = rig.joints[row[row.len() - 1]].parent
+            && rig.joints[parent].zone == Zone::Head
+            && rig.joints[parent].role == Role::Spring
+        {
+            row.push(parent);
+        }
+        row.reverse();
+        row
+    };
+    let mut all: Vec<usize> = (0..rig.len())
+        .filter(|&joint| {
+            rig.joints[joint].zone == Zone::Head && rig.joints[joint].role == Role::Spring
+        })
+        .map(row)
+        .filter(|row| row.len() >= LEAST)
+        .flatten()
+        .collect();
+    all.sort_unstable();
+    all.dedup();
+    all
+}
+
+/// [`settle`] over the body, without its head and neck if that `hangs`.
+fn settle_body(
+    rig: &Rig,
+    body: &Body,
+    pose: &mut Pose,
+    haunches: bool,
+    hangs: bool,
     legs: impl Fn(&mut Pose, f32),
 ) -> f32 {
     // With `haunches`, a thigh is the trunk's: the haunch it is part of
@@ -2098,7 +2578,9 @@ fn settle(
     let skin = outline(rig).is_some();
     let slot = |joint: usize| {
         let zone = rig.joints[joint].zone;
-        if limb(zone) {
+        if hangs && matches!(zone, Zone::Head | Zone::Neck) {
+            None
+        } else if limb(zone) {
             Some(1)
         } else if matches!(zone, Zone::UpperLimb(_)) {
             Some(2)
@@ -2203,6 +2685,18 @@ fn lay_tail(rig: &Rig, body: &Body, pose: &mut Pose) {
             pose.rotations[joint] = above.inverse() * Rot::x(past) * posed.rotations[joint];
         }
     }
+    // **A rope let down on its end has to be somewhere else at once**: a tail that
+    // hangs straight swings out by the root of how far it is let down past touching,
+    // and an elephant's tip went 11 cm in the frame it touched, a mammoth's 8. Those
+    // of the heavy ones swing out from a little before that to a little after (#584).
+    let soft = TAIL_SOFT * heavy_tail(rig, body);
+    let floor = if soft > 0.0 && body.tail.len() > 1 {
+        let hangs = lowest_in_joints(rig, &pose.forward(rig), &body.tail[1..]) - GROUND;
+        let into = (hangs + soft).clamp(0.0, 2.0 * soft);
+        GROUND + into * into / (4.0 * soft)
+    } else {
+        GROUND
+    };
     for (index, &from) in body.tail.iter().enumerate() {
         if index + 1 >= body.tail.len() {
             break;
@@ -2211,7 +2705,7 @@ fn lay_tail(rig: &Rig, body: &Body, pose: &mut Pose) {
         // The skin past this joint, which turning it carries; its own, at
         // the root, the joint above holds where it is.
         let carried = &body.tail[index + 1..];
-        if lowest_in_joints(rig, &posed, carried) >= GROUND {
+        if lowest_in_joints(rig, &posed, carried) >= floor {
             continue;
         }
         let above = rig.joints[from]
@@ -2222,7 +2716,7 @@ fn lay_tail(rig: &Rig, body: &Body, pose: &mut Pose) {
             // behind along the ground.
             let turned = Rot::x(angle) * posed.rotations[from];
             pose.rotations[from] = above.inverse() * turned;
-            lowest_in_joints(rig, &pose.forward(rig), carried) - GROUND
+            lowest_in_joints(rig, &pose.forward(rig), carried) - floor
         };
         // **The least turn that clears, found from hanging up** (#377), as
         // far as over the back, for a long tail hanging off a croup pitched
@@ -2275,6 +2769,34 @@ fn lay_tail(rig: &Rig, body: &Body, pose: &mut Pose) {
         lifted(high);
     }
 }
+
+/// How long the tail of `body` is, in metres, if it is one of the heavy ones and
+/// hangs straight down behind it, and nothing of any other's.
+fn heavy_tail(rig: &Rig, body: &Body) -> f32 {
+    let (Some(&root), Some(&tip), Some(hind)) =
+        (body.tail.first(), body.tail.last(), body.hinds.first())
+    else {
+        return 0.0;
+    };
+    let at = |joint: usize| rig.joints[joint].position;
+    let run = at(tip) - at(root);
+    let hock = rig.joints[hind.chain[2]].radius / at(hind.chain[0]).y.max(f32::EPSILON);
+    let hangs = -run.y / run.length().max(f32::EPSILON);
+    run.length() * step(HEAVY[0], HEAVY[1], hock) * step(STRAIGHT[0], STRAIGHT[1], hangs)
+}
+
+/// From how thick a hock on, as a share of the hip's height, a beast is one of the
+/// heavy ones, and from how straight down a tail hangs straight.
+/// Provenance: **measured** (#584): an elephant's hock is 0.118, a hippopotamus's, a
+/// mammoth's and a rhinoceros's up to 0.151 and their tails 0.96 to 0.99; of the
+/// others whose tails do, none is over 0.097, a highland cow's calf.
+const HEAVY: [f32; 2] = [0.1, 0.118];
+const STRAIGHT: [f32; 2] = [0.92, 0.96];
+
+/// Over how much of its length, before it touches the ground and after, a heavy
+/// animal's hanging tail begins to swing out ([`lay_tail`]).
+/// Provenance: **tuned by test** (#584) on the elephant's and the mammoth's.
+const TAIL_SOFT: f32 = 0.2;
 
 /// How far under the body a tail may hang from any of its joints, in
 /// radians below straight back, where it does not hang further at rest.
@@ -2355,10 +2877,69 @@ fn bend_to_fores(rig: &Rig, body: &Body, pose: &mut Pose, pitch: f32, give: f32)
             from = one;
         }
     }
-    let chest = 0.5 * (from + to);
+    let mut chest = 0.5 * (from + to);
+    // **A long low body sits with its chest up** (#584). An otter's hips go
+    // down by more than its pelvis pitches, so its shoulders come within reach
+    // of its forelegs only above the pelvis's own pitch or far below it: bent
+    // down it stood on its elbows with its feet in the air.
+    if chest < CHEST_DOWN {
+        let (mut from, mut to) = (high, high + CHEST_UP);
+        for _ in 0..24 {
+            let (one, two) = ((2.0 * from + to) / 3.0, (from + 2.0 * to) / 3.0);
+            if cost(pose, one) < cost(pose, two) {
+                to = two;
+            } else {
+                from = one;
+            }
+        }
+        let up = 0.5 * (from + to);
+        if cost(pose, up) < cost(pose, chest) {
+            chest = up;
+        }
+    }
     trunk(body, pose, pitch, chest);
     chest
 }
+
+/// Pitches the chest up from `chest` until the elbows are off the ground, and says
+/// how far it came to.
+///
+/// **A badger sits with its chest up** (#584). Its elbow is a hand's breadth over
+/// the ground as it stands, and with its trunk level and its hips down it lay on
+/// it, all four feet raised by what its skin sank there: a cub's by an eighth of
+/// its height.
+fn off_its_elbows(rig: &Rig, body: &Body, pose: &mut Pose, pitch: f32, chest: f32) -> f32 {
+    let upper = |zone| matches!(zone, Zone::UpperLimb(limb) if limb.is_fore());
+    let sunk = GROUND - lowest_in(rig, &pose.forward(rig), upper);
+    let share = much(rig, body, sunk);
+    if share <= 0.0 {
+        return chest;
+    }
+    let mut raised = |by: f32| {
+        trunk(body, pose, pitch, chest + by);
+        stand_fores(rig, body, pose, 0.0);
+        GROUND - lowest_in(rig, &pose.forward(rig), upper)
+    };
+    let (mut low, mut high) = (0.0, CHEST_UP);
+    for _ in 0..12 {
+        let middle = 0.5 * (low + high);
+        if raised(middle) > sunk * (1.0 - share) {
+            low = middle;
+        } else {
+            high = middle;
+        }
+    }
+    raised(high);
+    chest + high
+}
+
+/// From what pitch of a sitting body's chest on, nose down, it is asked whether
+/// the chest does better up, and how far over the pelvis's pitch it is looked
+/// for there, in radians.
+/// Provenance: **tuned by test** (#584): none of the bodies there were bends its
+/// chest down so far.
+const CHEST_DOWN: f32 = -0.1;
+const CHEST_UP: f32 = 0.3;
 
 /// Folds a hind leg onto its pad at `pad` as `fold` says: the hock where
 /// the fold puts it, the stifle bending where it does, the metatarsus and
@@ -2369,7 +2950,7 @@ fn fold_hind(rig: &Rig, pose: &mut Pose, leg: &Leg, hind: &HindLeg, fold: Fold, 
     let hock = Vec3::new(at(leg.chain[2]).x, hock.y, hock.z);
     unbend(pose, leg);
     let hip = pose.forward(rig).positions[leg.chain[0]];
-    two_bone(rig, pose, leg.chain, hock, hind_pole(hip, hock, hind));
+    two_bone(rig, pose, leg.chain, hock, leaving(hip, hock, hind, fold));
     let carried = pose.forward(rig).rotations[leg.chain[1]];
     let laid = turn(fold.meta - hind.stood.meta);
     pose.rotations[leg.chain[2]] = carried.inverse() * laid;
@@ -2383,28 +2964,17 @@ pub(crate) mod tests {
     use super::*;
     use crate::anim::emote;
     use crate::mesh::PolyMesh;
-    use crate::plan::{BodyPlan, Composites, Family, QuadrupedParams};
     use crate::rig::Outline;
-    use crate::rig::skin::{SkinConfig, bind};
 
-    /// A beast of `family` built as an avatar builds it: its body meshed and
-    /// bound, and its rig given the outline of that skin.
-    pub(crate) fn built(family: Family) -> (Rig, PolyMesh) {
-        let mut params = QuadrupedParams::default();
-        params.set_kind(family, None, 0.0);
-        let composites = Composites::default();
-        let skeleton = params.skeleton(&composites);
-        let mut mesh = crate::build_body(
-            &skeleton,
-            &crate::CageConfig::default(),
-            crate::BODY_SUBDIVISIONS,
-        )
-        .expect("a beast meshes");
-        let mut rig = Rig::from_skeleton(&skeleton).expect("rigs");
-        let weights = bind(&mesh, &rig, &SkinConfig::default());
-        mesh.skin.clone_from(&weights.vertices);
-        rig.outline = Some(Outline::measure(&mesh, &weights));
-        (rig, mesh)
+    /// An animal as an avatar builds it: its rig, with the outline of its skin, and
+    /// that skin, held by the rig's joints.
+    pub(crate) fn built(kind: &str) -> (Rig, PolyMesh) {
+        let archetype = crate::Archetype::Animal(crate::animal::named(kind));
+        let record = crate::AvatarRecord::new("Beast", archetype);
+        let avatar = crate::Avatar::build_for_shape(&record).expect("a beast builds");
+        let mut mesh = avatar.parts.body;
+        mesh.skin = avatar.parts.weights.vertices;
+        (avatar.rig, mesh)
     }
 
     /// `clip` at `time` on `rig`, from rest.
@@ -2443,7 +3013,7 @@ pub(crate) mod tests {
     fn getting_up_from_a_sit_unfolds_hip_then_stifle_then_hock() {
         // 09 fact 5 (Ellis2018, measured): rising, the hip extends at 0 to
         // 20% of the movement, the stifle at 10 to 50, the hock at 25 to 60.
-        let (rig, _) = built(Family::Dog);
+        let (rig, _) = built("wolf");
         let (up, _) = emote::getting_up(&rig, "Sit").expect("a dog gets up from a sit");
         let body = Body::read(&rig).expect("a beast");
         let leg = body.hinds[0];
@@ -2480,7 +3050,7 @@ pub(crate) mod tests {
         // through it. Either side of the moment the lying takes over from
         // the sit, the body is the sit's end: placed again by the lying's own
         // rule, it stood 161.5 mm off where the sit had left it (#377).
-        let (rig, _) = built(Family::Dog);
+        let (rig, _) = built("wolf");
         let sitting = at(&rig, &emote::sit(), 1.0);
         let lay = emote::lie_down();
         let (up, _) = emote::getting_up(&rig, "Lie Down").expect("a dog gets up");
@@ -2507,7 +3077,7 @@ pub(crate) mod tests {
         // measured over no weights - read as a skin infinitely far down, and
         // a lying trunk set on it stood at y = -inf. It is the joints' rings
         // that stand in for a missing skin, and for an empty one.
-        let (mut rig, _) = built(Family::Dog);
+        let (mut rig, _) = built("wolf");
         let lay = emote::lie_down();
         rig.outline = None;
         let ringed = lay.pose(&rig, 1.0);
@@ -2525,7 +3095,7 @@ pub(crate) mod tests {
     fn a_horse_drops_onto_its_knees_before_its_hindquarters() {
         // 09 fact 10: a horse lies down by flexing all four legs and
         // dropping, its knees touching first.
-        let (rig, _) = built(Family::Horse);
+        let (rig, _) = built("horse");
         let lay = emote::lie_down();
         let body = Body::read(&rig).expect("a beast");
         let knee = body.fores[0].chain[2];
@@ -2546,7 +3116,7 @@ pub(crate) mod tests {
     fn a_horse_rises_forelegs_first_one_and_then_the_other() {
         // 09 fact 9: a horse rises front first, extending one foreleg and
         // then the other ahead of its chest, its hindquarters after.
-        let (rig, _) = built(Family::Horse);
+        let (rig, _) = built("horse");
         let (up, _) = emote::getting_up(&rig, "Lie Down").expect("a horse gets up");
         let body = Body::read(&rig).expect("a beast");
         let readings: Vec<Vec<f32>> = (0..=40)
@@ -2573,7 +3143,7 @@ pub(crate) mod tests {
     fn a_sitting_dogs_forepaws_stay_where_they_stood() {
         // 09 fact 4: the feet do not move during a sit; the hind paws step
         // forward first (2.1.2), the forepaws stay planted.
-        let (rig, _) = built(Family::Dog);
+        let (rig, _) = built("wolf");
         let body = Body::read(&rig).expect("a beast");
         let sat = emote::sit();
         let moved = (0..=20)
@@ -2599,7 +3169,7 @@ pub(crate) mod tests {
         // solve, its paw not turned to the attitude asked of it: a lying
         // dog's paw passed that close once on its way out, and for that one
         // moment its wrist stood 43 mm off.
-        let (rig, _) = built(Family::Dog);
+        let (rig, _) = built("wolf");
         let body = Body::read(&rig).expect("a beast");
         let leg = body.fores[0];
         let target = rig.joints[leg.pad].position;

@@ -160,9 +160,9 @@ fn a_thinned_piece_is_still_there_and_still_as_large() {
     let starts = grown.starts.clone();
     let tone = |piece: usize| Vec3::splat((piece + 1) as f32 / 16.0);
     for (which, mesh) in [&mut grown.solid, &mut grown.veil].into_iter().enumerate() {
-        for vertex in 0..mesh.vertex_count() {
+        for (vertex, colour) in mesh.colours.iter_mut().enumerate() {
             let piece = starts.iter().rposition(|start| start[which] <= vertex);
-            mesh.colours[vertex] = tone(piece.expect("a piece"));
+            *colour = tone(piece.expect("a piece"));
         }
     }
     let (mut meshes, _) = grown.drawn();

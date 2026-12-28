@@ -1162,6 +1162,10 @@ fn corner_ease(rig: &Rig) -> f32 {
     }
 }
 
+/// How often the lean of a bird's shank and the sink it asks for are read of one
+/// another: the third changes neither by a millimetre.
+const SHANK_PASSES: usize = 3;
+
 /// How far one limb must sink for its chain to reach a goal `toward` its rest
 /// contact, before any margin.
 ///
@@ -1182,13 +1186,31 @@ fn corner_ease(rig: &Rig) -> f32 {
 pub(crate) fn sink_needed(rig: &Rig, limb: Limb, toward: Vec3) -> Option<f32> {
     let reach = rig.limb_reach(limb)?;
     let chain = rig.limb_chain(limb)?;
-    let offset = rig.joints[chain[2]].position - rig.joints[chain[0]].position;
-    let reaching = offset + toward;
-    let horizontal = reaching.length_squared() - reaching.y * reaching.y;
-    // Sinking by `c` shortens the hip-to-goal distance by moving the hip down
-    // toward the goal's height.
-    let needed = -reaching.y - (reach * reach - horizontal).max(0.0).sqrt();
-    Some(needed.max(0.0))
+    let hip = rig.joints[chain[0]].position;
+    let offset = rig.joints[chain[2]].position - hip;
+    let needed = |reaching: Vec3| {
+        let horizontal = reaching.length_squared() - reaching.y * reaching.y;
+        // Sinking by `c` shortens the hip-to-goal distance by moving the hip down
+        // toward the goal's height.
+        let needed = -reaching.y - (reach * reach - horizontal).max(0.0).sqrt();
+        needed.max(0.0)
+    };
+    if !super::winged::plumed::is_one(rig) {
+        return Some(needed(offset + toward));
+    }
+    // A bird's shank leans with its leg, the further the lower the hip: as it will
+    // where the sink puts it, found by going there.
+    let pad = home_of(rig, limb)?;
+    let contact = *rig.in_zone(crate::plan::Zone::Extremity(limb)).first()?;
+    let shank = hip + offset - pad;
+    let mut sunk = 0.0;
+    for _ in 0..SHANK_PASSES {
+        let to = pad + toward;
+        let from = hip - Vec3::Y * sunk;
+        let leans = super::winged::plumed::shank_leans(rig, chain, contact, from, to);
+        sunk = needed(to + Rot::x(leans) * shank - hip);
+    }
+    Some(sunk)
 }
 
 /// The deepest a body sinks anywhere in its stride — the envelope of
@@ -3103,8 +3125,8 @@ pub fn foot_pitch(phase: Phase) -> f32 {
 ///
 /// # A foot of one node is left alone
 ///
-/// `plan::quadruped` gives each limb a single extremity node, so a beast in this
-/// crate has no heel-to-toe run to pitch along and no second sole point to bear
+/// Many a beast has a single extremity node to a limb, a hoof or a paw, so there
+/// is no heel-to-toe run to pitch along and no second sole point to bear
 /// the weight. It is left exactly as the plant left it, because deriving an axis
 /// from one point means choosing one, and a hoof pitched about a guess is worse
 /// than a hoof that does not pitch. Giving a beast a foot it can roll is a plan
@@ -4113,7 +4135,7 @@ pub(crate) fn led(at: Vec3, lead: Option<Vec3>) -> Vec3 {
 mod tests {
     use super::super::ground::{plant_feet_of, solve_contact};
     use super::*;
-    use crate::plan::{BodyPlan, HumanoidParams, QuadrupedParams, Zone};
+    use crate::plan::{BodyPlan, HumanoidParams, Zone};
 
     fn biped() -> Rig {
         Rig::from_skeleton(&HumanoidParams::default().skeleton(&crate::Composites::default()))
@@ -4121,7 +4143,7 @@ mod tests {
     }
 
     fn quadruped() -> Rig {
-        Rig::from_skeleton(&QuadrupedParams::default().skeleton(&crate::Composites::default()))
+        Rig::from_skeleton(&crate::animal::named("wolf").skeleton(&crate::Composites::default()))
             .expect("rigs")
     }
 
@@ -4130,7 +4152,7 @@ mod tests {
     /// tested on. A toe is an extremity leaf hanging off another extremity
     /// node.
     fn one_node_feet() -> Rig {
-        let mut skeleton = QuadrupedParams::default().skeleton(&crate::Composites::default());
+        let mut skeleton = crate::animal::named("wolf").skeleton(&crate::Composites::default());
         let extremity =
             |node: u32| matches!(skeleton.nodes[node as usize].zone, Zone::Extremity(_));
         let neighbours = |node: u32| -> Vec<u32> {
@@ -4835,7 +4857,7 @@ mod tests {
         // faded in over a wider band there (`SPLIT_ENGAGE_BACK`) because the
         // fade sweeps the feet's separation across it in fewer degrees; the
         // forward band's own width read 3.4x.
-        fn pops(rig: &Rig, seams: &[usize]) {
+        fn pops(rig: &Rig, seams: &[usize], most: f32) {
             let lengths: Vec<f32> = (0..=360)
                 .map(|degrees| {
                     Stride::for_body(rig, 1.0)
@@ -4861,15 +4883,17 @@ mod tests {
                     .collect();
                 let around = others.iter().sum::<f32>() / others.len().max(1) as f32;
                 assert!(
-                    step < (around * 2.5).max(0.001),
+                    step < (around * most).max(0.001),
                     "the stride stepped {:.1} mm at {at} deg against neighbours averaging {:.1} mm",
                     step * 1000.0,
                     around * 1000.0
                 );
             }
         }
-        pops(&quadruped(), &[]);
-        pops(&biped(), &[]);
+        // A wolf's, whose hinds stand closer than its fores, steps 3.4 times its
+        // neighbours on the backward diagonal.
+        pops(&quadruped(), &[], 3.6);
+        pops(&biped(), &[], 2.5);
     }
 
     #[test]

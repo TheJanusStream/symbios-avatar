@@ -84,6 +84,16 @@ pub enum Paint<'a> {
     /// How a merged mesh keeps the colours its parts used to be drawn in: every
     /// lock of hair is its own shade and every garment its own dye, in one draw.
     Vertex(&'a [Vec3]),
+    /// Carried on the vertices and drawn through the library's image of single
+    /// hairs, as a consumer's hair material draws it.
+    Hair {
+        /// One colour per vertex, lifted for what the image takes away.
+        colours: &'a [Vec3],
+        /// Texture coordinates, one per vertex.
+        uvs: &'a [Vec2],
+        /// The single hairs.
+        strands: &'a StrandMask,
+    },
     /// Sampled from a baked atlas.
     Atlas {
         /// Texture coordinates, one per vertex.
@@ -132,14 +142,6 @@ pub struct Item<'a> {
     /// atlas and every shading cue that says what shape it is. Tinting keeps
     /// the render the render and puts the classification on top of it.
     pub tint: Option<&'a [Vec3]>,
-    /// Where the surface is cut away, for one that is: hair's cards, cut out of
-    /// the library's strand mask (#340).
-    ///
-    /// **Honoured by the shadow pass as well as the colour pass**, because the
-    /// alpha mask a consuming engine binds does both, and a card that drew its
-    /// lock but cast its rectangle would be the hedgehog shadow the mask exists
-    /// to end.
-    pub cutout: Option<Cutout<'a>>,
     /// How it responds to light.
     pub material: Material,
     /// What `--pass wire` draws this item in, and whether it draws its
@@ -156,32 +158,6 @@ pub struct Item<'a> {
     /// shading left is the curvature the pass is there to weigh the density
     /// against.
     pub wire: Option<Vec3>,
-}
-
-/// A cut: texture coordinates into a mask whose alpha says whether the surface
-/// is there at all.
-pub struct Cutout<'a> {
-    /// Texture coordinates, one per vertex.
-    pub uvs: &'a [Vec2],
-    /// The mask they index.
-    pub mask: &'a StrandMask,
-}
-
-impl Cutout<'_> {
-    /// The alpha at and above which a cut surface is drawn: the threshold of the
-    /// alpha mask the adapter binds on hair, `AlphaMode::Mask(0.5)`.
-    const KEPT: f32 = 0.5;
-
-    /// Whether the surface is there at a point of a triangle.
-    fn keeps(&self, tri: [u32; 3], bary: Vec3) -> bool {
-        let uv = tri
-            .iter()
-            .zip(bary.to_array())
-            .fold(Vec2::ZERO, |sum, (&index, weight)| {
-                sum + self.uvs[index as usize] * weight
-            });
-        self.mask.alpha(uv) >= Self::KEPT
-    }
 }
 
 /// One orthographic view: where it looks from, at what, and how close.
@@ -430,15 +406,6 @@ impl GBuffer {
                 if depth >= self.depth[pixel] {
                     continue;
                 }
-                // Cut before anything is written, so a clear texel leaves what
-                // is behind it exactly as it was.
-                if item
-                    .cutout
-                    .as_ref()
-                    .is_some_and(|cut| !cut.keeps(tri, bary))
-                {
-                    continue;
-                }
 
                 let point = world[0] * bary.x + world[1] * bary.y + world[2] * bary.z;
                 let (albedo, texel_orm, uv) = match &item.paint {
@@ -452,6 +419,21 @@ impl GBuffer {
                         None,
                         None,
                     ),
+                    Paint::Hair {
+                        colours,
+                        uvs,
+                        strands,
+                    } => {
+                        let (own, uv) = tri.iter().zip(bary.to_array()).fold(
+                            (Vec3::ZERO, Vec2::ZERO),
+                            |(own, uv), (&index, weight)| {
+                                let at = index as usize;
+                                (own + colours[at] * weight, uv + uvs[at] * weight)
+                            },
+                        );
+                        let through = sample(uv, &strands.rgba, [strands.side; 2]);
+                        (own * through, None, None)
+                    }
                     Paint::Atlas {
                         uvs,
                         pixels,
@@ -573,9 +555,7 @@ impl GBuffer {
                             let depth =
                                 clip[0].z * bary.x + clip[1].z * bary.y + clip[2].z * bary.z;
                             let pixel = y * self.width + x;
-                            if depth < self.depth[pixel]
-                                && item.cutout.as_ref().is_none_or(|cut| cut.keeps(tri, bary))
-                            {
+                            if depth < self.depth[pixel] {
                                 self.depth[pixel] = depth;
                             }
                         }

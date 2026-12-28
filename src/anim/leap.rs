@@ -198,7 +198,9 @@ impl Leap {
             return 0.0;
         }
         let froude = self.impact() * self.impact() / (GRAVITY * leg);
-        (leg * (froude / LEG_STIFFNESS).sqrt()).min(leg * squash_most(rig))
+        (leg * (froude / LEG_STIFFNESS).sqrt())
+            .min(leg * squash_most(rig))
+            .min(room_below(rig))
     }
 
     /// How long the wind-up before takeoff lasts, in seconds.
@@ -563,6 +565,17 @@ impl Leap {
                         (followed, real) => real.or(followed),
                     }
                 };
+                if four && rig.way.is_some() && !on_wings(rig) {
+                    // Nothing at the end the flight is on, which has none of it.
+                    let from_flight = match leapt.stage {
+                        Stage::WindUp(t) => 1.0 - t,
+                        Stage::Landing(t) => t,
+                        _ => 0.0,
+                    };
+                    let share = (from_flight / TAKEN_UP).clamp(0.0, 1.0);
+                    let share = share * share * (3.0 - 2.0 * share);
+                    pose.translation.y += share * short_of_shut(rig, pose, &beneath);
+                }
                 let footing = plant_feet_of(rig, pose, &contacts, beneath, &config);
                 // **And a winged body's feet stood square to that ground**
                 // (#456's fixer), as its tuck holds them off the plane it
@@ -901,6 +914,142 @@ fn squash_most(rig: &Rig) -> f32 {
     }
 }
 
+/// How far an animal's trunk is held up out of the crouch it is posed in, in metres,
+/// for its legs to fold under it and its belly to stay off the ground `beneath`
+/// answers (#584).
+///
+/// **A leg folds no shorter than one of its bones is longer than the other**, and
+/// a crouch is sized on how long it is. A giraffe landing on a hill had its hips
+/// brought to that very length over its hocks, a thigh of 26 cm on a shank of 48,
+/// its hocks turned as far as a hock turns and its feet no longer upright under
+/// them, which no two passes of the solve answered alike: they were thrown up by
+/// 63 mm, by 30 and by 161 in single frames. A weasel landed with its shoulders
+/// pushed down past its wrists, and its forepaws came up 15 cm as it stood out of it.
+fn short_of_shut(rig: &Rig, pose: &Pose, beneath: &dyn Fn(Vec3) -> Option<Ground>) -> f32 {
+    let posed = pose.forward(rig);
+    let rest = |joint: usize| rig.joints[joint].position;
+    // Nothing until `short` comes within `soft` of nought, and all of it `soft` past
+    // it, with no corner at either.
+    let eased = |short: f32, soft: f32| {
+        let into = (short + soft).max(0.0);
+        if into >= 2.0 * soft {
+            short
+        } else {
+            into * into / (4.0 * soft)
+        }
+    };
+    // `(z, y)` of a vector as an angle, as a turn about X carries it.
+    let lean = |v: Vec3| v.z.det_atan2(v.y);
+    let wrapped = |angle: f32| {
+        (angle + std::f32::consts::PI).rem_euclid(std::f32::consts::TAU) - std::f32::consts::PI
+    };
+    let hock = super::ground::ankle_limit(rig, &FootingConfig::default()) + ASKEW;
+    let mut up = 0.0f32;
+    for limb in rig.ground_contacts() {
+        let (Some([top, middle, ankle]), Some(&pad)) = (
+            rig.limb_chain(limb),
+            rig.in_zone(Zone::Extremity(limb)).first(),
+        ) else {
+            continue;
+        };
+        let at = posed.positions[pad];
+        let Some(below) = beneath(at) else {
+            continue;
+        };
+        let (upper, lower) = (
+            rest(top).distance(rest(middle)),
+            rest(middle).distance(rest(ankle)),
+        );
+        // Its foot as the plant is about to stand it.
+        let ankle_at =
+            Vec3::new(at.x, below.position.y, at.z) + (rest(ankle) - rest(pad).with_y(0.0));
+        let span = ankle_at - posed.positions[top];
+        let least = (SHUT_CLEAR * (upper - lower).abs()).max(FOLDED_LEAST * (upper + lower));
+        let [thigh, shank, line] =
+            [(top, middle), (middle, ankle), (top, ankle)].map(|(a, b)| lean(rest(b) - rest(a)));
+        let bend = wrapped(thigh - line).signum();
+        // Whether the leg stands so with its top `high` over its ankle: neither
+        // shut nor its hock turned further than lets the foot under it stand.
+        let stands = |high: f32| {
+            let span = Vec3::new(span.x, -high, span.z);
+            let long = span.length();
+            if long < least {
+                return false;
+            }
+            let long = long.min(upper + lower);
+            let cosine = (upper * upper + long * long - lower * lower) / (2.0 * upper * long);
+            let thigh = lean(span) + bend * cosine.clamp(-1.0, 1.0).det_acos();
+            let knee = Vec3::new(0.0, thigh.det_cos(), thigh.det_sin()) * upper;
+            wrapped(lean(span.with_x(0.0) - knee) - shank).abs() <= hock
+        };
+        let (mut low, mut high) = (0.0f32, upper + lower);
+        if stands(low) {
+            high = low;
+        } else {
+            for _ in 0..HELD_NARROWING {
+                let middle = 0.5 * (low + high);
+                if stands(middle) {
+                    high = middle;
+                } else {
+                    low = middle;
+                }
+            }
+        }
+        up = up.max(eased(high + span.y, FOLDED_SOFT * (upper + lower)));
+    }
+    for joint in [Zone::Pelvis, Zone::Abdomen, Zone::Chest]
+        .into_iter()
+        .flat_map(|zone| rig.in_zone(zone))
+    {
+        let clear = rest(joint).y - rig.joints[joint].radius;
+        let at = posed.positions[joint];
+        let Some(below) = beneath(at).filter(|_| clear > 0.0) else {
+            continue;
+        };
+        let short = below.position.y - (at.y - rig.joints[joint].radius);
+        up = up.max(eased(short, BELLY_SOFT * clear));
+    }
+    up
+}
+
+/// How near shut a crouch folds a leg: to so many times the difference of its bones,
+/// and to a share of their sum where they are nearly as long as each other; and the
+/// share of their sum it comes to a stop over.
+/// Provenance: **measured** (#584): a horse landing off a ledge onto a hill folds its
+/// hind legs to 1.30 times that difference, 0.244 of their length, and nothing of it
+/// jumps; it is left as it was.
+const SHUT_CLEAR: f32 = 1.15;
+const FOLDED_LEAST: f32 = 0.15;
+const FOLDED_SOFT: f32 = 0.03;
+
+/// How much further than a hock turns a crouch may ask of one, in radians: its foot
+/// leans by the rest. Provenance: **measured** (#584): a horse's leans by 0.18 as it
+/// lands on a hill and comes down where it should, a giraffe's by 0.44 did not.
+const ASKEW: f32 = 0.2;
+
+/// How often the height a leg stands at is halved in on: to a thousandth of it.
+const HELD_NARROWING: usize = 10;
+
+/// Over how much of the height its belly stands at a crouch comes to a stop.
+/// Provenance: **chosen** (#584), under what the horses, dogs, cats and cattle leave.
+const BELLY_SOFT: f32 = 0.2;
+
+/// How far a trunk can go down before its belly meets the ground, in metres: asked
+/// of the long ones alone, whose bellies are nearer to it than their legs are
+/// long. A komodo dragon that landed on its legs' reach went 0.13 m into it.
+fn room_below(rig: &Rig) -> f32 {
+    const TAKEN: f32 = 0.55;
+    if !rig.way.is_some_and(|way| way.manner.is_long()) {
+        return f32::INFINITY;
+    }
+    let low = [Zone::Pelvis, Zone::Abdomen, Zone::Chest]
+        .into_iter()
+        .flat_map(|zone| rig.in_zone(zone))
+        .map(|joint| rig.joints[joint].position.y - rig.joints[joint].radius)
+        .fold(f32::INFINITY, f32::min);
+    (TAKEN * low).max(0.0)
+}
+
 /// How far a leaping beast's trunk turns as it gathers and lands, in
 /// radians: [`LEAP_PITCH`], and on a winged body on four no further than
 /// sinks the end that goes down [`WINGED_SINK`] of its leg (#459).
@@ -909,10 +1058,19 @@ fn squash_most(rig: &Rig) -> f32 {
 /// radian a dog's is about its shoulders, a glider's hips sank 70 mm on a
 /// leg standing 116 mm, and its hind legs, held off the plane it took off
 /// from, folded shut and turned over in a frame.
+///
+/// **A long one's belly is nearer the ground than its legs are long**: what it
+/// goes down by is a share of that ([`room_below`]). An eastern dragon, four
+/// heights from shoulder to hip, landed with its breast in the ground.
 fn leap_pitch(rig: &Rig) -> f32 {
-    if !on_wings(rig) {
+    let room = room_below(rig);
+    let sink = if on_wings(rig) {
+        WINGED_SINK * leg_of(rig)
+    } else if room.is_finite() {
+        0.5 * room
+    } else {
         return LEAP_PITCH;
-    }
+    };
     let tops = |fore: bool| {
         let (sum, count) = rig
             .ground_contacts()
@@ -931,10 +1089,7 @@ fn leap_pitch(rig: &Rig) -> f32 {
     if span <= f32::EPSILON {
         return LEAP_PITCH;
     }
-    (WINGED_SINK * leg_of(rig) / span)
-        .min(1.0)
-        .det_asin()
-        .min(LEAP_PITCH)
+    (sink / span).min(1.0).det_asin().min(LEAP_PITCH)
 }
 
 /// How far a winged body on four sinks the end its leap's pitch turns down,

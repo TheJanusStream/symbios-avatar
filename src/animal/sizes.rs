@@ -59,7 +59,10 @@ pub(super) fn with_sizes(mut map: TextureMap) -> TextureMap {
         }));
     });
     let plain = |texel: [u8; 4]| texel.map(|value| f32::from(value) / 255.0);
-    for picture in [&mut map.normal, &mut map.roughness] {
+    for picture in [&mut map.normal, &mut map.roughness]
+        .into_iter()
+        .chain(&mut map.emissive)
+    {
         smaller(picture, size, plain, |level, out| {
             out.extend(level.iter().flat_map(|texel| texel.map(byte)));
         });

@@ -1454,12 +1454,13 @@ fn main() {
 /// head's pitch swings; how far a paw moves through the middle of its stance,
 /// where nothing turns it; and how many frames strained a leg.
 fn beasts(seed: Option<i64>) {
-    use symbios_avatar::QuadrupedParams;
     use symbios_avatar::anim::driver::{Driver, Inputs, Source, level_ground};
+    use symbios_avatar::animal::species;
     use symbios_avatar::plan::Zone;
 
     const STEP: f32 = 1.0 / 60.0;
-    let mut record = AvatarRecord::new("Runner", Archetype::Quadruped(QuadrupedParams::default()));
+    let wolf = symbios_avatar::AnimalParams::of(species::named("wolf").expect("a species"));
+    let mut record = AvatarRecord::new("Runner", Archetype::Animal(wolf));
     if let Some(seed) = seed {
         record.reroll(seed);
     }

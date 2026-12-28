@@ -24,7 +24,7 @@ pub(super) struct Own {
     /// How far off its lumps are looked up.
     shift: Vec3,
     /// Its marks that are strewn, each kind found when it is first asked for.
-    strewn: [OnceLock<Scatter>; 4],
+    strewn: [OnceLock<Scatter>; 5],
 }
 
 impl Own {
@@ -37,7 +37,7 @@ impl Own {
             } else {
                 Vec3::new(far(1), far(2), far(3))
             },
-            strewn: [const { OnceLock::new() }; 4],
+            strewn: [const { OnceLock::new() }; 5],
         }
     }
 
@@ -126,7 +126,7 @@ fn slashes(seen: &Seen, own: &Own) -> f32 {
             let ring = (on.x * 50.0 + wander).det_sin() + 0.25 * on.y;
             return step(0.10, 0.45, ring).max(step(0.90, 0.95, on.x));
         }
-        Part::Ear | Part::Foot => return 0.0,
+        Part::Ear | Part::Foot | Part::Trunk => return 0.0,
         Part::Hide => {}
     }
     let head = step(0.35, 0.65, head);
@@ -205,7 +205,7 @@ fn bands(seen: &Seen, own: &Own) -> f32 {
     match part {
         Part::Tail => return dark((on.x * TURN * 7.0).det_sin()),
         Part::Ear => return (1.0 - on.z) * step(0.60, 0.66, on.x) * step(0.95, 0.89, on.x),
-        Part::Foot => return 0.0,
+        Part::Foot | Part::Trunk => return 0.0,
         Part::Hide => {}
     }
     // Two patterns half and half would be grey.
@@ -261,6 +261,8 @@ enum Strewn {
     Dots,
     /// A grey horse's: round and close.
     Dapples,
+    /// A giraffe's: large ones that fill the skin.
+    Tiles,
 }
 
 /// Marks strewn evenly over the neutral hide, no two too near each other, and
@@ -284,7 +286,7 @@ fn grid(at: Vec3) -> [i32; 3] {
 
 impl Scatter {
     fn of(kind: Strewn) -> &'static Self {
-        static ALL: [OnceLock<Scatter>; 4] = [const { OnceLock::new() }; 4];
+        static ALL: [OnceLock<Scatter>; 5] = [const { OnceLock::new() }; 5];
         ALL[kind as usize].get_or_init(|| Self::strew(kind, 0))
     }
 
@@ -320,6 +322,10 @@ impl Scatter {
                 }
                 // As wide as they stand apart: the net between them is what is seen.
                 Strewn::Dapples => (at.y > 0.38).then_some((0.054, 0.054, false)),
+                Strewn::Tiles => {
+                    let gap = if face { 0.042 } else { mix(0.086, 0.052, limb) };
+                    Some((gap, 0.110, false))
+                }
             }
         };
         for point in order {
@@ -407,7 +413,7 @@ fn ringed(seen: &Seen, own: &Own, kind: Strewn, heart: bool) -> f32 {
             let gaps = own.noise(at * 26.0) * step(0.75, 0.45, on.x);
             return step(0.15, 0.55, wave - gaps * 0.7).max(step(0.92, 0.97, on.x));
         }
-        Part::Ear => return 0.0,
+        Part::Ear | Part::Trunk => return 0.0,
         // The toes have a few small ones of their own.
         Part::Foot => {
             let spot = own.noise(at * 46.0) * (1.0 - on.x);
@@ -499,6 +505,19 @@ pub(super) fn much(place: Place, seen: &Seen, own: &Own) -> f32 {
             let round = step(-0.15, 0.95, second - first + wander * 0.5);
             let faint = 0.75 * step(0.35, 0.65, own.noise(at * 3.4));
             body * (round + (1.0 - round) * faint) * step(0.40, 0.62, at.y)
+        }
+        Place::Plume(..) => 0.0,
+        Place::Tiles => {
+            if !hide {
+                return 0.0;
+            }
+            // Edges a little uneven, and none on the shanks and the muzzle.
+            let off = (own.noise(at * 30.0) - 0.5) * 0.030;
+            let [first, second] = own.strewn(Strewn::Tiles).two(at + Vec3::splat(off));
+            let line = 0.10 + 0.07 * step(0.40, 0.70, own.noise(at * 6.0));
+            step(line - 0.035, line + 0.035, second - first)
+                * step(0.16, 0.26, at.y)
+                * (1.0 - head * step(0.42, 0.62, face.z))
         }
         Place::Pied(share) => pied(at, own, share),
         Place::Blotches(share) => {
@@ -597,7 +616,7 @@ pub(super) fn much(place: Place, seen: &Seen, own: &Own) -> f32 {
                 * ends
                 * step(0.52, 0.60, at.y)
         }
-        _ => 0.0,
+        _ => super::wilds::much(place, seen),
     }
 }
 
@@ -643,8 +662,10 @@ mod tests {
 
     #[test]
     fn every_stroke_of_every_coat_lies_somewhere_and_not_everywhere() {
-        let model = neutral([Foot::Paw; 2]);
-        for coat in &coats::ALL {
+        let model = neutral([Foot::Paw; 2], false);
+        // A bird's are laid on feathers there are none of here.
+        let of = |name| coats::fitting(crate::animal::species::named(name).expect("known"));
+        for coat in of("wolf").into_iter().chain(of("elephant")) {
             // Some places are there only on who has the hair for them.
             let wearer = ALL
                 .iter()
@@ -667,7 +688,8 @@ mod tests {
                     })
                     .collect();
                 for stroke in coat.strokes {
-                    if stroke.place == Place::Ticks {
+                    // One is of single hairs, one no more than the rims of scales.
+                    if matches!(stroke.place, Place::Ticks | Place::Mail) {
                         continue;
                     }
                     let much: Vec<f32> = seen
@@ -689,7 +711,7 @@ mod tests {
     /// Two cows of one coat are not the same cow, and one is itself every time.
     #[test]
     fn marks_lie_elsewhere_on_another_animal() {
-        let model = neutral([Foot::Paw; 2]);
+        let model = neutral([Foot::Paw; 2], false);
         let hair = &super::super::species::COW.hair;
         let laid = |place: Place, marks: u16| -> Vec<f32> {
             let chart = Chart::new(hair, super::super::species::COW.nose, marks);

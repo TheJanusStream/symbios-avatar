@@ -23,6 +23,10 @@ pub const HEADS: u8 = 5;
 /// The most tails an animal may have.
 pub const TAILS_MOST: u8 = 9;
 
+/// The most joints a body may have. Graphics that hand them over as one block
+/// have room for no more, and a hair's shell keeps their numbers in a byte.
+pub const JOINTS_MOST: usize = 256;
+
 /// The joints of the first head and its neck, from the root.
 const FIRST: [usize; 6] = [21, 24, 27, CRANIUM, 33, 36];
 
@@ -66,7 +70,11 @@ pub(super) fn put_on(
     eyes: Option<&PolyMesh>,
     worn: &mut [AvatarMesh],
 ) -> (Copied, PolyMesh, bool) {
+    let headed = headed(rig);
+    let [heads, tails] = with_room(rig.joints.len(), headed.len(), [heads, tails]);
     let mut copied = Copied::new();
+    // What the skin is held by so far: no copy's joints.
+    let first = rig.joints.len();
     let mut beside = PolyMesh::new();
     // An even number has none in the middle, where the first one stands.
     let stays = heads < 2 || heads % 2 == 1;
@@ -86,22 +94,14 @@ pub(super) fn put_on(
             };
             let own = tail_joints(rig, &stand, k);
             let part = |part: Part, _: &[Influence; 4]| f32::from(u8::from(part == Part::Tail));
-            copy(skin, &mut copied, &stand, &own, part);
+            copy(skin, &mut copied, &stand, (&own, first), part);
         }
-        drop_first(skin, |part, _| part == Part::Tail);
+        drop_first(skin, first, |part, _| part == Part::Tail);
     }
     if heads > 1 {
         let root = rig.joints[FIRST[0]].position;
         let share = f32::from(heads - 1) / f32::from(HEADS - 1);
         let wide = 24.0 + 44.0 * share;
-        let mut headed: Vec<usize> = FIRST.into_iter().chain(LIDS..JAW + EARS_AFTER).collect();
-        for joint in JAW + EARS_AFTER..rig.joints.len() {
-            // What its horns and feelers hang on.
-            let on = rig.joints[joint].parent;
-            if on.is_some_and(|parent| headed.contains(&parent)) {
-                headed.push(joint);
-            }
-        }
         let horns: Vec<PolyMesh> = worn
             .iter()
             .map(|own| held(&own.mesh, &headed, true))
@@ -125,7 +125,7 @@ pub(super) fn put_on(
                 among,
             };
             let own = head_joints(rig, &stand, &headed, k);
-            copy(skin, &mut copied, &stand, &own, part);
+            copy(skin, &mut copied, &stand, (&own, first), part);
             if let Some(eyes) = eyes {
                 beside.append(&moved(eyes, &stand, &own));
             }
@@ -134,13 +134,44 @@ pub(super) fn put_on(
             }
         }
         if !stays {
-            drop_first(skin, |own, hold| part(own, hold) > 0.6);
+            drop_first(skin, first, |own, hold| part(own, hold) > 0.6);
             for own in worn {
                 own.mesh = held(&own.mesh, &headed, false);
             }
         }
     }
     (copied, beside, stays)
+}
+
+/// The joints of the first head: its neck, its face, its ears, and what its horns
+/// and feelers hang on.
+fn headed(rig: &Rig) -> Vec<usize> {
+    let mut headed: Vec<usize> = FIRST.into_iter().chain(LIDS..JAW + EARS_AFTER).collect();
+    for (joint, own) in rig.joints.iter().enumerate().skip(JAW + EARS_AFTER) {
+        if own.parent.is_some_and(|parent| headed.contains(&parent)) {
+            headed.push(joint);
+        }
+    }
+    headed
+}
+
+/// As many of the `heads` and the `tails` asked for as a body of `own` joints,
+/// `headed` of them its first head's, has room for: a griffin has wings to pay
+/// for too. Tails go before heads.
+fn with_room(own: usize, headed: usize, [mut heads, mut tails]: [u8; 2]) -> [u8; 2] {
+    // Each hangs on joints that sway: a head on one, a tail on three.
+    let copies = |many: u8| usize::from(if many < 2 { 0 } else { many & !1 });
+    let all = |heads: u8, tails: u8| {
+        let tails = if tails < 2 { 0 } else { usize::from(tails) };
+        own + copies(heads) * (headed + 1) + tails * (TAILS.len() + 3)
+    };
+    while tails > 1 && all(heads, tails) > JOINTS_MOST {
+        tails -= 1;
+    }
+    while heads > 1 && all(heads, tails) > JOINTS_MOST {
+        heads -= 1;
+    }
+    [heads, tails]
 }
 
 /// The chest's last joint, which the first neck hangs on.
@@ -235,14 +266,20 @@ fn copy(
     skin: &mut Skin,
     copied: &mut Copied,
     stand: &Stand,
-    own: &[Option<u16>],
+    (own, first): (&[Option<u16>], usize),
     part: impl Fn(Part, &[Influence; 4]) -> f32,
 ) {
     let shares: Vec<f32> = skin
         .at
         .iter()
         .zip(&skin.holds)
-        .map(|((of, _), hold)| if firsts(hold) { part(*of, hold) } else { 0.0 })
+        .map(|((of, _), hold)| {
+            if firsts(hold, first) {
+                part(*of, hold)
+            } else {
+                0.0
+            }
+        })
         .collect();
     let mut point_of = vec![u16::MAX; skin.points.len()];
     let mut corner_of = vec![u32::MAX; skin.corners.len()];
@@ -298,18 +335,18 @@ fn copy(
 }
 
 /// Whether it is the body's own joints that hold a point, and no copy's.
-fn firsts(hold: &[Influence; 4]) -> bool {
+fn firsts(hold: &[Influence; 4], first: usize) -> bool {
     hold.iter()
-        .all(|own| own.weight == 0.0 || usize::from(own.joint) < JAW + EARS_AFTER)
+        .all(|own| own.weight == 0.0 || usize::from(own.joint) < first)
 }
 
 /// Takes the first one off, once every copy is made of it.
-fn drop_first(skin: &mut Skin, part: impl Fn(Part, &[Influence; 4]) -> bool) {
+fn drop_first(skin: &mut Skin, first: usize, part: impl Fn(Part, &[Influence; 4]) -> bool) {
     let gone: Vec<bool> = skin
         .at
         .iter()
         .zip(&skin.holds)
-        .map(|((of, _), hold)| firsts(hold) && part(*of, hold))
+        .map(|((of, _), hold)| firsts(hold, first) && part(*of, hold))
         .collect();
     let corners = &skin.corners;
     skin.triangles.retain(|triangle| {

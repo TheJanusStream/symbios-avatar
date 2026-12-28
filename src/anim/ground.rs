@@ -984,10 +984,17 @@ fn attitude(
     let carried = pose.forward_to(rig, &[chain[1]]).rotations[chain[1]];
     if foot == Foot::Stood {
         let limit = ankle_limit(rig, &FootingConfig::default());
+        // A bird's shank leans as far as its leg does, over toes that stay level.
+        let hip = pose.forward_to(rig, &[chain[0]]).positions[chain[0]];
+        let leans = super::winged::plumed::shank_leans(rig, chain, contact, hip, target);
         pose.rotations[chain[2]] = match held {
             Some(held) => folded_within(carried.inverse() * held, limit),
+            None if leans != 0.0 => folded_within(carried.inverse() * Rot::x(leans), limit),
             None => folded_within(carried.inverse(), limit),
         };
+        if held.is_none() && leans != 0.0 && rig.joints[contact].parent == Some(chain[2]) {
+            pose.rotations[contact] = Rot::x(-leans);
+        }
         return;
     }
     // A quarter turn about the body's across carries a foot hanging down to
@@ -1336,14 +1343,11 @@ mod contact_tests {
         }
     }
 
-    /// A winged body of `lineage`, which stands on four.
-    fn winged(lineage: crate::plan::Lineage<crate::plan::WingedFamily>) -> Rig {
-        use crate::plan::Blended;
-        let mut params = crate::WingedParams::default();
-        params.set_lineage(lineage);
-        let record = crate::AvatarRecord::new("Winged", crate::Archetype::Winged(params));
-        crate::Avatar::build_for_shape(&record)
-            .expect("a winged body builds")
+    /// An animal of a species that flies and stands on four.
+    fn webbed(kind: &str) -> Rig {
+        let archetype = crate::Archetype::Animal(crate::animal::named(kind));
+        crate::Avatar::build_for_shape(&crate::AvatarRecord::new("Webbed", archetype))
+            .expect("it builds")
             .rig
     }
 
@@ -1372,18 +1376,9 @@ mod contact_tests {
     /// is still left alone** (#262).
     #[test]
     fn a_leg_nothing_has_posed_on_a_rolled_body_moves_with_its_goal() {
-        use crate::plan::{Lineage, WingedFamily};
-        let bodies = [
-            (
-                "Glider x Bat",
-                Lineage::cross(WingedFamily::Glider, WingedFamily::Bat, 0.5),
-            ),
-            ("bat", Lineage::pure(WingedFamily::Bat)),
-            ("glider", Lineage::pure(WingedFamily::Glider)),
-        ];
         let mut failures = Vec::new();
-        for (name, lineage) in bodies {
-            let rig = winged(lineage);
+        for name in ["fruit bat", "mouse-eared bat", "sugar glider"] {
+            let rig = webbed(name);
             for limb in [
                 Limb::HindLeft,
                 Limb::HindRight,
@@ -1479,7 +1474,7 @@ mod tests {
     }
     use super::*;
     use crate::det::DetMath;
-    use crate::plan::{BodyPlan, HumanoidParams, QuadrupedParams};
+    use crate::plan::{BodyPlan, HumanoidParams};
 
     fn biped() -> Rig {
         Rig::from_skeleton(&HumanoidParams::default().skeleton(&crate::Composites::default()))
@@ -1510,9 +1505,10 @@ mod tests {
     #[test]
     fn a_biped_stands_on_two_feet_and_a_quadruped_on_four() {
         assert_eq!(biped().ground_contacts().len(), 2);
-        let beast =
-            Rig::from_skeleton(&QuadrupedParams::default().skeleton(&crate::Composites::default()))
-                .expect("rigs");
+        let beast = Rig::from_skeleton(
+            &crate::animal::named("wolf").skeleton(&crate::Composites::default()),
+        )
+        .expect("rigs");
         assert_eq!(beast.ground_contacts().len(), 4);
     }
 
@@ -1739,9 +1735,10 @@ mod tests {
 
     #[test]
     fn a_quadruped_plants_all_four() {
-        let rig =
-            Rig::from_skeleton(&QuadrupedParams::default().skeleton(&crate::Composites::default()))
-                .expect("rigs");
+        let rig = Rig::from_skeleton(
+            &crate::animal::named("wolf").skeleton(&crate::Composites::default()),
+        )
+        .expect("rigs");
         let mut pose = Pose::rest(&rig);
         let start = foot_of(&rig, &pose, Limb::HindLeft).y;
 

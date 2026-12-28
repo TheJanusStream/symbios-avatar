@@ -12,6 +12,9 @@
 //!   on the ground through every stride.
 //! - [`flight`]: a sustained airborne source its host flies, beating,
 //!   gliding, diving, flaring and landing ([`crate::anim::Source::Fly`]).
+//! - [`borne`]: the same flight on four legs, with wings on the back or none:
+//!   a griffin, a pegasus, a dragon ([`crate::Rig::flies`]). It is a beast on
+//!   the ground, and nothing else here is about it.
 //! - [`rests`]: a bird's perch and roost, a bat's rest and a glider's curl,
 //!   and each family's emotes - its roster, offered by
 //!   [`crate::anim::gesture::roster`].
@@ -105,10 +108,14 @@ use crate::plan::WingedFamily;
 use crate::rig::Rig;
 use crate::wing::{Gaits, Kinship};
 
+pub mod borne;
 pub mod flight;
 pub mod ground;
+pub mod plumed;
 pub mod rests;
 
+#[cfg(test)]
+mod borne_tests;
 #[cfg(test)]
 mod keep_clear_tests;
 

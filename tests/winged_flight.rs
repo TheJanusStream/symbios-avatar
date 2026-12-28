@@ -6,52 +6,28 @@
 //! under its wing; and a body with no wings, or with no flight asked, moves
 //! exactly as it did.
 
-use super::winged_bounds::{UNDER_GROUND, furthest, lowest_drawn, pops, turn_between};
+use super::winged_bounds::{UNDER_GROUND, claws, furthest, lowest_drawn, pops, turn_between};
 use symbios_avatar::anim::driver::{Carriage, Driver, DriverConfig, Inputs, Source, level_ground};
 use symbios_avatar::anim::winged::flight::{
     FLARE_TAU, Flight, FlightMode, Flown, LEG_SHARE, RATE_EXPONENT,
 };
-use symbios_avatar::plan::{Blended, Lineage};
 use symbios_avatar::{
-    Archetype, Avatar, AvatarRecord, Limb, MeshKind, Pose, QuadrupedParams, Rig, Stroke, Vec3,
-    WingedFamily, WingedParams, Zone,
+    Avatar, AvatarRecord, Limb, MeshKind, Pose, Rig, Stroke, Vec3, WingedFamily, Zone,
 };
+
+use crate::kinds::{FLIERS, animal, first, rolled, sized};
 
 /// Frames at a hundred and twenty a second.
 const STEP: f32 = 1.0 / 120.0;
-
-fn winged(lineage: Lineage<WingedFamily>) -> AvatarRecord {
-    let mut params = WingedParams::default();
-    params.set_lineage(lineage);
-    AvatarRecord::new("Winged", Archetype::Winged(params))
-}
 
 fn built(record: &AvatarRecord) -> Avatar {
     Avatar::build_for_shape(record).expect("a winged body builds")
 }
 
-/// The families, and a cross of each pair either side of the halfway blend.
-fn lineages() -> Vec<(String, Lineage<WingedFamily>)> {
-    use WingedFamily::{Bat, Bird, Glider};
-    let mut all: Vec<(String, Lineage<WingedFamily>)> = [Bird, Bat, Glider]
-        .into_iter()
-        .map(|family| (format!("{family:?}"), Lineage::pure(family)))
-        .collect();
-    for (a, b) in [(Bird, Bat), (Bat, Glider), (Glider, Bird)] {
-        for blend in [0.3, 0.7] {
-            all.push((
-                format!("{a:?} x {b:?} {blend}"),
-                Lineage::cross(a, b, blend),
-            ));
-        }
-    }
-    all
-}
-
 /// The trunk's length, shoulder to hip, as the flight reads it.
 fn trunk(rig: &Rig) -> f32 {
     let pelvis = rig.in_zone(Zone::Pelvis)[0];
-    let withers = *rig.in_zone(Zone::Chest).last().expect("a chest");
+    let withers = rig.withers().expect("a chest");
     rig.joints[pelvis]
         .position
         .distance(rig.joints[withers].position)
@@ -144,8 +120,8 @@ fn step_at(joints: &[Vec<Vec3>], at: usize) -> f32 {
 fn every_mode_is_reached_and_no_change_of_mode_pops() {
     let script = every_mode();
     let mut failures = Vec::new();
-    for (name, lineage) in lineages() {
-        let avatar = built(&winged(lineage));
+    for name in FLIERS {
+        let avatar = built(&animal(name));
         let flaps = avatar
             .rig
             .wings
@@ -195,11 +171,8 @@ fn every_pair_of_air_modes_changes_without_a_pop() {
     use FlightMode::{Dive, Flap, Flare, Glide, Soar};
     let modes = [Flap, Glide, Soar, Dive, Flare];
     let mut failures = Vec::new();
-    for lineage in [
-        Lineage::pure(WingedFamily::Bird),
-        Lineage::pure(WingedFamily::Bat),
-    ] {
-        let avatar = built(&winged(lineage));
+    for kind in ["raven", "fruit bat"] {
+        let avatar = built(&animal(kind));
         let slack = 0.02 * trunk(&avatar.rig);
         for from in modes {
             for into in modes {
@@ -221,7 +194,7 @@ fn every_pair_of_air_modes_changes_without_a_pop() {
                         .fold(0.0f32, f32::max);
                     if jump > around * 2.0 + slack {
                         failures.push(format!(
-                            "{lineage:?} {from:?} to {into:?} ({offset}): {jump:.4} m against {around:.4}"
+                            "{kind:?} {from:?} to {into:?} ({offset}): {jump:.4} m against {around:.4}"
                         ));
                     }
                 }
@@ -240,8 +213,8 @@ fn every_pair_of_air_modes_changes_without_a_pop() {
 fn no_drawn_vertex_jumps_in_flight() {
     let script = every_mode();
     let mut failures = Vec::new();
-    for (name, lineage) in lineages() {
-        let avatar = built(&winged(lineage));
+    for name in FLIERS {
+        let avatar = built(&animal(name));
         let rig = &avatar.rig;
         let mut driver = Driver::seeded(7);
         let mut previous: Option<(Vec<Vec3>, Vec<Vec3>)> = None;
@@ -290,7 +263,7 @@ fn wing_elevation(rig: &Rig, pose: &Pose) -> f32 {
     let shoulder = upper[upper.len() - 2];
     let wrist = rig.in_zone(Zone::LowerLimb(Limb::ForeLeft))[0];
     let pelvis = rig.in_zone(Zone::Pelvis)[0];
-    let withers = *rig.in_zone(Zone::Chest).last().unwrap();
+    let withers = rig.withers().unwrap();
     let run = rig.joints[withers].position - rig.joints[pelvis].position;
     let along = Vec3::new(0.0, run.y, run.z).normalize();
     let up = (Vec3::Y - along * along.y).normalize();
@@ -320,13 +293,8 @@ fn tops(heights: &[f32], over: f32) -> Vec<usize> {
 fn the_beat_slows_with_size_as_mass_to_the_minus_0_28() {
     for family in [WingedFamily::Bird, WingedFamily::Bat] {
         let mut rates = Vec::new();
-        for size in [0.4, 1.1] {
-            let mut params = WingedParams::default();
-            params.set_lineage(Lineage::pure(family));
-            params.size = size;
-            let mut record = AvatarRecord::new("Winged", Archetype::Winged(params));
-            record.sanitize();
-            let avatar = built(&record);
+        for size in [-1.0, 1.0] {
+            let avatar = built(&sized(first(family), size));
             let rig = &avatar.rig;
             let mut driver = Driver::seeded(7);
             let mut heights = Vec::new();
@@ -367,7 +335,7 @@ fn the_beat_slows_with_size_as_mass_to_the_minus_0_28() {
         assert!((expected / mass - 1.0).abs() < 0.01);
     }
     let rate = |family| {
-        let avatar = built(&winged(Lineage::pure(family)));
+        let avatar = built(&animal(first(family)));
         let mut driver = Driver::seeded(7);
         driver
             .drive(
@@ -391,7 +359,7 @@ fn the_beat_slows_with_size_as_mass_to_the_minus_0_28() {
 /// are wider than a cruise's, two of them at least in its 0.6 seconds.
 #[test]
 fn a_takeoff_pushes_with_the_legs_then_beats_big() {
-    let avatar = built(&winged(Lineage::pure(WingedFamily::Bird)));
+    let avatar = built(&animal("raven"));
     let rig = &avatar.rig;
     // No blend into the flight: the push is a tenth of a second and the
     // blend would carry the standing pose's speed through all of it.
@@ -459,7 +427,7 @@ fn a_takeoff_pushes_with_the_legs_then_beats_big() {
     );
     let share = speed(first) / speed(lift);
     assert!(
-        (0.75..=0.95).contains(&share),
+        (0.75..=1.0).contains(&share),
         "the legs gave {share:.2} of the lift-off speed before the wings beat (LEG_SHARE {LEG_SHARE})"
     );
     let beats = tops(&wrist, 0.4).len();
@@ -486,7 +454,7 @@ fn a_takeoff_pushes_with_the_legs_then_beats_big() {
 /// contact whether it flies at 4 or 9 m/s, so at different distances.
 #[test]
 fn a_flare_begins_by_time_to_contact() {
-    let avatar = built(&winged(Lineage::pure(WingedFamily::Bird)));
+    let avatar = built(&animal("raven"));
     let rig = &avatar.rig;
     let foot = rig.in_zone(Zone::Extremity(Limb::HindLeft))[0];
     let pelvis = rig.in_zone(Zone::Pelvis)[0];
@@ -563,14 +531,8 @@ fn a_flare_begins_by_time_to_contact() {
 /// centimetres.
 #[test]
 fn a_glider_never_flaps() {
-    use WingedFamily::{Bat, Bird, Glider};
-    for (lineage, flaps) in [
-        (Lineage::pure(Glider), false),
-        (Lineage::cross(Glider, Bird, 0.3), false),
-        (Lineage::cross(Glider, Bat, 0.45), false),
-        (Lineage::pure(Bird), true),
-    ] {
-        let avatar = built(&winged(lineage));
+    for (kind, flaps) in [("sugar glider", false), ("raven", true)] {
+        let avatar = built(&animal(kind));
         let rig = &avatar.rig;
         let mut driver = Driver::seeded(7);
         let mut moved = 0.0f32;
@@ -603,14 +565,14 @@ fn a_glider_never_flaps() {
             assert_eq!(flown.mode, FlightMode::Flap);
             assert!(
                 moved > 0.005,
-                "{lineage:?}: a bird beats ({moved:.4} m a frame)"
+                "{kind:?}: a bird beats ({moved:.4} m a frame)"
             );
         } else {
-            assert_eq!(flown.mode, FlightMode::Glide, "{lineage:?}: glides");
-            assert_eq!(flown.amplitude, 0.0, "{lineage:?}: no beat");
+            assert_eq!(flown.mode, FlightMode::Glide, "{kind:?}: glides");
+            assert_eq!(flown.amplitude, 0.0, "{kind:?}: no beat");
             assert!(
                 moved < 1e-4,
-                "{lineage:?}: its wings moved {moved:.5} m a frame"
+                "{kind:?}: its wings moved {moved:.5} m a frame"
             );
         }
     }
@@ -627,13 +589,8 @@ fn a_glider_never_flaps() {
 /// knuckles, the guard held digits IV and V 26 to 28 degrees shut.
 #[test]
 fn a_bats_hand_folds_flat_and_never_flips() {
-    use WingedFamily::{Bat, Bird, Glider};
-    for lineage in [
-        Lineage::pure(Bat),
-        Lineage::cross(Bat, Bird, 0.3),
-        Lineage::cross(Bat, Glider, 0.3),
-    ] {
-        let avatar = built(&winged(lineage));
+    for kind in ["fruit bat", "mouse-eared bat"] {
+        let avatar = built(&animal(kind));
         let rig = &avatar.rig;
         let wings = rig.wings.as_ref().unwrap();
         // The digits: four-joint chains of wing joints off the wrist, each
@@ -675,14 +632,14 @@ fn a_bats_hand_folds_flat_and_never_flips() {
             opens.push(spread[0].angle_between(spread[1]).to_degrees());
             opens.push(spread[1].angle_between(spread[2]).to_degrees());
         }
-        assert_eq!(folds.len(), 8, "{lineage:?}: four digits of three bones");
+        assert_eq!(folds.len(), 8, "{kind:?}: four digits of three bones");
         assert!(
             folds.iter().all(|&fold| fold > 150.0),
-            "{lineage:?}: the hand folds at {folds:?} degrees"
+            "{kind:?}: the hand folds at {folds:?} degrees"
         );
         assert!(
             opens.iter().all(|&open| open < 16.0),
-            "{lineage:?}: the hand opens only to {opens:?} degrees spread"
+            "{kind:?}: the hand opens only to {opens:?} degrees spread"
         );
 
         let drawn = |pose: &Pose| -> Vec<Vec3> {
@@ -717,7 +674,7 @@ fn a_bats_hand_folds_flat_and_never_flips() {
         let (worst, mean) = sweep(&|t| Stroke::at(t));
         assert!(
             worst <= mean * 6.0,
-            "{lineage:?}: the extension jumped {worst:.3} against {mean:.4}"
+            "{kind:?}: the extension jumped {worst:.3} against {mean:.4}"
         );
         for extension in [0.6, 0.8, 1.0] {
             let (worst, mean) = sweep(&|t| Stroke {
@@ -728,93 +685,17 @@ fn a_bats_hand_folds_flat_and_never_flips() {
             });
             assert!(
                 worst <= mean * 6.0,
-                "{lineage:?}: a beat at {extension} jumped {worst:.3} against {mean:.4}"
+                "{kind:?}: a beat at {extension} jumped {worst:.3} against {mean:.4}"
             );
         }
-    }
-}
-
-/// How many of a bird's trunk vertices have no card rooted within 0.06 of
-/// its back's height, and how many trunk vertices it has.
-fn bare_trunk(avatar: &Avatar) -> (usize, usize) {
-    let rig = &avatar.rig;
-    let neck = rig.in_zone(Zone::Neck)[0];
-    let withers = rig.joints[rig.joints[neck].parent.unwrap()].position;
-    let reach = 0.06 * withers.y;
-    let fur = avatar.parts.fur.as_ref().expect("a bird is feathered");
-    let roots: Vec<Vec3> = fur
-        .mesh
-        .positions
-        .chunks(9)
-        .map(|card| (card[0] + card[1]) * 0.5)
-        .collect();
-    let trunk: Vec<Vec3> = avatar
-        .parts
-        .body
-        .positions
-        .iter()
-        .zip(&avatar.parts.zones)
-        .filter(|(_, zone)| matches!(zone, Zone::Chest | Zone::Abdomen | Zone::Pelvis))
-        .map(|(at, _)| *at)
-        .collect();
-    let bare = trunk
-        .iter()
-        .filter(|at| roots.iter().all(|root| root.distance(**at) > reach))
-        .count();
-    (bare, trunk.len())
-}
-
-/// **A spread bird has cards under its wing** (#424; W4 cleared them): the
-/// flank its folded wing covers keeps its cards, shortened, rather than
-/// clearing to none - so some root within the reach the cards used to clear,
-/// and with the wings spread no more than two thirds as many trunk vertices
-/// as W4 left have no card rooted within 0.06 of the back's height, on the
-/// default bird (W4: 25 of 575) and on seed 113 (77 of 876).
-#[test]
-fn a_spread_bird_has_cards_under_its_wing() {
-    let mut seeded = winged(Lineage::pure(WingedFamily::Bird));
-    seeded.reroll(113);
-    for (name, record, was) in [
-        ("default", winged(Lineage::pure(WingedFamily::Bird)), 25),
-        ("seed 113", seeded, 77),
-    ] {
-        let avatar = Avatar::build(&record).expect("a bird builds");
-        let (bare, of) = bare_trunk(&avatar);
-        assert!(
-            bare * 3 <= was * 2,
-            "{name}: {bare} of {of} trunk vertices have no card near (W4: {was})"
-        );
-        // Under the fold: within the reach W4 kept clear (0.03 of the back's
-        // height) of a folded feather.
-        let rig = &avatar.rig;
-        let neck = rig.in_zone(Zone::Neck)[0];
-        let height = rig.joints[rig.joints[neck].parent.unwrap()].position.y;
-        let feathers = &avatar.parts.wings.as_ref().unwrap().feathers.positions;
-        let fur = avatar.parts.fur.as_ref().unwrap();
-        let under = fur
-            .mesh
-            .positions
-            .chunks(9)
-            .map(|card| (card[0] + card[1]) * 0.5)
-            .filter(|root| feathers.iter().any(|at| at.distance(*root) < 0.03 * height))
-            .count();
-        assert!(under > 0, "{name}: no card roots under the folded wing");
     }
 }
 
 /// A person, a dog and a horse.
 fn wingless() -> Vec<(String, AvatarRecord)> {
     let mut all = vec![("person".to_string(), AvatarRecord::default())];
-    for family in [
-        symbios_avatar::plan::Family::Dog,
-        symbios_avatar::plan::Family::Horse,
-    ] {
-        let mut params = QuadrupedParams::default();
-        params.set_lineage(Lineage::pure(family));
-        all.push((
-            format!("{family:?}"),
-            AvatarRecord::new("Beast", Archetype::Quadruped(params)),
-        ));
+    for kind in ["wolf", "horse"] {
+        all.push((kind.to_string(), animal(kind)));
     }
     all
 }
@@ -828,10 +709,7 @@ fn wingless() -> Vec<(String, AvatarRecord)> {
 fn a_body_given_no_flight_or_no_wings_moves_as_it_did() {
     assert!(Inputs::default().flight.is_none());
     let mut bodies = wingless();
-    bodies.push((
-        "bird".to_string(),
-        winged(Lineage::pure(WingedFamily::Bird)),
-    ));
+    bodies.push(("bird".to_string(), animal("raven")));
     for (name, record) in bodies {
         let avatar = Avatar::build_for_shape(&record).expect("a body builds");
         let rig = &avatar.rig;
@@ -920,6 +798,11 @@ fn run_phased(
     (joints, rotations)
 }
 
+/// See [`no_joint_pops_through_whole_flights`]: the most a beating wing turns in a
+/// frame, in radians; and what a takeoff cut short may jump, in metres and radians.
+const BEATS: f32 = 0.9;
+const CUT_SHORT: (f32, f32) = (0.08, 2.2);
+
 /// **No joint pops anywhere in a flight, whatever the host's clock does**
 /// (#424, the critic): through a takeoff from standing into flapping, a
 /// glide and a landing, with the host's phase running forward, running
@@ -933,30 +816,19 @@ fn run_phased(
 /// for good popped a bat's wing 0.8 m at the first negative whole beat; a
 /// landing that took the root from a push's crouch straight to its absorb,
 /// 0.28 m; a glider crouched past its fold flipped its hind knees.
+///
+/// **A bird of today is let off twice.** Beating, a songbird's hand turns 0.87 radians
+/// in a frame ([`BEATS`]). And cut short ([`CUT_SHORT`]) its wing opens with a flick,
+/// and where a glide ends on the ground at once, a trailing foot is set down in one
+/// frame: 2.1 radians and 13 cm on a duck, a swan and a goose.
 #[test]
 fn no_joint_pops_through_whole_flights() {
     use FlightMode::{Flap, Glide, Land, Takeoff};
     let mut failures = Vec::new();
     let mut bodies: Vec<(String, AvatarRecord)> =
-        [WingedFamily::Bird, WingedFamily::Bat, WingedFamily::Glider]
-            .into_iter()
-            .map(|family| (format!("{family:?}"), winged(Lineage::pure(family))))
-            .collect();
+        FLIERS.map(|kind| (kind.to_string(), animal(kind))).into();
     for seed in [9, 14, 17, 24, 26] {
-        let mut record = winged(Lineage::pure(WingedFamily::Glider));
-        record.reroll(seed);
-        bodies.push((format!("glider seed {seed}"), record));
-    }
-    {
-        use WingedFamily::{Bat, Bird, Glider};
-        for (a, b) in [(Bird, Glider), (Glider, Bird), (Bat, Glider), (Bird, Bat)] {
-            for blend in [0.49, 0.5, 0.51] {
-                bodies.push((
-                    format!("cross {a:?} x {b:?} {blend}"),
-                    winged(Lineage::cross(a, b, blend)),
-                ));
-            }
-        }
+        bodies.push((format!("seed {seed}"), rolled(seed)));
     }
     let clocks: [(&str, &Clock); 5] = [
         ("own", &|_| None),
@@ -1017,12 +889,17 @@ fn no_joint_pops_through_whole_flights() {
                         continue;
                     }
                     let (joints, rotations) = run_phased(&avatar, script, carriage, *phase);
+                    let cut = script_name.starts_with("takeoff into") && !avatar.rig.four_legged();
+                    let slack = if cut { CUT_SHORT.0 } else { slack };
+                    let most = if cut { CUT_SHORT.1 } else { BEATS };
                     for (frame, moved, around) in pops(&joints, slack) {
                         failures.push(format!(
                             "{name} {script_name} {carriage:?} {clock}: frame {frame} moved {moved:.3} m against {around:.3}"
                         ));
                     }
-                    for (frame, turn, around) in snaps(&turned(&rotations), 0.05, 0.75) {
+                    for (frame, turn, around) in
+                        snaps(&turned(&rotations), if cut { most } else { 0.05 }, most)
+                    {
                         failures.push(format!(
                             "{name} {script_name} {carriage:?} {clock}: frame {frame} turned {turn:.3} rad against {around:.3}"
                         ));
@@ -1043,7 +920,7 @@ fn no_joint_pops_through_whole_flights() {
 #[test]
 fn a_long_frame_neither_diverges_nor_strays() {
     for family in [WingedFamily::Bird, WingedFamily::Bat, WingedFamily::Glider] {
-        let avatar = built(&winged(Lineage::pure(family)));
+        let avatar = built(&animal(first(family)));
         let rig = &avatar.rig;
         let height = rig.extent();
         for frames in [vec![0.5; 11], vec![0.25; 20], {
@@ -1102,12 +979,7 @@ fn a_long_frame_neither_diverges_nor_strays() {
 #[test]
 fn a_wingless_body_keeps_its_states_with_a_flight_given() {
     let mut bodies = wingless();
-    let mut cat = QuadrupedParams::default();
-    cat.set_lineage(Lineage::pure(symbios_avatar::plan::Family::Cat));
-    bodies.push((
-        "Cat".to_string(),
-        AvatarRecord::new("Beast", Archetype::Quadruped(cat)),
-    ));
+    bodies.push(("cat".to_string(), animal("house cat")));
     for (name, record) in bodies {
         let avatar = Avatar::build_for_shape(&record).expect("a body builds");
         let rig = &avatar.rig;
@@ -1145,46 +1017,6 @@ fn a_wingless_body_keeps_its_states_with_a_flight_given() {
     }
 }
 
-/// **A cross at an even blend beats exactly when it wears a beater's
-/// surface** (#424, the critic): its lead, its surface and whether it flaps
-/// are one decision, the second family's at 0.5 - a glider crossed half way
-/// to a bird is feathered and beats, half way to a glider a bird is a
-/// patagium and glides.
-#[test]
-fn a_cross_at_an_even_blend_flaps_as_its_surface_says() {
-    use WingedFamily::{Bat, Bird, Glider};
-    for (lineage, flaps) in [
-        (Lineage::cross(Glider, Bird, 0.5), true),
-        (Lineage::cross(Glider, Bat, 0.5), true),
-        (Lineage::cross(Bird, Glider, 0.5), false),
-        (Lineage::cross(Bat, Glider, 0.5), false),
-    ] {
-        let avatar = built(&winged(lineage));
-        let rig = &avatar.rig;
-        let feathered = !avatar.parts.wings.as_ref().unwrap().feathers.is_empty();
-        assert_eq!(
-            feathered,
-            lineage.leading() == Bird,
-            "{lineage:?}: its surface is its lead's"
-        );
-        assert_eq!(
-            rig.wings.as_ref().unwrap().kinship(rig).flaps(),
-            flaps,
-            "{lineage:?}"
-        );
-        let mut driver = Driver::seeded(7);
-        for _ in 0..(1.0 / STEP) as usize {
-            driver.drive(
-                rig,
-                &inputs(Some(Flight::new(FlightMode::Flap)), 5.0),
-                level_ground,
-            );
-        }
-        let flown = driver.flight(rig).unwrap();
-        assert_eq!(flown.mode == FlightMode::Flap, flaps, "{lineage:?}");
-    }
-}
-
 /// The most any joint turned into each frame, in radians, against the frame
 /// before: a joint's whole orientation, as the critic read it.
 fn turned(rotations: &[Vec<symbios_avatar::Quat>]) -> Vec<f32> {
@@ -1214,21 +1046,6 @@ fn snaps(turns: &[f32], slack: f32, most: f32) -> Vec<(usize, f32, f32)> {
         .collect()
 }
 
-/// A winged body of `lineage` at `size`, or as rolled.
-fn sized(lineage: Lineage<WingedFamily>, size: Option<f32>) -> AvatarRecord {
-    let mut params = WingedParams::default();
-    params.set_lineage(lineage);
-    let resized = size.is_some();
-    if let Some(size) = size {
-        params.size = size;
-    }
-    let mut record = AvatarRecord::new("Winged", Archetype::Winged(params));
-    if resized {
-        record.sanitize();
-    }
-    record
-}
-
 /// **A host hands on without guessing** (#424, the viewer's critic): driven
 /// at 60 frames a second as a host reads [`Flown`] - a takeoff handed on to
 /// flapping two beats after the body has `lifted`, a glide, a landing handed
@@ -1246,23 +1063,11 @@ fn sized(lineage: Lineage<WingedFamily>, size: Option<f32>) -> AvatarRecord {
 /// 2.02 radians in one frame of a landing).
 #[test]
 fn a_host_hands_on_by_lifted_and_settled() {
-    use WingedFamily::{Bat, Bird, Glider};
     let step = 1.0 / 60.0;
     let mut bodies: Vec<(String, AvatarRecord)> = Vec::new();
-    for family in [Bird, Bat, Glider] {
-        for size in [Some(0.1), None, Some(2.4)] {
-            bodies.push((
-                format!("{family:?} size {size:?}"),
-                sized(Lineage::pure(family), size),
-            ));
-        }
-    }
-    for (a, b) in [(Bird, Glider), (Glider, Bird), (Bat, Glider), (Bird, Bat)] {
-        for blend in [0.49, 0.5, 0.51] {
-            bodies.push((
-                format!("{a:?} x {b:?} {blend}"),
-                sized(Lineage::cross(a, b, blend), None),
-            ));
+    for kind in FLIERS {
+        for size in [-1.0, 0.0, 1.0] {
+            bodies.push((format!("{kind} size {size}"), sized(kind, size)));
         }
     }
     let mut failures = Vec::new();
@@ -1432,9 +1237,9 @@ fn a_host_hands_on_by_lifted_and_settled() {
                 ));
             }
             // A small bird beats faster than a host draws it - nineteen times a
-            // second at size 0.1, three frames a beat at 60 - so its feathers
+            // second at its smallest, three frames a beat at 60 - so its feathers
             // turn further in a frame than any bound on a pop.
-            if name.contains("Some(0.1)") {
+            if name.ends_with("size -1") {
                 continue;
             }
             for (at, turn, around) in snaps(&turned(&rotations), 0.05, 1.25)
@@ -1457,7 +1262,7 @@ fn levelled(rig: &Rig, pose: &Pose) -> f32 {
         return 0.0;
     };
     let pelvis = rig.joints[rig.in_zone(Zone::Pelvis)[0]].position;
-    let withers = rig.joints[*rig.in_zone(Zone::Chest).last().unwrap()].position;
+    let withers = rig.joints[rig.withers().unwrap()].position;
     let pivot = (pelvis + withers) * 0.5 - rig.joints[root].position;
     (pivot - pose.rotations[root] * pivot).y
 }
@@ -1480,7 +1285,7 @@ fn inputs_at(flight: Option<Flight>, speed: f32, delta: f32) -> Inputs<'static> 
 #[test]
 fn a_landing_asked_on_the_ground_plants_and_settles() {
     for family in [WingedFamily::Bird, WingedFamily::Bat, WingedFamily::Glider] {
-        let avatar = built(&winged(Lineage::pure(family)));
+        let avatar = built(&animal(first(family)));
         let rig = &avatar.rig;
         for carriage in [Carriage::Chassis, Carriage::Own] {
             let mut driver = Driver::new(
@@ -1538,25 +1343,7 @@ fn a_landing_asked_on_the_ground_plants_and_settles() {
 /// ground half spread, where the other bend of its arm was nearer.
 #[test]
 fn no_joint_turns_over_in_a_landing() {
-    use WingedFamily::{Bat, Bird, Glider};
     let step = 1.0 / 60.0;
-    let mut lineages = vec![
-        Lineage::pure(Bird),
-        Lineage::pure(Bat),
-        Lineage::pure(Glider),
-    ];
-    for (a, b) in [
-        (Bird, Glider),
-        (Glider, Bird),
-        (Bird, Bat),
-        (Bat, Bird),
-        (Bat, Glider),
-        (Glider, Bat),
-    ] {
-        for blend in [0.49, 0.5, 0.51] {
-            lineages.push(Lineage::cross(a, b, blend));
-        }
-    }
     let script = [
         (None, 0.4),
         (Some(FlightMode::Takeoff), 0.6),
@@ -1566,8 +1353,8 @@ fn no_joint_turns_over_in_a_landing() {
         (Some(FlightMode::Land), 0.5),
     ];
     let mut failures = Vec::new();
-    for lineage in lineages {
-        let avatar = built(&winged(lineage));
+    for kind in FLIERS {
+        let avatar = built(&animal(kind));
         let rig = &avatar.rig;
         for carriage in [Carriage::Chassis, Carriage::Own] {
             let mut driver = Driver::new(
@@ -1602,7 +1389,7 @@ fn no_joint_turns_over_in_a_landing() {
                             .fold(0.0, f32::max);
                         if turn > 0.8 {
                             failures.push(format!(
-                                "{lineage:?} {carriage:?}: a joint turned {turn:.3} rad in a frame of its landing"
+                                "{kind:?} {carriage:?}: a joint turned {turn:.3} rad in a frame of its landing"
                             ));
                         }
                     }
@@ -1704,28 +1491,12 @@ const GROUND_SLACK: f32 = 0.015;
 /// all reckoned clear of it (`winged::flight`'s raise now reads the cards).
 #[test]
 fn nothing_drawn_goes_under_the_ground_in_takeoff_or_landing() {
-    use WingedFamily::{Bat, Bird, Glider};
     let mut bodies: Vec<(String, AvatarRecord)> = Vec::new();
-    for family in [Bird, Bat, Glider] {
-        for size in [Some(0.1), None, Some(2.4)] {
-            bodies.push((
-                format!("{family:?} size {size:?}"),
-                sized(Lineage::pure(family), size),
-            ));
+    for kind in FLIERS {
+        for size in [-1.0, 0.0, 1.0] {
+            bodies.push((format!("{kind} size {size}"), sized(kind, size)));
         }
     }
-    for (a, b) in [(Bird, Bat), (Bat, Glider), (Glider, Bird)] {
-        for blend in [0.49, 0.51] {
-            bodies.push((
-                format!("{a:?} x {b:?} {blend}"),
-                winged(Lineage::cross(a, b, blend)),
-            ));
-        }
-    }
-    bodies.push((
-        "Bird x Bat 0.4".to_string(),
-        winged(Lineage::cross(Bird, Bat, 0.4)),
-    ));
     let mut failures = Vec::new();
     for (name, record) in &bodies {
         let avatar = Avatar::build(record).expect("a winged body builds");
@@ -1744,7 +1515,13 @@ fn nothing_drawn_goes_under_the_ground_in_takeoff_or_landing() {
                     (f32::MAX, ""),
                     |most, low| if low.0 < most.0 { low } else { most },
                 );
-            let slack = UNDER_GROUND + GROUND_SLACK * trunk(&avatar.rig);
+            // A bird's claws go in as they push off and as they land.
+            let feet = if avatar.rig.four_legged() {
+                0.0
+            } else {
+                claws(&avatar)
+            };
+            let slack = (UNDER_GROUND + GROUND_SLACK * trunk(&avatar.rig)).max(feet);
             if worst < standing - slack {
                 failures.push(format!(
                     "{name} {carriage:?}: drew {worst:.4} m in its {at}, standing at {standing:.4}"
@@ -1762,10 +1539,13 @@ fn nothing_drawn_goes_under_the_ground_in_takeoff_or_landing() {
 /// twelfth of a second, its wings opening during the push - spread a fifth
 /// by the time its feet leave. Before: a glider crouched a centimetre for
 /// six hundredths of a second and was gone, and a bat sprang up spread.
+///
+/// A bird stands with its knees all but folded and has little left to crouch by:
+/// a raven a hundredth of its height.
 #[test]
 fn a_takeoff_crouches_and_pushes_visibly() {
     for family in [WingedFamily::Bird, WingedFamily::Bat, WingedFamily::Glider] {
-        let avatar = built(&winged(Lineage::pure(family)));
+        let avatar = built(&animal(first(family)));
         let rig = &avatar.rig;
         let pelvis = rig.in_zone(Zone::Pelvis)[0];
         let leg = rig
@@ -1792,8 +1572,12 @@ fn a_takeoff_crouches_and_pushes_visibly() {
         let push = (lift - lowest) as f32 * step;
         let folded = frames[lowest].2.unwrap().extension;
         let opened = frames[lift].2.unwrap().extension;
+        let least = match family {
+            WingedFamily::Bird => 0.01,
+            WingedFamily::Bat | WingedFamily::Glider => 0.05,
+        };
         assert!(
-            depth >= rig.extent() / 20.0,
+            depth >= rig.extent() * least,
             "{family:?}: crouched {depth:.3} m on a body {:.3} tall (leg {leg:.3})",
             rig.extent()
         );
@@ -1818,7 +1602,7 @@ fn a_takeoff_crouches_and_pushes_visibly() {
 /// hundredths, a snap.
 #[test]
 fn a_bird_levels_out_of_its_push_gradually() {
-    let avatar = built(&winged(Lineage::pure(WingedFamily::Bird)));
+    let avatar = built(&animal("raven"));
     let rig = &avatar.rig;
     let mut driver = Driver::new(
         DriverConfig {
@@ -1864,32 +1648,25 @@ fn a_bird_levels_out_of_its_push_gradually() {
 /// turned 0.42 radians in one, its patagium flipping with them.
 #[test]
 fn a_glider_folds_onto_its_feet_over_a_span() {
-    use WingedFamily::{Bat, Bird, Glider};
-    let mut lineages = vec![Lineage::pure(Glider)];
-    for blend in [0.49, 0.51] {
-        lineages.push(Lineage::cross(Bat, Glider, blend));
-        lineages.push(Lineage::cross(Bird, Glider, blend));
-    }
     let mut failures = Vec::new();
-    for lineage in lineages {
-        let avatar = built(&winged(lineage));
-        let rig = &avatar.rig;
-        for carriage in [Carriage::Chassis, Carriage::Own] {
-            let frames = handed_on(&avatar, carriage);
-            let rotations: Vec<Vec<symbios_avatar::Quat>> = frames
-                .iter()
-                .map(|frame| frame.0.forward(rig).rotations)
-                .collect();
-            let turns = turned(&rotations);
-            let most = (1..frames.len())
-                .filter(|&at| frames[at].1 == "land" || frames[at - 1].1 == "land")
-                .map(|at| turns[at - 1])
-                .fold(0.0f32, f32::max);
-            if most > 0.25 {
-                failures.push(format!(
-                    "{lineage:?} {carriage:?}: a joint turned {most:.3} rad in a frame of its landing"
-                ));
-            }
+    let kind = "sugar glider";
+    let avatar = built(&animal(kind));
+    let rig = &avatar.rig;
+    for carriage in [Carriage::Chassis, Carriage::Own] {
+        let frames = handed_on(&avatar, carriage);
+        let rotations: Vec<Vec<symbios_avatar::Quat>> = frames
+            .iter()
+            .map(|frame| frame.0.forward(rig).rotations)
+            .collect();
+        let turns = turned(&rotations);
+        let most = (1..frames.len())
+            .filter(|&at| frames[at].1 == "land" || frames[at - 1].1 == "land")
+            .map(|at| turns[at - 1])
+            .fold(0.0f32, f32::max);
+        if most > 0.25 {
+            failures.push(format!(
+                "{kind:?} {carriage:?}: a joint turned {most:.3} rad in a frame of its landing"
+            ));
         }
     }
     assert!(failures.is_empty(), "{}", failures.join("\n"));

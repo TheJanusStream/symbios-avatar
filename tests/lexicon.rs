@@ -10,7 +10,7 @@ use symbios_avatar::animal::Traits;
 use symbios_avatar::hair;
 use symbios_avatar::{
     AnimalParams, Archetype, AvatarRecord, BrowStyle, ChinStyle, FlankStyle, HumanoidParams,
-    MoustacheStyle, ProfileRecord, QuadrupedParams, ScalpStyle,
+    MoustacheStyle, ProfileRecord, ScalpStyle,
 };
 
 /// Loads one published lexicon document.
@@ -218,12 +218,6 @@ fn every_archetype_variant_is_declared_and_named_by_its_ref() {
 
     for archetype in [
         Archetype::Humanoid(HumanoidParams::default()),
-        Archetype::Quadruped(QuadrupedParams::default()),
-        Archetype::Winged(symbios_avatar::WingedParams {
-            hybrid: Some(symbios_avatar::WingedFamily::Bat),
-            blend: 0.5,
-            ..Default::default()
-        }),
         Archetype::Animal(an_animal()),
     ] {
         let json = serde_json::to_value(&archetype).expect("serialises");
@@ -249,6 +243,26 @@ fn every_archetype_variant_is_declared_and_named_by_its_ref() {
             assert!(
                 declared.contains(&field),
                 "{fragment} writes `{field}`, which its schema does not declare"
+            );
+        }
+    }
+}
+
+/// **What an older record holds stays declared**: a body on four legs and one with
+/// wings used to be written as sliders of their own, nobody writes one any more, and
+/// the ones there are on the network are read by whoever has the schema.
+#[test]
+fn what_an_older_record_holds_is_declared() {
+    let defs = lexicon("defs");
+    for own in crate::older::records() {
+        let archetype = own["record"]["archetype"].as_object().expect("a body");
+        let tag = archetype["$type"].as_str().expect("tagged with $type");
+        let (_, fragment) = tag.split_once('#').expect("a definition");
+        let declared = property_names(&defs["defs"][fragment]);
+        for field in archetype.keys().filter(|key| *key != "$type") {
+            assert!(
+                declared.contains(field),
+                "{fragment} no longer declares `{field}`"
             );
         }
     }
@@ -293,127 +307,15 @@ fn declared_axis_bounds_match_the_ranges_the_crate_enforces() {
     // The range the crate ENFORCES is the exploration envelope (#160), which
     // is what `sanitize` clamps to — the conservative `*_height_range()`
     // constants still exist but are the envelope's inputs, not its bounds.
-    for (fragment, range) in [
-        (
-            "humanoid",
-            symbios_avatar::HumanoidParams::height_envelope(),
-        ),
-        (
-            "quadruped",
-            symbios_avatar::QuadrupedParams::height_envelope(),
-        ),
-    ] {
-        let height = &defs["defs"][fragment]["properties"]["height"];
-        assert_eq!(
-            height["minimum"].as_i64(),
-            Some((range.0 * 1000.0).round() as i64),
-            "{fragment} minimum height disagrees with the crate"
-        );
-        assert_eq!(
-            height["maximum"].as_i64(),
-            Some((range.1 * 1000.0).round() as i64),
-            "{fragment} maximum height disagrees with the crate"
-        );
-    }
-    // A winged body's size (#420), a length in millimetres as a height is.
-    let size = &defs["defs"]["winged"]["properties"]["size"];
-    let range = symbios_avatar::WingedParams::size_envelope();
+    let range = symbios_avatar::HumanoidParams::height_envelope();
+    let height = &defs["defs"]["humanoid"]["properties"]["height"];
     assert_eq!(
-        (size["minimum"].as_i64(), size["maximum"].as_i64()),
+        (height["minimum"].as_i64(), height["maximum"].as_i64()),
         (
             Some((range.0 * 1000.0).round() as i64),
             Some((range.1 * 1000.0).round() as i64)
         ),
-        "winged size disagrees with the crate"
-    );
-    assert_eq!(
-        size["default"].as_i64(),
-        Some((symbios_avatar::WingedParams::default().size * 1000.0).round() as i64)
-    );
-
-    // A beast's fur's lengths (#369) and its coat's intensity (#368): the
-    // envelope over each one's own conservative range.
-    let quadruped = |fragment: &str, field: &str| -> (Option<i64>, Option<i64>) {
-        let axis = &defs["defs"][fragment]["properties"][field];
-        (axis["minimum"].as_i64(), axis["maximum"].as_i64())
-    };
-    let thousandths = |range: (f32, f32)| {
-        (
-            Some((range.0 * 1000.0).round() as i64),
-            Some((range.1 * 1000.0).round() as i64),
-        )
-    };
-    for zone in ["mane", "ruff", "tail", "feathering", "tufts"] {
-        assert_eq!(
-            quadruped("quadrupedFur", zone),
-            thousandths(symbios_avatar::plan::explore_range(0.0, (0.0, 1.0))),
-            "the declared bounds on fur's {zone} disagree with the crate"
-        );
-    }
-    // What a head wears (#402): one set of bounds, read by all its kinds.
-    for (axis, range) in [
-        ("length", symbios_avatar::plan::LENGTH_RANGE),
-        ("thickness", symbios_avatar::plan::THICKNESS_RANGE),
-        ("taper", symbios_avatar::plan::TAPER_RANGE),
-        ("curve", symbios_avatar::plan::CURVE_RANGE),
-        ("twist", symbios_avatar::plan::TWIST_RANGE),
-        ("flutes", symbios_avatar::plan::FLUTES_RANGE),
-    ] {
-        for block in ["quadrupedOrnament", "quadrupedAntlers"] {
-            assert_eq!(
-                quadruped(block, axis),
-                thousandths(range),
-                "the declared bounds on an ornament's {axis} disagree with the crate"
-            );
-        }
-    }
-    assert_eq!(
-        quadruped("quadrupedAntlers", "fork"),
-        thousandths(symbios_avatar::plan::FORK_RANGE)
-    );
-    let (fewest, most) = symbios_avatar::plan::POINTS_RANGE;
-    assert_eq!(
-        quadruped("quadrupedAntlers", "points"),
-        (Some(i64::from(fewest)), Some(i64::from(most))),
-    );
-    // A mane's stiffness is a share, with no envelope past it (#389), and its
-    // declared default is the one a record left without it reads.
-    assert_eq!(
-        quadruped("quadrupedFur", "maneStiffness"),
-        thousandths((0.0, 1.0)),
-        "the declared bounds on a mane's stiffness disagree with the crate"
-    );
-    assert_eq!(
-        defs["defs"]["quadrupedFur"]["properties"]["maneStiffness"]["default"].as_i64(),
-        Some((symbios_avatar::Fur::DEFAULT_MANE_STIFFNESS * 1000.0).round() as i64),
-        "the declared default of a mane's stiffness disagrees with the crate"
-    );
-    // A coat's picked colours (#401): one declared per channel the crate has,
-    // each three thousandths, and no others.
-    let channels = defs["defs"]["quadrupedCoatColours"]["properties"]
-        .as_object()
-        .expect("the coat's colours are declared");
-    assert_eq!(channels.len(), symbios_avatar::CoatChannel::ALL.len());
-    for channel in symbios_avatar::CoatChannel::ALL {
-        let declared = &channels[channel.name()];
-        assert_eq!(declared["type"], "array", "{channel:?}");
-        assert_eq!(
-            declared["items"]["minimum"].as_i64(),
-            Some(0),
-            "{channel:?}"
-        );
-        assert_eq!(
-            declared["items"]["maximum"].as_i64(),
-            Some(1000),
-            "{channel:?}"
-        );
-        assert_eq!(declared["minLength"].as_i64(), Some(3), "{channel:?}");
-        assert_eq!(declared["maxLength"].as_i64(), Some(3), "{channel:?}");
-    }
-    assert_eq!(
-        quadruped("quadrupedCoat", "intensity"),
-        thousandths(symbios_avatar::plan::explore_range(0.0, (-1.0, 1.0))),
-        "the declared bounds on a coat's intensity disagree with the crate"
+        "a person's declared height disagrees with the crate"
     );
 
     // The composites (#162), whose two kinds of axis are bounded two different
@@ -472,7 +374,7 @@ fn declared_defaults_match_the_values_the_crate_writes() {
     // VALUE, and the two definitions carrying the most axes were exempt from it.
     // A default that drifts is invisible to every reader who omits the field and
     // to nobody else, which is the hardest kind of schema defect to notice.
-    let cases: [(&str, Value); 15] = [
+    let cases: [(&str, Value); 12] = [
         (
             // The identity anchor of the whole composite overhaul (#161): the
             // formulas are written so that THIS description reproduces the body
@@ -497,24 +399,6 @@ fn declared_defaults_match_the_values_the_crate_writes() {
         (
             "humanoid",
             serde_json::to_value(HumanoidParams::default()).expect("serialises"),
-        ),
-        // A beast's coat (#368): every locus has a default a reader that
-        // omits it builds, and the neutral coat is a warm fawn.
-        (
-            "quadrupedCoat",
-            serde_json::to_value(symbios_avatar::Coat::default()).expect("serialises"),
-        ),
-        // A bird's plumage (#423): a little owl's, which a reader that omits
-        // it, or any of its fields, paints.
-        (
-            "wingedPlumage",
-            serde_json::to_value(symbios_avatar::Plumage::default()).expect("serialises"),
-        ),
-        // A beast's fur (#369): none anywhere, which a reader that omits it
-        // draws.
-        (
-            "quadrupedFur",
-            serde_json::to_value(symbios_avatar::Fur::default()).expect("serialises"),
         ),
         // **The hair fragments, which is nineteen definitions arriving at once**
         // (#211). Only the FLAT ones are here: a tress and the hair block itself
@@ -770,7 +654,7 @@ fn every_declared_field_is_one_the_crate_actually_writes() {
     // comparison total rather than a spot check.
     let defs = lexicon("defs");
     let animal = an_animal();
-    let cases: [(&str, Value); 32] = [
+    let cases: [(&str, Value); 23] = [
         ("animal", serde_json::to_value(&animal).expect("serialises")),
         (
             "animalCross",
@@ -803,98 +687,6 @@ fn every_declared_field_is_one_the_crate_actually_writes() {
         (
             "humanoid",
             serde_json::to_value(HumanoidParams::default()).expect("serialises"),
-        ),
-        // A horned cross, because `hybrid` is written only on a body that is
-        // one and `horn` only on a body that wears exactly a unicorn's (#367), and
-        // tusked, because `ornaments` is written only for what `horn` cannot say
-        // (#402).
-        (
-            "quadruped",
-            serde_json::to_value(QuadrupedParams {
-                hybrid: Some(symbios_avatar::Family::Cat),
-                blend: 0.5,
-                ornaments: symbios_avatar::Ornaments {
-                    horn: Some(symbios_avatar::Ornament::UNICORN),
-                    tusks: Some(symbios_avatar::OrnamentKind::Tusks.preset()),
-                    ..Default::default()
-                },
-                ..Default::default()
-            })
-            .expect("serialises"),
-        ),
-        // A cross, because `hybrid` is written only on a body that is one.
-        (
-            "winged",
-            // A crow's plumage and a stored coat (#423), because both are
-            // written only when they are not the default owl's and absent.
-            serde_json::to_value(symbios_avatar::WingedParams {
-                hybrid: Some(symbios_avatar::WingedFamily::Glider),
-                blend: 0.5,
-                plumage: symbios_avatar::Plumage::CROW,
-                coat: Some(symbios_avatar::Coat::default()),
-                ..Default::default()
-            })
-            .expect("serialises"),
-        ),
-        (
-            "wingedPlumage",
-            serde_json::to_value(symbios_avatar::Plumage::default()).expect("serialises"),
-        ),
-        // Every kind, each away from what `horn` says.
-        (
-            "quadrupedOrnaments",
-            serde_json::to_value({
-                let mut worn = symbios_avatar::Ornaments::default();
-                for kind in symbios_avatar::OrnamentKind::ALL {
-                    worn.wear(kind, true);
-                }
-                worn
-            })
-            .expect("serialises"),
-        ),
-        (
-            "quadrupedOrnament",
-            serde_json::to_value(symbios_avatar::Ornament::UNICORN).expect("serialises"),
-        ),
-        (
-            "quadrupedAntlers",
-            serde_json::to_value(symbios_avatar::Antlers::default()).expect("serialises"),
-        ),
-        (
-            "quadrupedCoat",
-            // With a colour picked, because `colours` is written only then (#401).
-            serde_json::to_value(symbios_avatar::Coat {
-                colours: symbios_avatar::CoatColours {
-                    dark: Some([0.1, 0.2, 0.3]),
-                    ..symbios_avatar::CoatColours::default()
-                },
-                ..symbios_avatar::Coat::default()
-            })
-            .expect("serialises"),
-        ),
-        // Every one picked.
-        (
-            "quadrupedCoatColours",
-            serde_json::to_value(symbios_avatar::CoatColours {
-                dark: Some([0.1, 0.2, 0.3]),
-                light: Some([0.1, 0.2, 0.3]),
-                white: Some([0.1, 0.2, 0.3]),
-                leather: Some([0.1, 0.2, 0.3]),
-                horn: Some([0.1, 0.2, 0.3]),
-                mane: Some([0.1, 0.2, 0.3]),
-                tail: Some([0.1, 0.2, 0.3]),
-            })
-            .expect("serialises"),
-        ),
-        // Away from its default, because `maneStiffness` is written only there
-        // (#389).
-        (
-            "quadrupedFur",
-            serde_json::to_value(symbios_avatar::Fur {
-                mane_stiffness: 1.0,
-                ..symbios_avatar::Fur::default()
-            })
-            .expect("serialises"),
         ),
         // The hair fragments, nested ones included: `field_names` reads the keys
         // of whatever serialises to an object, so a tress and the hair block are
@@ -973,12 +765,9 @@ fn every_declared_field_is_one_the_crate_actually_writes() {
 
 #[test]
 fn every_stored_choice_is_declared_with_the_names_the_crate_writes() {
-    // A beast's family and parts (#366, #367) and its coat's loci (#368) go on
-    // the wire as names, and a name the lexicon does not list is a state no
-    // other reader knows to offer. Compared in full and in order: the order
-    // is the one a share code numbers them in.
-    use symbios_avatar::plan::{Agouti, Fantasy, Pattern, Pigment, White};
-    use symbios_avatar::{Family, Feet, Horn, Nose, Pupil};
+    // A species and a coat go on the wire as names, and a name the lexicon does
+    // not list is one no other reader knows to offer. Compared in full and in
+    // order: the order is the one an editor lists them in.
     fn written<T: Copy>(all: &[T], name: fn(T) -> &'static str) -> Vec<String> {
         all.iter().map(|&choice| name(choice).to_owned()).collect()
     }
@@ -1001,49 +790,6 @@ fn every_stored_choice_is_declared_with_the_names_the_crate_writes() {
             "animal",
             "coat",
             written(&symbios_avatar::animal::coats::ALL, |own| own.name),
-        ),
-        ("quadruped", "family", written(&Family::ALL, Family::name)),
-        ("quadruped", "hybrid", written(&Family::ALL, Family::name)),
-        ("quadruped", "pupil", written(&Pupil::ALL, Pupil::name)),
-        ("quadruped", "nose", written(&Nose::ALL, Nose::name)),
-        ("quadruped", "feet", written(&Feet::ALL, Feet::name)),
-        ("quadruped", "horn", written(&Horn::ALL, Horn::name)),
-        (
-            "winged",
-            "family",
-            written(
-                &symbios_avatar::WingedFamily::ALL,
-                symbios_avatar::WingedFamily::name,
-            ),
-        ),
-        (
-            "winged",
-            "hybrid",
-            written(
-                &symbios_avatar::WingedFamily::ALL,
-                symbios_avatar::WingedFamily::name,
-            ),
-        ),
-        (
-            "quadrupedCoat",
-            "pigment",
-            written(&Pigment::ALL, Pigment::name),
-        ),
-        (
-            "quadrupedCoat",
-            "agouti",
-            written(&Agouti::ALL, Agouti::name),
-        ),
-        (
-            "quadrupedCoat",
-            "pattern",
-            written(&Pattern::ALL, Pattern::name),
-        ),
-        ("quadrupedCoat", "white", written(&White::ALL, White::name)),
-        (
-            "quadrupedCoat",
-            "fantasy",
-            written(&Fantasy::ALL, Fantasy::name),
         ),
     ];
     for (fragment, field, names) in cases {

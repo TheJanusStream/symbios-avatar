@@ -59,7 +59,7 @@
 
 use glam::Vec3;
 use symbios_avatar::{
-    Archetype, Avatar, AvatarRecord, Limb, Pose, QuadrupedParams, Rig, Swim, Zone,
+    AnimalParams, Archetype, Avatar, AvatarRecord, Limb, Pose, Rig, Swim, Zone,
     anim::swim::{PRONE_AT, length_is},
 };
 
@@ -108,7 +108,7 @@ fn main() {
     // `--quadruped` measures a beast's paddle instead (#370): the same four
     // readings, with its fores as the hands.
     let archetype = if args.iter().any(|arg| arg == "--quadruped") {
-        Archetype::Quadruped(QuadrupedParams::default())
+        animal("wolf")
     } else {
         Archetype::default()
     };
@@ -411,4 +411,11 @@ fn axis_distance(posed: &[Vec3], trunk: &[usize], at: Vec3) -> f32 {
     }
     let along = (at - from).dot(axis) / axis.length_squared();
     (at - (from + axis * along.clamp(0.0, 1.0))).length()
+}
+
+/// An animal of the species `name`, as it is.
+fn animal(name: &str) -> Archetype {
+    let species = symbios_avatar::animal::species::named(name)
+        .unwrap_or_else(|| panic!("no species is called {name}"));
+    Archetype::Animal(AnimalParams::of(species))
 }

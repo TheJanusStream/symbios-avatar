@@ -15,10 +15,8 @@
 #[cfg(feature = "serde-avatar")]
 pub mod atlas_serde;
 pub mod bake;
-pub(crate) mod coat;
 pub(crate) mod shade;
 mod skin;
 
 pub use bake::{AtlasGeometry, Texel, bake};
-pub use coat::{coat_colour, coat_swatches};
 pub use skin::SkinParams;

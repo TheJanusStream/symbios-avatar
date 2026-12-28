@@ -39,7 +39,6 @@
 //! ```
 
 pub mod drape;
-pub(crate) mod junction;
 pub mod landmark;
 pub mod outline;
 pub mod skin;
@@ -284,6 +283,41 @@ pub struct Rig {
         serde(default, skip_serializing_if = "Vec::is_empty")
     )]
     pub twins: Vec<Twin>,
+    /// How the feathered wings an animal wears open as it leaves the ground
+    /// ([`crate::animal`]): written by [`Self::stir`], under what
+    /// [`Self::moving`] does. Empty on everybody else, and then left out of a
+    /// sent rig.
+    #[cfg_attr(
+        feature = "serde-avatar",
+        serde(default, skip_serializing_if = "Vec::is_empty")
+    )]
+    pub folds: Vec<crate::wing::Drive>,
+    /// How an animal with such wings carries its legs, its neck and its tail in
+    /// the air: each joint goes from wherever its gait has it to the turn named
+    /// here, over its own share of the way off the ground. Empty on everybody
+    /// else, and then left out of a sent rig.
+    #[cfg_attr(
+        feature = "serde-avatar",
+        serde(default, skip_serializing_if = "Vec::is_empty")
+    )]
+    pub tucks: Vec<crate::wing::Drive>,
+    /// What winds as it goes through the air, over what its joints do anyway: the
+    /// back and the tail of a dragon without wings. Empty on everybody else, and
+    /// then left out of a sent rig.
+    #[cfg_attr(
+        feature = "serde-avatar",
+        serde(default, skip_serializing_if = "Vec::is_empty")
+    )]
+    pub waves: Vec<Moving>,
+    /// That this body flies although its limbs are not its wings
+    /// ([`Self::wings`]): one on four legs with wings on its back, and one that
+    /// winds through the air. `None` on every other body, and then left out of a
+    /// sent rig. Ask [`Self::flier`], which knows the winged ones too.
+    #[cfg_attr(
+        feature = "serde-avatar",
+        serde(default, skip_serializing_if = "Option::is_none")
+    )]
+    pub flies: Option<crate::anim::Flies>,
     /// The cloth this body wears that hangs free, a skirt or a cloak, turned
     /// by [`Self::drape`]. Empty on everybody else, and then left out of a
     /// sent rig.
@@ -366,6 +400,14 @@ pub struct Stirring {
     /// How fully it is in the air, `0` to `1`: eased at both ends, so that
     /// neither a jump nor a landing snaps a wing.
     pub air: f32,
+    /// How near the ground is that it comes down on, `1` on it: what it had drawn
+    /// up in the air ([`Rig::tucks`]) reaches for it again. Nought on a body that
+    /// draws nothing up.
+    pub down: f32,
+    /// Where the wings of a four-legged body are in a flight its host flies: they
+    /// are posed by that, and not by [`Self::aloft`] and [`Self::air`], and the
+    /// flight carries what else would be drawn up. `None` otherwise.
+    pub strokes: Option<crate::anim::Strokes>,
 }
 
 impl Stirring {
@@ -565,6 +607,10 @@ impl Rig {
             arm_drop: plain_drop(),
             moving: Vec::new(),
             twins: Vec::new(),
+            folds: Vec::new(),
+            tucks: Vec::new(),
+            waves: Vec::new(),
+            flies: None,
             drapes: Vec::new(),
             build: None,
             way: None,
@@ -584,13 +630,62 @@ impl Rig {
                 *rotation = Quat::IDENTITY;
             }
         }
+        if let Some(strokes) = &at.strokes {
+            crate::anim::winged::borne::write(self, pose, strokes);
+            crate::anim::winged::borne::wind(self, pose, strokes);
+        } else {
+            if !self.folds.is_empty() {
+                crate::wing::write(&self.folds, pose, at.air);
+            }
+            self.tuck(pose, at.air, 1.0 - at.down);
+            for wave in &self.waves {
+                if let Some(rotation) = pose.rotations.get_mut(wave.joint) {
+                    *rotation *= Quat::IDENTITY.slerp(wave.turn(at), 1.0 - at.down);
+                }
+            }
+        }
         for moving in &self.moving {
+            if at.strokes.is_some() && moving.beat.is_some() {
+                continue;
+            }
             if let Some(rotation) = pose.rotations.get_mut(moving.joint) {
                 *rotation *= moving.turn(at);
             }
         }
         self.follow(pose);
         self.drape(pose);
+    }
+
+    /// Draws the legs up and stretches neck and tail, `air` of the way into the
+    /// air and `far` of the way from the ground ([`Self::tucks`]).
+    fn tuck(&self, pose: &mut crate::anim::Pose, air: f32, far: f32) {
+        self.tuck_those(pose, air, far, |_| true);
+    }
+
+    /// [`Self::tuck`] of the joints that are `asked` for.
+    pub(crate) fn tuck_those(
+        &self,
+        pose: &mut crate::anim::Pose,
+        air: f32,
+        far: f32,
+        asked: impl Fn(usize) -> bool,
+    ) {
+        for tuck in self.tucks.iter().filter(|own| asked(own.joint)) {
+            let share = ((air - tuck.from) / (tuck.to - tuck.from)).clamp(0.0, 1.0);
+            let share = share * share * (3.0 - 2.0 * share) * far;
+            if share <= 0.0 {
+                continue;
+            }
+            let above = self
+                .tucks
+                .iter()
+                .find(|own| Some(own.joint) == tuck.anchor)
+                .map_or(Quat::IDENTITY, |own| own.spread);
+            if let Some(rotation) = pose.rotations.get_mut(tuck.joint) {
+                let own = (above.inverse() * tuck.spread).normalize();
+                *rotation = rotation.slerp(own, share);
+            }
+        }
     }
 
     /// Has every twin ([`Self::twins`]) make the turns of the joint it goes
@@ -722,33 +817,6 @@ impl Rig {
         self.nearest_bone_where(point, |_| true)
     }
 
-    /// The `N` surfaced joints `keep` accepts whose bones lie nearest `point`,
-    /// nearest first, each with how far off it is, and any left over infinitely
-    /// far: a beast's coat blends the grain of the nearest few (#395).
-    pub(crate) fn nearest_bones_where<const N: usize>(
-        &self,
-        point: Vec3,
-        keep: impl Fn(usize) -> bool,
-    ) -> [(usize, f32); N] {
-        let mut nearest = [(0, f32::INFINITY); N];
-        for joint in self.surfaced().filter(|&joint| keep(joint)) {
-            let (start, end) = self.bone(joint);
-            let axis = end - start;
-            let along = if axis.length_squared() <= f32::EPSILON {
-                0.0
-            } else {
-                ((point - start).dot(axis) / axis.length_squared()).clamp(0.0, 1.0)
-            };
-            let distance = point.distance(start + axis * along);
-            let place = nearest.partition_point(|near| near.1 <= distance);
-            if place < N {
-                nearest.copy_within(place..N - 1, place + 1);
-                nearest[place] = (joint, distance);
-            }
-        }
-        nearest
-    }
-
     /// [`Self::nearest_bone`] among the surfaced joints `keep` accepts: a
     /// beast's coat asks for the trunk's grain at a texel a leg is nearer
     /// to (#376).
@@ -791,6 +859,34 @@ impl Rig {
             .filter(|(_, joint)| joint.zone == zone)
             .map(|(index, _)| index)
             .collect()
+    }
+
+    /// The joints of the trunk itself, from the pelvis to the withers, in hierarchy
+    /// order.
+    ///
+    /// **Not the three zones**, on a body something grows on: what hangs on a trunk
+    /// or at the foot of a neck - a wing, a hackle, a further head - has the
+    /// trunk's zone and comes after it, so the last joint of the chest's zone is a
+    /// feather. Everything that measures the trunk or asks how it stands reads this.
+    pub fn trunk(&self) -> impl DoubleEndedIterator<Item = usize> + '_ {
+        (0..self.joints.len()).filter(|&joint| self.is_trunk(joint))
+    }
+
+    /// Whether `joint` is one of [`Self::trunk`]'s.
+    #[must_use]
+    pub fn is_trunk(&self, joint: usize) -> bool {
+        let own = &self.joints[joint];
+        matches!(own.zone, Zone::Pelvis | Zone::Abdomen | Zone::Chest)
+            && own.role.deforms()
+            && !own.marker
+    }
+
+    /// The last joint of the trunk itself, where the neck begins: see
+    /// [`Self::trunk`].
+    #[must_use]
+    pub fn withers(&self) -> Option<usize> {
+        self.trunk()
+            .rfind(|&joint| self.joints[joint].zone == Zone::Chest)
     }
 
     /// The body's own tail, root to tip: its tail zone's joints but the
@@ -1122,7 +1218,7 @@ impl Rig {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::plan::{Archetype, BodyPlan, HumanoidParams, Limb, QuadrupedParams};
+    use crate::plan::{Archetype, BodyPlan, HumanoidParams, Limb};
 
     /// #419: a role a newer build added reads as a deforming joint, bare or
     /// carrying content, through both codecs a sent body crosses by.
@@ -1152,18 +1248,10 @@ mod tests {
         for seed in 0..48 {
             for archetype in [
                 Archetype::Humanoid(HumanoidParams::default()),
-                Archetype::Quadruped(QuadrupedParams::default()),
+                Archetype::Animal(crate::animal::named("wolf")),
             ] {
                 let record = crate::AvatarRecord::rolled("Legs", archetype, seed);
                 rigs.push(Rig::from_skeleton(&record.skeleton()).expect("rigs"));
-            }
-        }
-        for family in crate::Family::ALL {
-            for hybrid in std::iter::once(None).chain(crate::Family::ALL.map(Some)) {
-                let mut params = QuadrupedParams::default();
-                params.set_kind(family, hybrid, 0.5);
-                let skeleton = params.skeleton(&crate::Composites::default());
-                rigs.push(Rig::from_skeleton(&skeleton).expect("rigs"));
             }
         }
         for rig in &rigs {
@@ -1179,9 +1267,10 @@ mod tests {
     /// were declared still counts them off its rest pose.
     #[test]
     fn a_limb_that_hangs_low_is_no_leg_unless_it_is_declared() {
-        let mut rig =
-            Rig::from_skeleton(&QuadrupedParams::default().skeleton(&crate::Composites::default()))
-                .expect("rigs");
+        let mut rig = Rig::from_skeleton(
+            &crate::animal::named("wolf").skeleton(&crate::Composites::default()),
+        )
+        .expect("rigs");
         assert_eq!(rig.ground_contacts(), Limb::ALL.to_vec());
         // Every fore limb low enough to count, declared a biped's.
         rig.anatomy.legs = Some(crate::Legs::HIND);
@@ -1255,9 +1344,10 @@ mod tests {
 
         // A body that has not got the limb is asked and says so, rather than
         // answering zero — which a caller would take for a foot with no length.
-        let quadruped =
-            Rig::from_skeleton(&QuadrupedParams::default().skeleton(&crate::Composites::default()))
-                .expect("rigs");
+        let quadruped = Rig::from_skeleton(
+            &crate::animal::named("wolf").skeleton(&crate::Composites::default()),
+        )
+        .expect("rigs");
         assert!(
             quadruped
                 .extremity_extent(Limb::HindRight, Vec3::Z)
@@ -1328,7 +1418,7 @@ mod tests {
     fn a_body_roots_at_its_pelvis() {
         for archetype in [
             Archetype::Humanoid(HumanoidParams::default()),
-            Archetype::Quadruped(QuadrupedParams::default()),
+            Archetype::Animal(crate::animal::named("wolf")),
         ] {
             let rig = Rig::from_skeleton(&archetype.skeleton(&crate::Composites::default()))
                 .expect("rigs");
@@ -1343,7 +1433,7 @@ mod tests {
 
     #[test]
     fn every_node_becomes_exactly_one_joint() {
-        let skeleton = QuadrupedParams::default().skeleton(&crate::Composites::default());
+        let skeleton = crate::animal::named("wolf").skeleton(&crate::Composites::default());
         let rig = Rig::rooted_at(&skeleton, 0).expect("rigs");
         assert_eq!(rig.len(), skeleton.nodes.len());
 
@@ -1521,8 +1611,8 @@ mod tests {
     fn a_limbs_chain_is_the_last_three_of_its_bones() {
         let bodies = [
             Archetype::Humanoid(HumanoidParams::default()),
-            Archetype::Quadruped(QuadrupedParams::default()),
-            Archetype::Winged(crate::plan::WingedParams::default()),
+            Archetype::Animal(crate::animal::named("wolf")),
+            Archetype::Animal(crate::animal::named("raven")),
         ];
         for body in bodies {
             let rig =
@@ -1547,9 +1637,10 @@ mod tests {
 
     #[test]
     fn a_quadruped_stands_on_four_feet() {
-        let rig =
-            Rig::from_skeleton(&QuadrupedParams::default().skeleton(&crate::Composites::default()))
-                .expect("rigs");
+        let rig = Rig::from_skeleton(
+            &crate::animal::named("wolf").skeleton(&crate::Composites::default()),
+        )
+        .expect("rigs");
         assert_eq!(rig.ground_contacts().len(), 4);
         // A pad and toes a foot since #366, and a tail of five nodes.
         let feet = rig.query(|zone| matches!(zone, Zone::Extremity(_)));

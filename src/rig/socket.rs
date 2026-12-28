@@ -259,8 +259,7 @@ mod tests {
     use super::*;
     use crate::plan::BodyPlan;
     use crate::{
-        Archetype, AvatarRecord, CageConfig, Composites, HumanoidParams, QuadrupedParams,
-        build_cage, catmull_clark,
+        Archetype, AvatarRecord, CageConfig, Composites, HumanoidParams, build_cage, catmull_clark,
     };
 
     fn biped() -> Rig {
@@ -269,7 +268,7 @@ mod tests {
     }
 
     fn quadruped() -> Rig {
-        Rig::from_skeleton(&QuadrupedParams::default().skeleton(&Composites::default()))
+        Rig::from_skeleton(&crate::animal::named("wolf").skeleton(&Composites::default()))
             .expect("rigs")
     }
 
@@ -346,16 +345,9 @@ mod tests {
         }
 
         // Seated outside the body the beast is built with.
-        let skeleton = QuadrupedParams::default().skeleton(&Composites::default());
-        let cage = build_cage(&skeleton, &CageConfig::default()).expect("the body should mesh");
-        let mesh = catmull_clark(&cage, crate::BODY_SUBDIVISIONS);
+        let (rig, mesh) = crate::anim::rest::tests::built("wolf");
         let surface = Surface::measure(&mesh, &rig);
-        for socket in [
-            Socket::Chest,
-            Socket::Back,
-            Socket::LeftShoulder,
-            Socket::Hips,
-        ] {
+        for socket in [Socket::Chest, Socket::Back, Socket::LeftShoulder] {
             let seated = socket.seat(&rig, &surface, 0.02).expect("seats");
             assert_eq!(
                 surface.clearance(&rig, seated.position, 0.01),

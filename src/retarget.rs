@@ -399,8 +399,8 @@ impl Correspondence {
         // the reference has no counterpart for: an ankle's direction runs to the
         // ball whether or not a node sits in between.
         let mut children: Vec<Vec<usize>> = vec![Vec::new(); rig.len()];
-        for joint in 0..rig.len() {
-            if let Some(parent) = rig.joints[joint].parent {
+        for (joint, own) in rig.joints.iter().enumerate() {
+            if let Some(parent) = own.parent {
                 children[parent].push(joint);
             }
         }

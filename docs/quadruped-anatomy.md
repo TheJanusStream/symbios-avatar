@@ -1,5 +1,10 @@
 # Quadruped anatomy: what the beast is built to, and where it departs
 
+> **Of the bodies before the species.** What this file measures was built from a graph of joints
+> and is gone: an animal is a species' page now (`src/animal/`). It is kept for its numbers and
+> their sources, which the gaits, the rests and the pages still go by. The tools it names for
+> measuring a body, `quadprobe` and the renderer's `--kin`, are gone too.
+
 The quadruped's body (#372's R1 and R2, issues #374 and #375) is built to
 measured animals. This file holds the targets, family by family, with the
 dossier rows they come from; the owner's decisions that shape them; what the

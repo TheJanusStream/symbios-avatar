@@ -47,8 +47,7 @@
 
 use glam::Vec3;
 use symbios_avatar::{
-    Archetype, Avatar, AvatarRecord, ClipLibrary, Idle, IdleConfig, Limb, Pose, QuadrupedParams,
-    Zone,
+    AnimalParams, Archetype, Avatar, AvatarRecord, ClipLibrary, Idle, IdleConfig, Limb, Pose, Zone,
 };
 
 /// Where the shipped reference clips live.
@@ -114,7 +113,7 @@ fn main() {
 
     // `--quadruped` measures a beast's idle instead (#370), all four feet.
     let archetype = if args.iter().any(|arg| arg == "--quadruped") {
-        Archetype::Quadruped(QuadrupedParams::default())
+        animal("wolf")
     } else {
         Archetype::default()
     };
@@ -620,4 +619,11 @@ fn recurrence(kept: &[(f32, Vec<Vec3>)], lag: f32) -> (f32, f32) {
     } else {
         (closest, apart)
     }
+}
+
+/// An animal of the species `name`, as it is.
+fn animal(name: &str) -> Archetype {
+    let species = symbios_avatar::animal::species::named(name)
+        .unwrap_or_else(|| panic!("no species is called {name}"));
+    Archetype::Animal(AnimalParams::of(species))
 }

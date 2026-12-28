@@ -405,14 +405,13 @@ mod stray_tests;
 mod tests {
     use super::*;
     use crate::cage::CageConfig;
-    use crate::plan::{BodyPlan, QuadrupedParams};
     use crate::rig::{Rig, SkinConfig, skin};
     use crate::uv::{UvConfig, unwrap};
     use crate::{BODY_SUBDIVISIONS, build_body};
 
-    /// A beast's body, unwrapped and baked at this size.
+    /// A person's body, unwrapped and baked at this size.
     fn baked(size: u32) -> (PolyMesh, UvUnwrap, AtlasGeometry) {
-        let skeleton = QuadrupedParams::default().skeleton(&crate::Composites::default());
+        let skeleton = crate::Archetype::default().skeleton(&crate::Composites::default());
         let mesh =
             build_body(&skeleton, &CageConfig::default(), BODY_SUBDIVISIONS).expect("builds");
         let rig = Rig::from_skeleton(&skeleton).expect("rigs");

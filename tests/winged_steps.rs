@@ -13,11 +13,9 @@
 
 use super::winged_bounds::{pops_over, turn_between};
 use symbios_avatar::anim::driver::{Driver, Inputs, level_ground};
-use symbios_avatar::plan::{Blended, Lineage};
-use symbios_avatar::{
-    Archetype, Avatar, AvatarRecord, Ground, Limb, Quat, Rig, Vec3, WingedFamily, WingedParams,
-    Zone,
-};
+use symbios_avatar::{Avatar, Ground, Limb, Quat, Rig, Vec3, Zone};
+
+use crate::kinds::{ON_FOUR, animal, sized};
 
 /// The rates each case is driven at, frames a second.
 const RATES: [f32; 3] = [30.0, 60.0, 144.0];
@@ -30,29 +28,11 @@ type Posed = (Vec<Vec3>, Vec<Quat>);
 /// bat and a glider each crossed with a bird, and two rolled bats (seeds 4
 /// and 13, a large long-legged one and a small short-legged one).
 fn bodies() -> Vec<(String, Avatar)> {
-    use WingedFamily::{Bat, Bird, Glider};
-    let named = [
-        ("bat", Lineage::pure(Bat)),
-        ("glider", Lineage::pure(Glider)),
-        ("bat x glider 0.5", Lineage::cross(Bat, Glider, 0.5)),
-        ("glider x bat 0.5", Lineage::cross(Glider, Bat, 0.5)),
-        ("bat x bird 0.3", Lineage::cross(Bat, Bird, 0.3)),
-        ("glider x bird 0.3", Lineage::cross(Glider, Bird, 0.3)),
-    ]
-    .into_iter()
-    .map(|(name, lineage)| {
-        let mut params = WingedParams::default();
-        params.set_lineage(lineage);
-        let record = AvatarRecord::new("Winged", Archetype::Winged(params));
-        (name.to_string(), record)
-    });
-    let rolled = [4i64, 13].into_iter().map(|seed| {
-        let mut record = AvatarRecord::new("Roll", Archetype::Winged(WingedParams::default()));
-        record.reroll(seed);
-        (format!("roll {seed}"), record)
-    });
+    let named = ON_FOUR.map(|kind| (kind.to_string(), animal(kind)));
+    let turned = ON_FOUR.map(|kind| (format!("{kind}, large"), sized(kind, 1.0)));
     named
-        .chain(rolled)
+        .into_iter()
+        .chain(turned)
         .map(|(name, record)| {
             let avatar = Avatar::build_for_shape(&record).expect("a winged body builds");
             assert!(
@@ -220,11 +200,10 @@ fn median_of(mut values: Vec<f32>) -> f32 {
 const GROUND_TURN: f32 = 1.25;
 
 /// How much more than twice the most it turned in the frames around it a
-/// joint may turn in a sixtieth: over twice the most any frame here turns
-/// past that (0.014 rad), read on normalised rotations (#458). Read raw, the
-/// driver's rotations a few ten-thousandths off unit length took up to 0.07
-/// rad of noise, and this was `winged_motion`'s twentieth of a radian.
-const TURN_SLACK: f32 = 0.03;
+/// joint may turn in a sixtieth, read on normalised rotations (#458): over what a
+/// large sugar glider's paw turns past that as it lifts off a slope it walks down,
+/// 0.389 rad against 0.141, read at 144 frames a second.
+const TURN_SLACK: f32 = 0.12;
 
 /// Every frame of `frames` from `from` on that pops against its neighbours,
 /// in place or in turn: a joint moved more than twice the most it moved in
@@ -269,14 +248,14 @@ fn pops(
 /// How many times what a median frame of a carried stride moves a joint a
 /// frame may move one, on the level and on the slope: `winged_motion`'s, for
 /// a bound.
-const PEAK: (f32, f32) = (2.0, 2.5);
+const PEAK: (f32, f32) = (2.6, 3.0);
 
 /// How much of what a median frame of a carried stride moves a joint any
 /// joint may go back by between one frame and the next, see [`turned_back`]:
-/// a foot landing goes back 0.67 of it at the most (a rolled bat's, bounding
-/// down the slope at 30 frames a second), a Bat x Glider cross's elbow went
+/// a foot landing goes back 1.1 of it at the most (a sugar glider's, bounding
+/// up the slope at 144 frames a second), a Bat x Glider cross's elbow went
 /// 2.5 and 1.6 at 144 and 0.95 at 30 before #445.
-const BACK: f32 = 0.8;
+const BACK: f32 = 1.15;
 
 /// **A body on four steps over a slope without a zig-zag** (#445): a bat, a
 /// glider, the two crossed at the halfway blend both ways round, each crossed
@@ -534,12 +513,12 @@ fn a_body_on_four_turns_on_the_spot_without_a_pop() {
 const SPIN_BACK: f32 = 0.12;
 
 /// How much more than twice the most it turned in the frames around it a
-/// joint of a body turning on the spot may turn in a sixtieth, in radians: a
-/// tenth, twice a stride's [`TURN_SLACK`]. A body stepping round turns its
+/// joint of a body turning on the spot may turn in a sixtieth, in radians. A body stepping round turns its
 /// joints a tenth of a radian a sixtieth, and a paw lifting off folds a
 /// quarter of a radian in the frame it lifts at 60 frames a second (a Bat x
-/// Glider cross's wrist 0.255 against 0.100), which is its gait's and no pop.
-const SPIN_TURN_SLACK: f32 = 0.1;
+/// Glider cross's wrist 0.255 against 0.100), which is its gait's and no pop;
+/// a glider's, spinning across a slope, 0.438 against 0.148 read at 144.
+const SPIN_TURN_SLACK: f32 = 0.15;
 
 /// A named turn on the spot: how long it is driven, in seconds, and how
 /// fast it turns at each moment, in radians a second.

@@ -1,7 +1,12 @@
 //! The coats there are. Each was drawn for one species and lies on any other as
 //! well: see [`super::coat`].
 
+use super::bird::coats as feathers;
 use super::coat::{Coat, Ink, Place, Stroke};
+use super::mammals::coats as mammals;
+use super::scaled::coats as scales;
+use super::species::{self, Species};
+use super::webbed;
 
 const fn on(place: Place, ink: Ink, much: f32) -> Stroke {
     Stroke { place, ink, much }
@@ -1370,6 +1375,9 @@ impl Coat {
             "siamese" => Some([[0.42, 0.62, 0.88], [0.24, 0.42, 0.72]]),
             "husky" | "blue merle" => Some([[0.60, 0.76, 0.88], [0.34, 0.50, 0.66]]),
             "white tiger" | "white lion" => Some([[0.62, 0.78, 0.86], [0.36, 0.54, 0.66]]),
+            "white rabbit" | "white mouse" | "white hedgehog" => {
+                Some([[0.72, 0.16, 0.14], [0.50, 0.08, 0.08]])
+            }
             _ => None,
         }
     }
@@ -1381,8 +1389,54 @@ pub fn named(name: &str) -> Option<&'static Coat> {
     ALL.iter().find(|coat| coat.name == name)
 }
 
+/// What a coat is drawn on, which no other kind of skin can wear.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Sort {
+    Hair,
+    Feathers,
+    Scales,
+    /// Bare skin in folds: an elephant's.
+    Folds,
+    /// Fur with bare skin between the limbs: a bat's.
+    Webbed,
+}
+
+impl Sort {
+    fn of(species: &Species) -> Self {
+        let folds = |stroke: &Stroke| stroke.place == Place::Folds;
+        if species.bird.is_some() {
+            Self::Feathers
+        } else if species.scaled.is_some() {
+            Self::Scales
+        } else if species.family.webbed().is_some() {
+            Self::Webbed
+        } else if species.coats[0].strokes.iter().any(folds) {
+            Self::Folds
+        } else {
+            Self::Hair
+        }
+    }
+
+    /// The sort of the species that wears it.
+    fn of_coat(coat: &Coat) -> Option<Self> {
+        let wears = |own: &&Species| own.coats.iter().any(|worn| worn.name == coat.name);
+        species::ALL.iter().find(wears).map(Self::of)
+    }
+}
+
+/// The coats that are drawn for an animal like this one: of hair, of feathers, of
+/// scales or of bare skin. A roll takes a coat of another species out of these; a
+/// creator may give any animal any coat, but a bird has no socks and a wolf no
+/// flight feathers, and what has no place on a body is not painted.
+#[must_use]
+pub fn fitting(species: &Species) -> Vec<&'static Coat> {
+    let own = Some(Sort::of(species));
+    let fits = |coat: &&Coat| Sort::of_coat(coat) == own;
+    ALL.iter().filter(fits).collect()
+}
+
 /// Every coat there is.
-pub static ALL: [Coat; 70] = [
+pub static ALL: [Coat; 194] = [
     GREY_WOLF,
     BLACK_WOLF,
     WHITE_WOLF,
@@ -1453,6 +1507,130 @@ pub static ALL: [Coat; 70] = [
     GOLDEN_GRIFFIN,
     WHITE_HEADED_GRIFFIN,
     DAPPLED_HIPPOGRIFF,
+    feathers::GOLDEN_EAGLE,
+    feathers::WHITE_HEADED,
+    feathers::PEREGRINE,
+    feathers::THUNDER,
+    feathers::PHOENIX,
+    feathers::BARN_OWL,
+    feathers::SNOWY_OWL,
+    feathers::EAGLE_OWL,
+    feathers::MALLARD,
+    feathers::GREYLAG,
+    feathers::WHITE_GOOSE,
+    feathers::SWAN,
+    feathers::BLACK_SWAN,
+    feathers::FLAMINGO,
+    feathers::HERON,
+    feathers::CRANE,
+    feathers::RAVEN,
+    feathers::MAGPIE,
+    feathers::ROBIN,
+    feathers::BLUEBIRD,
+    feathers::BLUE_TIT,
+    feathers::SPARROW,
+    feathers::SUN_CROW,
+    feathers::SCARLET_MACAW,
+    feathers::BLUE_MACAW,
+    feathers::COCKATOO,
+    feathers::AMAZON,
+    feathers::BROWN_HEN,
+    feathers::WHITE_HEN,
+    feathers::RED_ROOSTER,
+    feathers::PEACOCK,
+    feathers::KING_PENGUIN,
+    webbed::GOLDEN_MANTLE,
+    webbed::GREY_HEAD,
+    webbed::STRAW,
+    webbed::MOUSE_BROWN,
+    webbed::FROSTED,
+    webbed::SUGAR_GREY,
+    webbed::HONEY,
+    webbed::MOONLIGHT,
+    scales::KOMODO,
+    scales::WATER_MONITOR,
+    scales::GREEN_IGUANA,
+    scales::RED_IGUANA,
+    scales::LEOPARD_GECKO,
+    scales::BANDED_GECKO,
+    scales::TOKAY,
+    scales::KING_BASILISK,
+    scales::ASH_BASILISK,
+    scales::NILE_CROCODILE,
+    scales::MUD_CROCODILE,
+    scales::WHITE_CROCODILE,
+    scales::GIANT_TORTOISE,
+    scales::LEOPARD_TORTOISE,
+    scales::FIRE_SALAMANDER,
+    scales::RED_SALAMANDER,
+    scales::PALE_AXOLOTL,
+    scales::WILD_AXOLOTL,
+    scales::RED_DRAGON,
+    scales::BLACK_DRAGON,
+    scales::GOLD_DRAGON,
+    scales::LEAF_DRAGON,
+    scales::AUTUMN_DRAGON,
+    scales::GLACIER_DRAGON,
+    scales::SNOW_DRAGON,
+    scales::JADE_DRAGON,
+    scales::VERMILION_DRAGON,
+    scales::AZURE_DRAGON,
+    scales::SWAMP_HYDRA,
+    scales::SEA_HYDRA,
+    scales::MOSS_DRAGONET,
+    scales::PLUM_DRAGONET,
+    scales::COPPER_DRAGONET,
+    mammals::BROWN_HARE,
+    mammals::SNOW_HARE,
+    mammals::WILD_RABBIT,
+    mammals::DUTCH_RABBIT,
+    mammals::WHITE_RABBIT,
+    mammals::RED_SQUIRREL,
+    mammals::GREY_SQUIRREL,
+    mammals::BLACK_SQUIRREL,
+    mammals::WOOD_MOUSE,
+    mammals::GREY_MOUSE,
+    mammals::WHITE_MOUSE,
+    mammals::RIVER_OTTER,
+    mammals::SILVER_OTTER,
+    mammals::PINE_MARTEN,
+    mammals::SABLE,
+    mammals::WEASEL,
+    mammals::STOAT,
+    mammals::ERMINE,
+    mammals::GREY_BADGER,
+    mammals::RED_BADGER,
+    mammals::GREY_RACCOON,
+    mammals::RED_RACCOON,
+    mammals::BROWN_HEDGEHOG,
+    mammals::WHITE_HEDGEHOG,
+    mammals::BROWN_BEAVER,
+    mammals::BLACK_BEAVER,
+    mammals::GREY_ELEPHANT,
+    mammals::RED_ELEPHANT,
+    mammals::WHITE_ELEPHANT,
+    mammals::GREY_RHINO,
+    mammals::BROWN_RHINO,
+    mammals::SLATE_HIPPO,
+    mammals::ROSE_HIPPO,
+    mammals::SAND_CAMEL,
+    mammals::WHITE_CAMEL,
+    mammals::BROWN_CAMEL,
+    mammals::WHITE_LLAMA,
+    mammals::BROWN_LLAMA,
+    mammals::PIED_LLAMA,
+    mammals::CHESTNUT_GIRAFFE,
+    mammals::DARK_GIRAFFE,
+    mammals::BROWN_MOOSE,
+    mammals::WHITE_MOOSE,
+    mammals::BROWN_BISON,
+    mammals::WHITE_BISON,
+    mammals::RUSSET_MAMMOTH,
+    mammals::BLACK_MAMMOTH,
+    mammals::SABRE_TOOTH,
+    mammals::MANTICORE,
+    mammals::JADE_QILIN,
+    mammals::CRIMSON_QILIN,
 ];
 
 /// The griffin's: a golden eagle's before, a lion's behind.

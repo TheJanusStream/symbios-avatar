@@ -33,6 +33,14 @@ pub(super) fn mouth(page: &Page, foot: Foot, tall: f32) -> PolyMesh {
     all
 }
 
+/// The tongue alone, for one whose teeth nobody sees.
+pub(super) fn toothless(page: &Page, foot: Foot, tall: f32) -> PolyMesh {
+    let mut all = tongue(page, &Sculpt::of(page, foot.hoofed()));
+    all.positions.iter_mut().for_each(|at| *at *= tall);
+    all.set_normals(all.vertex_normals());
+    all
+}
+
 /// Half how wide the mouth is inside its lips at `z` along the head.
 fn within(page: &Page, z: f32) -> f32 {
     let [_, middle, _, down, wide, square] = page.skull_at(z);

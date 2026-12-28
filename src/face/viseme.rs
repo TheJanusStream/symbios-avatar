@@ -229,7 +229,7 @@ mod tests {
         // joint of its own, which speech does not open (#367).
         let record = crate::AvatarRecord::new(
             "Mute",
-            crate::Archetype::Quadruped(crate::QuadrupedParams::default()),
+            crate::Archetype::Animal(crate::animal::named("wolf")),
         );
         let avatar = crate::Avatar::build_for_shape(&record).expect("a beast builds");
         let rig = &avatar.rig;

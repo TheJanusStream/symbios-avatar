@@ -38,8 +38,8 @@ fn every_scalp_style_grows_hair_and_a_bald_head_grows_none() {
 
 #[test]
 fn every_lock_reads_one_lane_of_the_strand_mask() {
-    // The mask holds four strands side by side with a gutter between them; a
-    // lock whose triangle reads across one draws a slit along itself.
+    // The image holds four locks' hairs side by side with a gutter between them; a
+    // lock whose triangle reads across one draws a neighbour's along its edge.
     let spans: Vec<(f32, f32)> = (0..LANES).map(StrandMask::lane_span).collect();
     for seed in 0..8 {
         let avatar = Avatar::build_for_shape(&rolled(seed)).expect("a person builds");

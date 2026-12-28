@@ -89,10 +89,66 @@ pub fn by_name(name: &str) -> Option<Clip> {
 /// are long.
 #[must_use]
 pub fn on(rig: &Rig, name: &str) -> Option<Clip> {
+    let long = rig.way.is_some_and(|way| way.manner.is_long());
+    let stout = rig.way.is_some_and(|way| way.manner.is_stout());
     match name {
+        "Play Bow" if long => Some(held_up(rig, |up| {
+            let (pitch, reach) = bow_of(rig);
+            bowing_to(
+                (pitch * (1.0 - 0.85 * up), 0.6 * reach),
+                0.3 + 0.4 * up,
+                false,
+            )
+        })),
+        // On its feet and not on its forearms, which would lie in the ground.
+        "Play Bow" if stout => {
+            let (pitch, reach) = bow_of(rig);
+            Some(bowing_to((0.6 * pitch, 0.8 * reach), 0.3, false))
+        }
         "Play Bow" => Some(bowing(bow_of(rig))),
+        "Sniff" if long => Some(held_up(rig, |up| sniffing(0.7 * (1.0 - up)))),
+        "Shake" if long => Some(held_up(rig, |up| shaking(1.0 - 0.7 * up, 0.35 * up))),
         _ => by_name(name),
     }
+}
+
+/// The first of the clips `made` from nought to one that keeps head and tail of
+/// `rig` off the ground: a dragon's head is a neck's length before its feet, and a
+/// lizard's tail lies all but on the ground as it stands.
+fn held_up(rig: &Rig, made: impl Fn(f32) -> Clip) -> Clip {
+    const TRIES: u8 = 6;
+    let elbows = [Limb::ForeLeft, Limb::ForeRight]
+        .into_iter()
+        .filter_map(|limb| rig.limb_chain(limb))
+        .map(|[_, elbow, _]| elbow);
+    let elbows: Vec<usize> = elbows.collect();
+    let ends: Vec<usize> = rig
+        .in_zone(Zone::Head)
+        .into_iter()
+        .chain(rig.tail())
+        .chain(elbows.iter().copied())
+        .collect();
+    let clear = |clip: &Clip| {
+        (1..12u8).all(|k| {
+            let posed = clip
+                .pose(rig, f32::from(k) / 12.0)
+                .forward_to(rig, &ends)
+                .positions;
+            ends.iter().all(|&joint| {
+                let own = &rig.joints[joint];
+                // A tail that is an oar stands higher than its joint says.
+                let stands = own.position.y - own.radius;
+                // A head is deeper than its joints are thick, with its jaw, and an
+                // elbow has its point.
+                let thick = if elbows.contains(&joint) { 1.9 } else { 1.3 };
+                posed[joint].y - own.radius * thick >= stands.min(0.0)
+            })
+        })
+    };
+    (0..TRIES)
+        .map(|k| made(f32::from(k) / f32::from(TRIES)))
+        .find(clear)
+        .unwrap_or_else(|| made(1.0))
 }
 
 /// How far a bowing beast's trunk turns nose down about its hips, in quarter
@@ -121,6 +177,9 @@ fn bow_of(rig: &Rig) -> (f32, f32) {
     ) else {
         return (BOW_PITCH, BOW_REACH);
     };
+    // The point of a stout elbow reaches further down than its joint says.
+    let stout = rig.way.is_some_and(|way| way.manner.is_stout());
+    let thick = if stout { 1.7 } else { 1.0 };
     let hips = rig.joints[hip].position;
     let mut pitch = rig
         .in_zone(Zone::Chest)
@@ -141,7 +200,7 @@ fn bow_of(rig: &Rig) -> (f32, f32) {
     let clears = |pitch: f32, reach: f32| {
         let pose = bowing((pitch, reach)).pose(rig, 0.5);
         let at = pose.forward_to(rig, &[elbow]).positions[elbow];
-        at.y >= rig.joints[elbow].radius + BOW_CLEAR * leg
+        at.y >= rig.joints[elbow].radius * thick + BOW_CLEAR * leg
     };
     for _ in 0..4 {
         if clears(pitch, BOW_REACH) {
@@ -355,18 +414,22 @@ pub fn play_bow() -> Clip {
 
 /// [`play_bow`], its trunk going down by `pitch` and its fore feet out by
 /// `reach`.
-fn bowing((pitch, reach): (f32, f32)) -> Clip {
+fn bowing(bow: (f32, f32)) -> Clip {
+    bowing_to(bow, 0.3, true)
+}
+
+/// [`bowing`], the head raised by `gaze` quarter turns to look ahead, on forearms
+/// `laid` along the ground or on its feet: a forearm as thick as a dragon's would
+/// lie in it.
+fn bowing_to((pitch, reach): (f32, f32), gaze: f32, laid: bool) -> Clip {
     let (down, up, gone) = (0.25, 0.75, 1.0);
     let mut tracks = vec![held(Target::Pitch, Vec3::NEG_Z * pitch, down, up, gone)];
     for limb in [Limb::ForeLeft, Limb::ForeRight] {
-        tracks.push(
-            held(Target::Just(limb), Vec3::Z * reach, down, up, gone)
-                .in_world()
-                .laid(),
-        );
+        let fore = held(Target::Just(limb), Vec3::Z * reach, down, up, gone).in_world();
+        tracks.push(if laid { fore.laid() } else { fore.standing() });
     }
     tracks.extend(planted(&[Limb::HindLeft, Limb::HindRight]));
-    tracks.push(held(Target::Gaze, Vec3::Y * 0.3, down, up, gone));
+    tracks.push(held(Target::Gaze, Vec3::Y * gaze, down, up, gone));
     let mut tail = sway(0.1, 0.9, 4, WAG, Vec3::X);
     for key in tail
         .iter_mut()
@@ -386,11 +449,31 @@ fn bowing((pitch, reach): (f32, f32)) -> Clip {
 /// short of the ground at the roll's height.
 #[must_use]
 pub fn shake() -> Clip {
+    shaking(1.0, 0.0)
+}
+
+/// [`shake`], `much` of it and the tail raised by `up`.
+fn shaking(much: f32, up: f32) -> Clip {
+    let mut tail = sway(0.15, 0.95, 4, WAG * much, Vec3::X);
+    if up > 0.0 {
+        for key in tail
+            .iter_mut()
+            .filter(|key| key.time > 0.0 && key.time < 1.0)
+        {
+            key.offset.y = up * (key.time * std::f32::consts::PI).det_sin();
+        }
+    }
     let mut tracks = vec![
-        held(Target::Root, Vec3::NEG_Y * SHAKE_BRACE, 0.1, 0.85, 0.95),
-        Track::new(Target::Cant, sway(0.05, 0.75, 4, 0.25, Vec3::Z)),
-        Track::new(Target::Roll, sway(0.1, 0.85, 4, 0.12, Vec3::Z)),
-        Track::new(Target::Tail, sway(0.15, 0.95, 4, WAG, Vec3::X)),
+        held(
+            Target::Root,
+            Vec3::NEG_Y * SHAKE_BRACE * much,
+            0.1,
+            0.85,
+            0.95,
+        ),
+        Track::new(Target::Cant, sway(0.05, 0.75, 4, 0.25 * much, Vec3::Z)),
+        Track::new(Target::Roll, sway(0.1, 0.85, 4, 0.12 * much, Vec3::Z)),
+        Track::new(Target::Tail, tail),
     ];
     tracks.extend(planted(&Limb::ALL));
     Clip::new(tracks)
@@ -462,10 +545,15 @@ pub fn pant() -> Clip {
 /// Nose to the ground ahead, in short quick sniffs.
 #[must_use]
 pub fn sniff() -> Clip {
+    sniffing(0.7)
+}
+
+/// [`sniff`], the nose going down this far.
+fn sniffing(down: f32) -> Clip {
     let mut keys = sway(0.25, 0.8, 4, 0.06, Vec3::Y);
     for key in &mut keys {
         if key.time > 0.0 && key.time < 1.0 {
-            key.offset.y -= 0.7 * (key.time * std::f32::consts::PI).det_sin().sqrt();
+            key.offset.y -= down * (key.time * std::f32::consts::PI).det_sin().sqrt();
         }
     }
     Clip::new([Track::new(Target::Gaze, keys).in_world()])
@@ -476,11 +564,11 @@ mod tests {
     use super::*;
     use crate::anim::Pose;
     use crate::anim::gesture::returns_to_rest;
-    use crate::plan::{BodyPlan, Composites, HumanoidParams, QuadrupedParams, Zone};
+    use crate::plan::{BodyPlan, Composites, HumanoidParams, Zone};
     use crate::rig::Rig;
 
     fn beast() -> Rig {
-        Rig::from_skeleton(&QuadrupedParams::default().skeleton(&Composites::default()))
+        Rig::from_skeleton(&crate::animal::named("wolf").skeleton(&Composites::default()))
             .expect("rigs")
     }
 
@@ -507,7 +595,7 @@ mod tests {
     fn a_sitting_beast_lowers_its_hindquarters_over_straight_fores() {
         // A built dog, its rig carrying the outline of its skin a sit rests
         // on the ground (#377).
-        let (rig, _) = crate::anim::rest::tests::built(crate::plan::Family::Dog);
+        let (rig, _) = crate::anim::rest::tests::built("wolf");
         let (hips, withers, paws) = moved(&rig, &sit(), 1.0);
         assert!(hips.y < -0.15, "the hips sank {:.0} mm", -hips.y * 1000.0);
         // Sitting back over its forelegs, the chest above them settles a
@@ -560,7 +648,7 @@ mod tests {
 
     #[test]
     fn a_lying_beast_sinks_with_its_fores_out_and_its_feet_on_the_ground() {
-        let (rig, _) = crate::anim::rest::tests::built(crate::plan::Family::Dog);
+        let (rig, _) = crate::anim::rest::tests::built("wolf");
         let (hips, withers, paws) = moved(&rig, &lie_down(), 1.0);
         assert!(
             hips.y < -0.2 && withers.y < -0.2,

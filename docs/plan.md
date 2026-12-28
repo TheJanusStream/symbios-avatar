@@ -147,8 +147,10 @@ The published schemas live in [lexicons/](../lexicons/).
 
 - `record/` — lexicon types + serde, seed + category-lock model, share-code
   codec.
-- `plan/` - body plans (humanoid, quadruped, winged), the composite axes and
+- `plan/` - body plans (humanoid, animal), the composite axes and
   the derivation layer that turns them into skeleton parameters, and zones.
+- `animal/` - animals: the species and their pages, the one hide they are
+  pulled from, their coats, wings and what they wear.
 - `skeleton`, `cage/`, `subdiv`, `hull`, `mesh`, `prim` — the mesher: capsule
   graph → B-Mesh quad cage → Catmull-Clark, with `PolyMesh` carrying positions,
   normals, UVs, skin weights and vertex colours.
@@ -156,8 +158,7 @@ The published schemas live in [lexicons/](../lexicons/).
   landmarks, the measured `Surface`, named prop sockets, patches.
 - `human/` - people: the measured figure, its sliders, its hair, clothes,
   paint and what else they wear, on the rig the plan declares.
-- `face/` - eyes, the bone-driven expression layer, blink, talk, visemes, and a
-  beast's or a bird's head.
+- `face/` - eyes, the bone-driven expression layer, blink, talk, visemes.
 - `extremity/` - paws, hooves and toes.
 - `hair/` - what a record says about hair (five regions, style catalogues, the
   painted layer), the strand mask, and a beast's fur.
@@ -256,6 +257,10 @@ Still ahead, in rough order:
   wrists, a glider on all four - with crosses between any two; the wings'
   own parts, the heads and feet, the surfaces and the motion are its later
   phases. docs/winged-anatomy.md has the targets and the departures.
+- **Animals as species** - milestone #30, which took the place of the two plans
+  above: a species is a page of numbers, and what the two learned of gaits,
+  rests and flight drives it. A record of either is read as the species
+  nearest to it (`record/old`, `record/renew`).
 - **Creator UX** — seed-lock editor, share-code flow, staged preview, spanning
   both crates.
 

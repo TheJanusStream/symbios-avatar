@@ -13,7 +13,6 @@ pub(crate) mod cloud;
 pub(crate) mod cuts;
 pub(crate) mod kit;
 pub(crate) mod skull;
-pub(crate) mod strands;
 
 use glam::Vec3;
 

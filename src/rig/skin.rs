@@ -160,8 +160,8 @@ impl SkinWeights {
     #[must_use]
     pub fn zone_map(&self, mesh: &PolyMesh, rig: &Rig) -> Vec<Zone> {
         let mut children: Vec<Vec<usize>> = vec![Vec::new(); rig.len()];
-        for joint in 0..rig.len() {
-            if let Some(parent) = rig.joints[joint].parent {
+        for (joint, own) in rig.joints.iter().enumerate() {
+            if let Some(parent) = own.parent {
                 children[parent].push(joint);
             }
         }
@@ -751,12 +751,11 @@ fn strongest(row: &[f32]) -> [Influence; MAX_INFLUENCES] {
 mod tests {
     use super::*;
     use crate::cage::{CageConfig, build_cage};
-    use crate::plan::BodyPlan;
     use crate::subdiv::catmull_clark;
 
     #[test]
     fn every_vertex_is_bound_and_normalized() {
-        let (mesh, rig, _) = beast();
+        let (mesh, rig, _) = body();
         let skin = bind(&mesh, &rig, &SkinConfig::default());
 
         assert_eq!(skin.vertices.len(), mesh.vertex_count());
@@ -775,7 +774,7 @@ mod tests {
 
     #[test]
     fn influences_are_sorted_strongest_first() {
-        let (mesh, rig, _) = beast();
+        let (mesh, rig, _) = body();
         let skin = bind(&mesh, &rig, &SkinConfig::default());
         for influences in &skin.vertices {
             for pair in influences.windows(2) {
@@ -786,13 +785,11 @@ mod tests {
 
     #[test]
     fn vertices_bind_to_the_body_part_they_sit_on() {
-        let (mesh, rig, skin) = beast();
+        let (mesh, rig, skin) = body();
         let zones = skin.zone_map(&mesh, &rig);
 
-        // The foremost vertex is on the head, the hindmost on the tail and the
-        // lowest on a foot.
-        assert_eq!(zones[argmax(&mesh, |p| p.z)], Zone::Head);
-        assert_eq!(zones[argmax(&mesh, |p| -p.z)], Zone::Tail);
+        // The highest vertex is on the head and the lowest on a foot.
+        assert_eq!(zones[argmax(&mesh, |p| p.y)], Zone::Head);
         let lowest = zones[argmax(&mesh, |p| -p.y)];
         assert!(
             matches!(lowest, Zone::Extremity(_)),
@@ -802,7 +799,7 @@ mod tests {
 
     #[test]
     fn smoothing_softens_the_boundary_between_bones() {
-        let (mesh, rig, _) = beast();
+        let (mesh, rig, _) = body();
         let sharp = bind(
             &mesh,
             &rig,
@@ -825,14 +822,14 @@ mod tests {
 
     #[test]
     fn binding_is_deterministic() {
-        let (mesh, rig, _) = beast();
+        let (mesh, rig, _) = body();
         let config = SkinConfig::default();
         assert_eq!(bind(&mesh, &rig, &config), bind(&mesh, &rig, &config));
     }
 
     #[test]
     fn an_empty_mesh_binds_to_nothing() {
-        let (_, rig, _) = beast();
+        let (_, rig, _) = body();
         let skin = bind(&PolyMesh::new(), &rig, &SkinConfig::default());
         assert!(skin.vertices.is_empty());
     }
@@ -847,124 +844,13 @@ mod tests {
             .0
     }
 
-    /// The default beast's body, the rig it is bound to, and the binding.
-    fn beast() -> (PolyMesh, Rig, SkinWeights) {
-        let skeleton = crate::QuadrupedParams::default().skeleton(&crate::Composites::default());
-        let cage = build_cage(&skeleton, &CageConfig::default()).expect("the beast meshes");
+    /// The default person's body, the rig it is bound to, and the binding.
+    fn body() -> (PolyMesh, Rig, SkinWeights) {
+        let skeleton = crate::Archetype::default().skeleton(&crate::Composites::default());
+        let cage = build_cage(&skeleton, &CageConfig::default()).expect("the body meshes");
         let mesh = catmull_clark(&cage, crate::BODY_SUBDIVISIONS);
-        let rig = Rig::from_skeleton(&skeleton).expect("the beast rigs");
+        let rig = Rig::from_skeleton(&skeleton).expect("the body rigs");
         let weights = bind(&mesh, &rig, &SkinConfig::default());
         (mesh, rig, weights)
-    }
-
-    #[test]
-    fn a_beast_s_leg_below_its_trunk_is_the_leg_s() {
-        // #374: a beast's upper arm and thigh run inside its trunk, whose
-        // bones are as wide as the body; their reach took in the whole upper
-        // leg, and a stride swung the arm out from under skin that stayed with
-        // the chest. Out of the trunk's own section the trunk lets go.
-        let (mesh, rig, weights) = beast();
-        let trunk: Vec<usize> = (0..rig.len())
-            .filter(|&joint| {
-                matches!(
-                    rig.joints[joint].zone,
-                    Zone::Pelvis | Zone::Abdomen | Zone::Chest
-                ) && !rig.joints[joint].marker
-            })
-            .collect();
-        let (mut free, mut held) = (0, 0.0f32);
-        for (vertex, &position) in mesh.positions.iter().enumerate() {
-            let on_leg = rig.joints[rig.nearest_bone(position).joint]
-                .zone
-                .limb()
-                .is_some();
-            if !on_leg || trunk_depth(&rig, &trunk, position) < TRUNK_LETS_GO + 0.1 {
-                continue;
-            }
-            free += 1;
-            held += weights.vertices[vertex]
-                .iter()
-                .filter(|influence| trunk.contains(&(influence.joint as usize)))
-                .map(|influence| influence.weight)
-                .sum::<f32>();
-        }
-        let held = held / free.max(1) as f32;
-        assert!(
-            free > 100,
-            "only {free} leg vertices stand out of the trunk"
-        );
-        // Measured on the default dog: 0.068 of each such vertex without the
-        // band, 0.006 with it - the smoothing pass blends a little back
-        // across the band's edge.
-        assert!(
-            held < 0.02,
-            "the trunk still holds {held:.3} of a leg outside it"
-        );
-    }
-
-    #[test]
-    fn a_shoulder_blade_carries_the_skin_over_it() {
-        // #374: the blade's top and the shoulder are markers the cage sweeps
-        // past, and a marker held no skin, so nothing the blade did would
-        // show. A limb's markers bind as bones; a face's still take their
-        // skin from their regions.
-        let (mesh, rig, weights) = beast();
-        for limb in [Limb::ForeLeft, Limb::ForeRight] {
-            let blade = rig.in_zone(Zone::UpperLimb(limb))[0];
-            assert!(rig.joints[blade].marker, "the blade's top is a marker");
-            // In vertex-weights: none while a marker held no skin, about
-            // eight on the default dog.
-            let carried: f32 = weights
-                .vertices
-                .iter()
-                .flat_map(|influences| influences.iter())
-                .filter(|influence| influence.joint as usize == blade)
-                .map(|influence| influence.weight)
-                .sum();
-            assert!(
-                carried > 3.0,
-                "{limb:?}'s blade carries {carried:.1} vertices"
-            );
-            // And turning it moves them, as a drive of the blade will (#378).
-            let mut pose = crate::anim::Pose::rest(&rig);
-            pose.rotations[blade] = glam::Quat::from_rotation_x(0.3);
-            let moved = pose.forward(&rig).deform(&rig, &mesh.positions, &weights);
-            let travelled = moved
-                .iter()
-                .zip(&mesh.positions)
-                .map(|(a, b)| a.distance(*b))
-                .fold(0.0f32, f32::max);
-            assert!(travelled > 0.01, "{limb:?}: the blade moved no skin");
-        }
-    }
-
-    #[test]
-    fn a_beast_s_croup_is_not_its_tail() {
-        // #375: a tail is set on the back of the croup, and the bone the rig
-        // runs to it from the pelvis lies inside the croup. Zoned halfway
-        // along it, the rump's skin was the tail's: the coat painted a tail's
-        // rings across it and the brush grew out of it. The tail's zone
-        // starts at the surface over its root.
-        let (mesh, rig, weights) = beast();
-        let zones = weights.zone_map(&mesh, &rig);
-        let dock = rig.in_zone(Zone::Tail)[0];
-        let pelvis = rig.joints[dock].parent.expect("a pelvis");
-        let (from, to) = (rig.joints[pelvis].position, rig.joints[dock].position);
-        let root = rig.joints[dock].radius;
-        let tail: Vec<Vec3> = mesh
-            .positions
-            .iter()
-            .zip(&zones)
-            .filter(|(_, zone)| **zone == Zone::Tail)
-            .map(|(&position, _)| position)
-            .collect();
-        assert!(!tail.is_empty(), "no skin is the tail's");
-        for position in tail {
-            let (_, along) = distance_to_segment(position, from, to);
-            assert!(
-                along * from.distance(to) >= from.distance(to) - root * 1.01,
-                "the croup at {position} is zoned the tail's"
-            );
-        }
     }
 }

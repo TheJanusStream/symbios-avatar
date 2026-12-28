@@ -8,17 +8,12 @@
 //! looks like on a head is drawn elsewhere: `human::hair` grows the locks and
 //! `human::paint` paints the skin.
 //!
-//! A beast grows none of it. Its ruff, its brush, its feathering and its ear
-//! tufts are cards on its body's own zones, and its mane one closed solid
-//! ([`fur`]); a bird's contour feathers are the same cards.
+//! A beast grows none of it: its coat stands on its own skin (`animal::pelt`).
 //!
-//! Every card and lock of every avatar is cut out of one image, the
-//! [`StrandMask`], so its end frays into strands rather than stopping on a line
-//! (#340).
+//! Every lock of every avatar is drawn through one image, the [`StrandMask`],
+//! which carries the single hairs along it (#340).
 
-mod clump;
 pub mod follicle;
-pub mod fur;
 pub mod mask;
 pub mod painted;
 pub mod style;

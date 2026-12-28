@@ -192,8 +192,8 @@ mod tests {
             );
         }
         for other in [
-            Archetype::Quadruped(crate::QuadrupedParams::default()),
-            Archetype::Winged(crate::WingedParams::default()),
+            Archetype::Animal(crate::animal::named("wolf")),
+            Archetype::Animal(crate::animal::named("raven")),
         ] {
             let other = Avatar::build_with(&rolled(1, other), &config).unwrap();
             assert_eq!(other.hat_line(), None);

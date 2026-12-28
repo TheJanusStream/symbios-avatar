@@ -18,10 +18,10 @@ use crate::texture::shade::srgb;
 const BLEED: f32 = 2.5;
 
 /// A triangle of the neutral animal on the sheet.
-struct Facet {
+pub(super) struct Facet {
     /// Its corners in texels.
     uv: [Vec2; 3],
-    points: [usize; 3],
+    pub(super) points: [usize; 3],
     /// How the shares of its corners change along the sheet.
     turn: [Vec2; 3],
     /// What a step along the sheet is on the animal, for a step across and one
@@ -32,26 +32,30 @@ struct Facet {
 fn facet(skin: &Skin, triangle: [u32; 3], size: f32) -> Option<Facet> {
     let uv = triangle.map(|corner| skin.corners[corner as usize].uv * size);
     let points = skin.points_of(triangle);
-    let (a, b) = (uv[1] - uv[0], uv[2] - uv[0]);
-    let twice = a.perp_dot(b);
-    if twice.abs() < 1e-6 {
-        return None;
-    }
-    let second = Vec2::new(b.y, -b.x) / twice;
-    let third = Vec2::new(-a.y, a.x) / twice;
-    let turn = [-(second + third), second, third];
-    let at = points.map(|point| skin.points[point]);
-    let run = |axis: usize| (0..3).map(|k| at[k] * turn[k][axis]).sum::<Vec3>();
-    Some(Facet {
-        uv,
-        points,
-        turn,
-        step: [run(0), run(1)],
-    })
+    Facet::of(uv, points, points.map(|point| skin.points[point]))
 }
 
 impl Facet {
-    fn shares(&self, at: Vec2) -> [f32; 3] {
+    /// A triangle by its corners on the sheet, in texels, and in space.
+    pub(super) fn of(uv: [Vec2; 3], points: [usize; 3], at: [Vec3; 3]) -> Option<Self> {
+        let (a, b) = (uv[1] - uv[0], uv[2] - uv[0]);
+        let twice = a.perp_dot(b);
+        if twice.abs() < 1e-6 {
+            return None;
+        }
+        let second = Vec2::new(b.y, -b.x) / twice;
+        let third = Vec2::new(-a.y, a.x) / twice;
+        let turn = [-(second + third), second, third];
+        let run = |axis: usize| (0..3).map(|k| at[k] * turn[k][axis]).sum::<Vec3>();
+        Some(Facet {
+            uv,
+            points,
+            turn,
+            step: [run(0), run(1)],
+        })
+    }
+
+    pub(super) fn shares(&self, at: Vec2) -> [f32; 3] {
         let off = at - self.uv[0];
         let [second, third] = [self.turn[1].dot(off), self.turn[2].dot(off)];
         [1.0 - second - third, second, third]
@@ -66,7 +70,7 @@ impl Facet {
 
     /// The way along the sheet that a way along the animal goes, as long as
     /// one texel.
-    fn along(&self, way: Vec3) -> Vec2 {
+    pub(super) fn along(&self, way: Vec3) -> Vec2 {
         let [x, y] = self.step;
         let (a, b, c) = (x.length_squared(), x.dot(y), y.length_squared());
         let (u, v) = (x.dot(way), y.dot(way));
@@ -76,7 +80,7 @@ impl Facet {
 }
 
 /// The whole sheet: which facet each texel lies on.
-fn lay(facets: &[Option<Facet>], side: usize) -> Vec<u16> {
+pub(super) fn lay(facets: &[Option<Facet>], side: usize) -> Vec<u16> {
     let mut owner = vec![u16::MAX; side * side];
     let mut off = vec![BLEED; side * side];
     for (own, facet) in facets.iter().enumerate() {
@@ -100,7 +104,7 @@ fn lay(facets: &[Option<Facet>], side: usize) -> Vec<u16> {
 }
 
 /// A number between -1 and 1 for a texel.
-fn grain(x: i32, y: i32) -> f32 {
+pub(super) fn grain(x: i32, y: i32) -> f32 {
     let mut h =
         (x.wrapping_mul(374_761_393) ^ y.wrapping_mul(668_265_263)).cast_unsigned() ^ 0x9e37_79b9;
     h = (h ^ (h >> 13)).wrapping_mul(1_274_126_177);
@@ -109,7 +113,7 @@ fn grain(x: i32, y: i32) -> f32 {
 
 /// Hair drawn along `way` over a texel: `long` texels of it, fine strands and
 /// the locks they lie in, `wide` texels each.
-fn strands(at: Vec2, way: Vec2, long: f32, wide: f32) -> [f32; 2] {
+pub(super) fn strands(at: Vec2, way: Vec2, long: f32, wide: f32) -> [f32; 2] {
     let half = (long * 0.5).round().max(1.0) as i32;
     let (mut fine, mut lock) = (0.0, 0.0);
     for k in -half..=half {
@@ -144,6 +148,9 @@ struct Painted {
 /// A bird's bare skin, where its coat says nothing of it.
 const SHANK: Vec3 = Vec3::new(0.50, 0.265, 0.042);
 
+/// A nail that is no claw: an elephant's.
+const NAIL: Vec3 = Vec3::new(0.42, 0.35, 0.26);
+
 /// The skin of a cat's nose.
 const ROSY: Vec3 = Vec3::new(0.27, 0.120, 0.100);
 
@@ -160,6 +167,10 @@ struct Painter<'a> {
     uneven: f32,
     /// Whether its nose is a cat's.
     rosy: bool,
+    /// Whether its nostrils are at the end of a trunk.
+    trunk: bool,
+    /// How its feathers are rimmed if they are scales: in which ink and how much.
+    mail: Option<(Ink, f32)>,
 }
 
 impl Painter<'_> {
@@ -232,6 +243,15 @@ impl Painter<'_> {
             height = 1.5 * along * (1.0 - 0.30 * edge * edge) + 0.10 * shaft + 0.10 * fine;
             rough = 0.70;
             reach = 0.18 + 0.62 * along * (1.0 - 0.45 * edge * edge);
+            if let Some((ink, much)) = self.mail {
+                // A scale is smooth and arched, and its rim is what shines.
+                let rim = step(0.66, 0.92, edge.max((along - 0.60) / 0.40));
+                colour = colour * (1.05 - 0.10 * barbs) / light.max(0.3);
+                colour *= 0.55 + 0.55 * step(0.05, 0.60, along);
+                colour = colour.lerp(self.ink(ink) * (0.85 + 0.25 * own), rim * much);
+                height = 1.7 * along * (1.0 - 0.55 * edge * edge);
+                rough = 0.40;
+            }
         }
         if bare > 0.0 {
             let [light, high] = scales(spot);
@@ -239,10 +259,22 @@ impl Painter<'_> {
             height += (0.8 * high - height) * bare;
             rough += (0.55 - rough) * bare;
         }
+        if let Some(high) = super::wilds::relief(self.coat, seen) {
+            // Bare skin has its folds and no grain of hair.
+            colour /= light_of(fine, lock, shag);
+            height = 1.2 * high + 0.06 * fine;
+            rough = 0.72;
+        }
         if spot.part == Part::Ear && spot.on.z > 0.5 {
             // It is dark down in an ear.
             let deep = step(0.95, 0.20, spot.on.x) * step(0.95, 0.40, spot.on.y.abs());
             colour *= Vec3::ONE.lerp(Vec3::new(0.30, 0.22, 0.20), deep);
+        }
+
+        if spot.part == Part::Trunk {
+            // Rosy at the rim of its end and dark within.
+            let within = step(0.10, 0.55, spot.on.z);
+            colour = colour.lerp(Vec3::new(0.030, 0.018, 0.016), within);
         }
 
         // What bare skin there is.
@@ -258,7 +290,11 @@ impl Painter<'_> {
         height *= 1.0 - 0.6 * dusk;
         colour = colour.lerp(leather, 0.6 * self.chart.whisker(seen));
         let bare = nose.max(lips).max(self.chart.rims(seen));
-        let nostril = self.chart.nostril(seen);
+        let nostril = if self.trunk {
+            0.0
+        } else {
+            self.chart.nostril(seen)
+        };
         if bare > 0.0 {
             // A cat's is rosy where it is not at its edge.
             let rosy = if self.rosy {
@@ -286,7 +322,9 @@ impl Painter<'_> {
             rough += (0.30 - rough) * within;
         }
         if horn > 0.0 {
-            let shell = Vec3::new(0.045, 0.038, 0.032) * (1.0 + 0.15 * lock);
+            let nail = self.ink(Ink::Ground).lerp(NAIL, 0.6);
+            let shell = Vec3::new(0.045, 0.038, 0.032).lerp(nail, spot.on.z);
+            let shell = shell * (1.0 + 0.15 * lock);
             colour = colour.lerp(shell, horn);
             height *= 1.0 - 0.8 * horn;
             rough += (0.45 - rough) * horn;
@@ -324,6 +362,8 @@ pub(super) fn paint(animal: &Animal, neutral: &Skin, side: u32) -> TextureMap {
         inks: coat.inks.map(Vec3::from),
         fine: 0.4 * side as f32,
         rosy: animal.nose == Nose::Triangle,
+        trunk: neutral.at.iter().any(|&(part, _)| part == Part::Trunk),
+        mail: super::wilds::mail(coat),
         uneven: (side as f32 / WHOLE).min(1.0).sqrt(),
     };
     let lies: Vec<Vec3> = (0..neutral.points.len())

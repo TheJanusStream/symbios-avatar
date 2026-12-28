@@ -362,7 +362,7 @@ pub fn neutral_rig() -> Rig {
 }
 
 /// The joint on the other side of each joint; a joint of the middle is its own.
-fn pairs() -> Vec<u16> {
+pub(super) fn pairs() -> Vec<u16> {
     let rig = neutral_rig();
     let mut pairs: Vec<u16> = (0..BODY)
         .map(|joint| {

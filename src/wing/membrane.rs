@@ -184,6 +184,9 @@ const HALF_THICKNESS: f32 = 0.004;
 /// bat's fingertips (bg, chosen by render).
 const SCALLOP: f32 = 0.10;
 
+/// From which length on, in shares of the trunk, a tail has skin on it.
+const APRON: f32 = 0.35;
+
 /// How many spars of its own a plagiopatagium or a glider's patagium is
 /// stretched on between the arm and the leg (research-11 7: "an extra spar
 /// per digit"): a bat's each a chain from the flank to the trailing edge,
@@ -308,6 +311,59 @@ pub(crate) fn charted(local: Vec2, bat: bool) -> Charted {
     Charted::Sheet { edge: local.y }
 }
 
+/// How a bat's hand sits on its forearm.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct Hand {
+    /// How long its digits are, against [`DIGITS`].
+    pub long: f32,
+    /// How far off the wrist they root, out from the body and behind the arm, in
+    /// the wrist's radii: an arm with flesh on it would swallow them.
+    pub off: f32,
+    /// How far ahead of the arm the skin before it folds, in the elbow's radii.
+    pub lead: f32,
+    /// How long the last bone of each is, against its own.
+    pub last: f32,
+    /// How many points each edge of the skin is read at, and in how many rows the
+    /// skin between the digits lies.
+    pub samples: usize,
+    /// See [`Self::samples`].
+    pub rows: usize,
+    /// How far the skin behind the arm is drawn in toward the flank, folded: see
+    /// [`CAPE_CLING`]. What is drawn in shows as creases when it is spread.
+    pub cling: f32,
+    /// Whether there is skin between the hind legs and a tail that is long enough
+    /// to hold it.
+    pub apron: bool,
+}
+
+impl Hand {
+    /// A glider's, which has no digits: what is asked of it is how finely its skin
+    /// is laid out.
+    const NONE: Self = Self {
+        long: 1.0,
+        off: 0.0,
+        lead: 3.0,
+        last: 1.0,
+        samples: SAMPLES,
+        rows: 14,
+        cling: CAPE_CLING,
+        apron: false,
+    };
+    /// On the arms of [`crate::animal`]. Provenance: **chosen by render**. Its
+    /// rows and samples fall on every joint of the arm and the digits, so the
+    /// skin before the fifth and the one behind it meet all along it.
+    pub(crate) const FLESH: Self = Self {
+        long: 1.55,
+        off: 1.15,
+        lead: 1.3,
+        last: 0.84,
+        samples: 37,
+        rows: 9,
+        cling: 0.2,
+        apron: true,
+    };
+}
+
 /// One membrane wing, its joints attached and its drives recorded.
 pub(crate) struct Wing {
     kind: Kind,
@@ -333,6 +389,7 @@ pub(crate) struct Wing {
     trunk: f32,
     /// The arm's rest normal: its folded spars' plane.
     normal: Vec3,
+    hand: Hand,
 }
 
 /// The hind leg on a fore limb's side: hip, knee and ankle, as its plan
@@ -407,7 +464,7 @@ fn spread_arm(
 
 /// A bat's wing on `arm`: the arm spread, five digits attached to its wrist
 /// and their fold and spread recorded, and the hind leg on its side.
-pub(crate) fn bat(rig: &mut Rig, book: &mut Book, trunk: &Trunk, arm: &Arm) -> Wing {
+pub(crate) fn bat(rig: &mut Rig, book: &mut Book, trunk: &Trunk, arm: &Arm, hand: Hand) -> Wing {
     let side = arm.side;
     let plane = trunk.plane(side, BAT_DIHEDRAL);
     let normal = arm.rest_normal(rig);
@@ -440,14 +497,19 @@ pub(crate) fn bat(rig: &mut Rig, book: &mut Book, trunk: &Trunk, arm: &Arm) -> W
     let mut digits = Vec::with_capacity(DIGITS.len());
     let mut helpers = Vec::with_capacity(3 * DIGITS.len());
     for digit in &DIGITS {
-        let lengths = digit.bones.map(|share| share * forearm);
+        let mut lengths = digit.bones.map(|share| share * forearm * hand.long);
+        lengths[2] *= hand.last;
         // Back along the forearm: `folded` is measured from the forearm's own
         // line out of the elbow, so a turn near a half turn lies alongside it.
         let metacarpal = swing(-toward_elbow, normal, side, digit.folded);
         let (fold, lean) = digit.phalanges;
         let first = (swing(metacarpal, normal, side, fold[0]) + away * lean[0]).normalize();
         let second = (swing(first, normal, side, fold[1]) + away * lean[1]).normalize();
-        let root_at = w + metacarpal * (0.02 * forearm);
+        let mut root_at = w + metacarpal * (0.02 * forearm);
+        if hand.off > 0.0 {
+            let behind = swing(toward_elbow, normal, side, std::f32::consts::FRAC_PI_2);
+            root_at += (away + behind * 0.6) * (hand.off * rig.joints[arm.wrist].radius);
+        }
         let knuckle_at = root_at + metacarpal * lengths[0];
         let middle_at = knuckle_at + first * lengths[1];
         let tip_at = middle_at + second * lengths[2];
@@ -536,6 +598,7 @@ pub(crate) fn bat(rig: &mut Rig, book: &mut Book, trunk: &Trunk, arm: &Arm) -> W
         forearm,
         trunk: trunk.length,
         normal,
+        hand,
     }
 }
 
@@ -567,6 +630,7 @@ pub(crate) fn glider(rig: &mut Rig, book: &mut Book, trunk: &Trunk, arm: &Arm) -
         forearm,
         trunk: trunk.length,
         normal,
+        hand: Hand::NONE,
     }
 }
 
@@ -1125,7 +1189,9 @@ impl Wing {
         };
         // A chain of joints as an edge, bone by bone; the leg by its length,
         // as a bat's spars blend it.
-        let chain = |joints: &[usize]| -> Edge { along_bones(rig, joints, SAMPLES, &self.helpers) };
+        let chain = |joints: &[usize]| -> Edge {
+            along_bones(rig, joints, self.hand.samples, &self.helpers)
+        };
         let half = HALF_THICKNESS * self.trunk;
         let mut pieces: Vec<(PolyMesh, Vec<f32>)> = Vec::new();
         // The plagiopatagium: from the arm in front, over the spars, to the
@@ -1135,8 +1201,8 @@ impl Wing {
         let (edges, attached, cape, hug, across) = if self.kind == Kind::Bat {
             let mut edges = vec![chain(&self.front(arm))];
             edges.extend(self.spars.iter().map(|spar| chain(spar)));
-            edges.push(along_chain(rig, &[hip, knee, ankle], SAMPLES));
-            (edges, (true, true), CAPE_CLING, None, 4)
+            edges.push(along_chain(rig, &[hip, knee, ankle], self.hand.samples));
+            (edges, (true, true), self.hand.cling, None, 4)
         } else {
             let edges: Vec<Edge> = self.seams.iter().map(|seam| seam.edge(SAMPLES)).collect();
             let (low, high) = edges
@@ -1176,7 +1242,7 @@ impl Wing {
             if hand.len() > 1 {
                 pieces.push(sheet(
                     &hand,
-                    (14, 4),
+                    (self.hand.rows, 4),
                     (false, false),
                     false,
                     (spread, body, 0.0, None),
@@ -1195,7 +1261,7 @@ impl Wing {
                 let neck_hold = nearest_hold(body, weights, neck_at);
                 // At rest the leading edge lies on the arm's leading side, in
                 // its plane and clear of its girth, from the neck to the thumb.
-                let clear = 3.0 * rig.joints[arm.elbow].radius.max(0.02 * self.trunk);
+                let clear = self.hand.lead * rig.joints[arm.elbow].radius.max(0.02 * self.trunk);
                 let lead: Edge = behind
                     .iter()
                     .enumerate()
@@ -1234,6 +1300,37 @@ impl Wing {
                 .uvs
                 .iter()
                 .map(|uv| Vec2::new((index as f32 + uv.x) / columns, uv.y))
+                .collect();
+            mesh.append(&piece);
+            reach.extend(out);
+        }
+        // The uropatagium, from the leg to the tail, in the first piece's column.
+        let tail: Vec<usize> = rig
+            .in_zone(Zone::Tail)
+            .iter()
+            .copied()
+            .filter(|&joint| rig.joints[joint].role == Role::Deform)
+            .collect();
+        let long = tail.windows(2).fold(0.0, |long, pair| {
+            long + Arm::at(rig, pair[0]).distance(Arm::at(rig, pair[1]))
+        });
+        if self.hand.apron && long > APRON * self.trunk {
+            let (mut piece, out) = sheet(
+                &[
+                    along_chain(rig, &[hip, knee, ankle], self.hand.samples),
+                    along_chain(rig, &tail, self.hand.samples),
+                ],
+                (10, 5),
+                (true, true),
+                true,
+                (spread, body, 0.0, None),
+                &self.plane,
+                half,
+            );
+            piece.uvs = piece
+                .uvs
+                .iter()
+                .map(|uv| Vec2::new(uv.x / columns, uv.y))
                 .collect();
             mesh.append(&piece);
             reach.extend(out);

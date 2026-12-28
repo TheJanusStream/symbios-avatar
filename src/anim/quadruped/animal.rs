@@ -56,12 +56,36 @@ fn going(rig: &Rig, stride: &Stride) -> f32 {
     t * t * (3.0 - 2.0 * t)
 }
 
+/// How long a foot may be from its knuckle to the tips of its toes, as a share of
+/// the leg over it, and still roll and fold as far as its kind's does. The
+/// longest-footed of the dogs, the cats and the hoofed ones is a corgi's cub, at
+/// 0.417.
+const LONG_FOOT: f32 = 0.42;
+
+/// How much of its kind's roll and fold the foot of `limb` has a leg for,
+/// `0..=1`.
+///
+/// Toes that hang from a knuckle need it as high over the ground as they are
+/// long. A badger's cub's are eight tenths of the leg that has to lift them:
+/// folded as far as a wolf's, they drove its wrist up to its shoulder, and the
+/// elbow went from one side of the leg to the other and back.
+fn limber(rig: &Rig, limb: Limb) -> f32 {
+    let joints = rig.in_zone(Zone::Extremity(limb));
+    let (Some([root, mid, ankle]), [pad, .., toe]) = (rig.limb_chain(limb), &joints[..]) else {
+        return 1.0;
+    };
+    let at = |joint: usize| rig.joints[joint].position;
+    let leg = at(root).distance(at(mid)) + at(mid).distance(at(ankle));
+    let foot = (at(*toe) + Vec3::Z * rig.joints[*toe].radius).distance(at(*pad));
+    (LONG_FOOT * leg / foot.max(f32::EPSILON)).min(1.0)
+}
+
 /// How far the foot of `limb` is rolled over its toes at `phase`, in radians.
-fn roll(rig: &Rig, terms: &Terms, gait: &Gait, stride: &Stride, phase: Phase) -> f32 {
+fn roll(rig: &Rig, limb: Limb, terms: &Terms, gait: &Gait, stride: &Stride, phase: Phase) -> f32 {
     // Only what goes ahead rolls: a step to the side leaves flat, and one
     // backward is not peeled off the toes it lands on.
     let along = Heading::toward(stride.direction).along().max(0.0);
-    let most = Beat::of(gait).read(terms.peel);
+    let most = Beat::of(gait).read(terms.peel) * limber(rig, limb);
     most * peeled(phase) * along * going(rig, stride)
 }
 
@@ -78,7 +102,7 @@ pub(in crate::anim) fn rolled(
     let Some(way) = rig.way.filter(|_| gait.duty < 1.0) else {
         return Vec3::ZERO;
     };
-    let turn = roll(rig, way.terms(), gait, stride, phase);
+    let turn = roll(rig, limb, way.terms(), gait, stride, phase);
     let joints = rig.in_zone(Zone::Extremity(limb));
     let ([pad, .., toe], true) = (&joints[..], turn > 0.0) else {
         return Vec3::ZERO;
@@ -178,9 +202,34 @@ pub(super) fn sink(rig: &Rig, limb: Limb, paw: Vec3) -> Option<f32> {
 /// the last, a foot held where it stood while the body gained speed let a
 /// horse's trunk down 21 mm in the frame before it left the ground.
 pub(super) fn bears(through: f32) -> f32 {
-    let end = (through.min(1.0 - through) / LEAVING).clamp(0.0, 1.0);
+    bears_over(through, LEAVING)
+}
+
+/// [`bears`], the weight taken and given up over `over` of the stance.
+fn bears_over(through: f32, over: f32) -> f32 {
+    let end = (through.min(1.0 - through) / over).clamp(0.0, 1.0);
     end * end * (3.0 - 2.0 * end)
 }
+
+/// [`bears`] for a paw that asks `past` more than its stride planned for, a leg
+/// `long`, in a stride that turns or goes nowhere, as much as `settling` says.
+///
+/// **The further a body has to come down, the longer it takes** (#584): turning
+/// where it stands on a 25 degree slope, a rhinoceros steps down onto the low side
+/// 20 cm under where it stood, on legs of 75, and with all of it taken in a quarter
+/// of a stance its trunk dropped and pitched 4.3 degrees in a frame.
+pub(super) fn bears_far(through: f32, past: f32, long: f32, settling: f32) -> f32 {
+    let far = ((past / long.max(f32::EPSILON) - NEAR) / (FAR - NEAR)).clamp(0.0, 1.0);
+    bears_over(through, LEAVING + (0.5 - LEAVING) * far * settling)
+}
+
+/// From how much of its leg's length a paw's ask is taken over longer than
+/// [`LEAVING`], and from where over the whole of its half of the stance.
+/// Provenance: **measured** (#584): turning on that slope a rhinoceros's paws ask for
+/// up to 0.47 and four in ten for over 0.05, a horse's for up to 0.20 and one in
+/// thirty.
+const NEAR: f32 = 0.05;
+const FAR: f32 = 0.12;
 
 /// [`depth`], and what the feet that stand at `cycle` ask past it: `standing` is
 /// each with where it is and how far through its stance.
@@ -560,7 +609,7 @@ where
             _ => {}
         }
         lay_toes(rig, pose, chain, pad, folded, (kin, beat), ground, |up| {
-            let rolls = roll(rig, terms, gait, stride, phase);
+            let rolls = roll(rig, limb, terms, gait, stride, phase);
             (contact_heading(stride, phase), rolls, up)
         });
         if let Phase::Swing(t) = phase {
@@ -604,7 +653,7 @@ fn fold(
     of: (Kin, Beat),
 ) {
     let rest = |joint: usize| rig.joints[joint].position;
-    let fold = folds(limb, of).0 * much;
+    let fold = folds(limb, of).0 * limber(rig, limb) * much;
     let hang = rest(pad).distance(rest(chain[2]));
     let raised = Vec3::new(0.0, hang * (1.0 - fold.det_cos()), -hang * fold.det_sin())
         * of.0.of_feet(FOLD_RAISES_PAWS, FOLD_RAISES_HOOVES);
@@ -616,6 +665,7 @@ fn fold(
     let long = rest(chain[0]).distance(rest(chain[1])) + rest(chain[1]).distance(rest(chain[2]));
     let long = long * folded_short(fold);
     let wrist = root + span.normalize_or_zero() * eased(span.length(), long);
+    let wrist = short_of_fold(rig, chain, root, wrist);
     two_bone(rig, pose, chain, wrist, side_pole(rig, chain, root, wrist));
 }
 
@@ -667,5 +717,6 @@ fn lay_toes<F>(
     let side = (flat * Vec3::Z).cross(up).normalize_or(-Vec3::X);
     let laid = turned_at(rig, pose, chain[2]).inverse() * Rot::axis_angle(side, -rolls) * flat;
     let flexed = 2.0 * laid.x.det_atan2(laid.w);
-    pose.rotations[pad] = laid * Rot::x(folded * (folds(limb, of).1 - wrapped(flexed)));
+    let fold = folds(limb, of).1 * limber(rig, limb);
+    pose.rotations[pad] = laid * Rot::x(folded * (fold - wrapped(flexed)));
 }

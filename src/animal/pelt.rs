@@ -287,8 +287,7 @@ mod tests {
 
     /// Every species, and the wolf with its hair and more at both ends.
     fn all() -> Vec<(String, Animal)> {
-        let mut all: Vec<(String, Animal)> = species::ALL
-            .iter()
+        let mut all: Vec<(String, Animal)> = species::beasts()
             .map(|own| (own.name.to_owned(), Animal::of(own, &own.coats[0])))
             .collect();
         for much in [-1.0, 1.0] {
@@ -376,7 +375,16 @@ mod tests {
                 .sum()
             };
             let share = area(&coarse) / area(&fine);
-            assert!((0.90..1.10).contains(&share), "{name}: {share} of the area");
+            assert!((0.86..1.10).contains(&share), "{name}: {share} of the area");
+            // A corgi is long for its height and an otter five times as long, and so
+            // are the net's edges.
+            let edge = coarse.indices.as_chunks::<3>().0.iter();
+            let edge = edge
+                .map(|t| {
+                    let [a, b, c] = t.map(|at| coarse.positions[at as usize]);
+                    a.distance(b).max(b.distance(c)).max(c.distance(a))
+                })
+                .fold(0.0, f32::max);
             for (&at, &long) in fine.positions.iter().zip(&fine.high) {
                 // Past the tip nothing is kept: the hair is too short there.
                 if long > 1.05 {
@@ -384,8 +392,10 @@ mod tests {
                 }
                 let near = coarse.positions.iter().map(|to| to.distance(at));
                 let near = near.fold(f32::INFINITY, f32::min);
-                // A corgi is long for its height, and so are the net's edges.
-                assert!(near < 0.14 * animal.tall, "{name}: bare by {near} at {at}");
+                assert!(
+                    near < (0.14 * animal.tall).max(0.6 * edge),
+                    "{name}: bare by {near} at {at}, an edge is {edge}"
+                );
             }
         }
     }

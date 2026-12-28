@@ -154,13 +154,7 @@ pub(crate) fn build(
             unwrap: UvUnwrap::default(),
             surface,
             eyes: Some(eyes),
-            beast: None,
-            adornments: None,
             beside: None,
-            tint: Vec::new(),
-            fur: None,
-            feet: Vec::new(),
-            wings: None,
         },
     };
     avatar.budget = avatar.measure();

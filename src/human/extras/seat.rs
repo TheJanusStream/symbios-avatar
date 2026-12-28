@@ -49,7 +49,7 @@ impl Seat {
 /// One person, as a maker sees them.
 pub(crate) struct Body<'a> {
     pub shaped: &'a Shaped,
-    pub template: &'static Template,
+    pub template: &'a Template,
     rig: &'a mut Rig,
     /// Their height over the reference figure's.
     pub scale: f32,
@@ -95,7 +95,7 @@ impl<'a> Body<'a> {
     /// head's.
     pub fn beast(
         shaped: &'a Shaped,
-        template: &'static Template,
+        template: &'a Template,
         rig: &'a mut Rig,
         [scale, head]: [f32; 2],
         tone: Vec3,

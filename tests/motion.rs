@@ -7,9 +7,11 @@
 
 use symbios_avatar::{
     Archetype, AvatarRecord, BODY_SUBDIVISIONS, CageConfig, FootingConfig, Gait, Ground,
-    Inertializer, Pose, QuadrupedParams, Rig, SkinConfig, Stride, Vec3, anim::gait,
-    anim::plant_feet_of, build_cage, catmull_clark, rig::skin,
+    Inertializer, Pose, Rig, SkinConfig, Stride, Vec3, anim::gait, anim::plant_feet_of, build_cage,
+    catmull_clark, rig::skin,
 };
+
+use crate::kinds::animal;
 
 /// Walks one body through a full cycle, asserting every step is within reach.
 #[track_caller]
@@ -49,8 +51,7 @@ fn every_rerolled_body_can_walk() {
     // their crosses (#366), and a family is its own corner of the space: a
     // horse's high hock and a cat's short legs fail in different places.
     for seed in 0..120i64 {
-        let mut beast =
-            AvatarRecord::new("Runner", Archetype::Quadruped(QuadrupedParams::default()));
+        let mut beast = animal("wolf");
         beast.reroll(seed);
         assert_walks(&beast, &format!("quadruped seed {seed}"));
     }
@@ -60,10 +61,7 @@ fn every_rerolled_body_can_walk() {
 fn a_gait_keeps_a_body_up_at_every_moment() {
     // Losing every contact at once is the difference between a walk and a
     // stumble, and it has to hold continuously rather than on average.
-    for archetype in [
-        Archetype::default(),
-        Archetype::Quadruped(QuadrupedParams::default()),
-    ] {
+    for archetype in [Archetype::default(), animal("wolf").archetype] {
         let record = AvatarRecord::new("Steady", archetype);
         let rig = Rig::from_skeleton(&record.skeleton()).expect("rigs");
         let gait = Gait::natural(&rig);
@@ -403,10 +401,7 @@ fn swinging_arms_leaves_the_limbs_the_body_stands_on_alone() {
 
     for (name, archetype) in [
         ("biped", Archetype::default()),
-        (
-            "quadruped",
-            Archetype::Quadruped(QuadrupedParams::default()),
-        ),
+        ("quadruped", animal("wolf").archetype),
     ] {
         let rig = Rig::from_skeleton(&archetype.skeleton(&symbios_avatar::Composites::default()))
             .expect("rigs");
@@ -478,10 +473,7 @@ fn a_limb_folds_the_way_its_own_plan_says_it_folds() {
 
     for (name, archetype) in [
         ("biped", Archetype::default()),
-        (
-            "quadruped",
-            Archetype::Quadruped(QuadrupedParams::default()),
-        ),
+        ("quadruped", animal("wolf").archetype),
     ] {
         let rig = Rig::from_skeleton(&archetype.skeleton(&symbios_avatar::Composites::default()))
             .expect("rigs");
@@ -528,7 +520,8 @@ fn a_plan_that_states_its_own_bend_is_believed_over_the_fallback() {
     // the line from its thigh to its hock.
     use symbios_avatar::{Limb, Zone};
 
-    let mut skeleton = Archetype::Quadruped(QuadrupedParams::default())
+    let mut skeleton = animal("wolf")
+        .archetype
         .skeleton(&symbios_avatar::Composites::default());
     for limb in [Limb::HindLeft, Limb::HindRight] {
         let upper: Vec<usize> = (0..skeleton.nodes.len())

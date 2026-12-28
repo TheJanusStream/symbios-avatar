@@ -8,8 +8,8 @@ use glam::{Vec2, Vec3};
 
 use super::kit::Kit;
 use super::skull::{angles, dir, smooth};
-use super::strands::EVEN;
 use crate::det::DetMath;
+use crate::hair::mask::EVEN;
 
 /// What a cloud is.
 #[derive(Clone, Copy)]

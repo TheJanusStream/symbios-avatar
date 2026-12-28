@@ -18,7 +18,7 @@
 //! hope that none had been missed.
 //!
 //! So the seam is drawn where it can be checked: these modules own *what the
-//! numbers are*, [`super::humanoid`] and [`super::quadruped`] own *what the
+//! numbers are*, [`super::humanoid`] owns *what the
 //! graph is*, and a new composite is a term in one function rather than a sweep
 //! through a thousand-line one.
 //!
@@ -47,6 +47,3 @@
 //! four provenance tags mean.
 
 pub(crate) mod humanoid;
-pub(super) mod quadruped;
-pub(super) mod winged;
-mod winged_head;

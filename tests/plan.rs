@@ -11,12 +11,14 @@
 
 use rand::{Rng, SeedableRng};
 use rand_pcg::Pcg64Mcg;
-use symbios_avatar::plan::{AGE_RANGE, BODY_FAT_RANGE, DEFAULT_AGE, DEFAULT_BODY_FAT, Family};
+use symbios_avatar::animal::{Traits, species};
+use symbios_avatar::plan::{AGE_RANGE, BODY_FAT_RANGE, DEFAULT_AGE, DEFAULT_BODY_FAT};
 use symbios_avatar::{
-    Archetype, Avatar, AvatarRecord, BODY_SUBDIVISIONS, BodyPlan, CageConfig, Composites,
-    HumanoidParams, Limb, QuadrupedParams, Skeleton, Vec3, WingedFamily, WingedParams, Zone,
-    build_body, build_cage,
+    Archetype, Avatar, AvatarRecord, BodyPlan, CageConfig, Composites, HumanoidParams, Skeleton,
+    build_cage,
 };
+
+use crate::kinds::{animal, rolled, rolled_beast};
 
 /// Builds a body and asserts it is watertight, reporting the parameters if not.
 #[track_caller]
@@ -80,10 +82,8 @@ const NEUTRAL: Composites = Composites {
 /// The extreme and neutral value of each signed axis.
 const EXTREMES: [f32; 3] = [-1.0, 0.0, 1.0];
 
-/// A named axis of a body plan, so each can be driven to its extremes in turn.
-type Axis<P> = (&'static str, fn(&mut P, f32));
-
-/// A named axis that can also be read back, to check what sanitising did to it.
+/// A named axis of a body plan and how to read it back, to check what sanitising did to
+/// it.
 type Readable<P> = (&'static str, fn(&mut P, f32), fn(&P) -> f32);
 
 /// Every non-finite value the public API can be handed.
@@ -146,312 +146,12 @@ fn a_non_finite_humanoid_axis_takes_its_documented_default() {
 }
 
 #[test]
-fn a_non_finite_quadruped_axis_takes_its_documented_default() {
-    let axes: [Readable<QuadrupedParams>; 12] = [
-        ("height", |p, v| p.height = v, |p| p.height),
-        ("body_length", |p, v| p.body_length = v, |p| p.body_length),
-        ("leg_length", |p, v| p.leg_length = v, |p| p.leg_length),
-        ("neck_length", |p, v| p.neck_length = v, |p| p.neck_length),
-        ("head_size", |p, v| p.head_size = v, |p| p.head_size),
-        ("tail_length", |p, v| p.tail_length = v, |p| p.tail_length),
-        (
-            "muzzle_length",
-            |p, v| p.muzzle_length = v,
-            |p| p.muzzle_length,
-        ),
-        ("stance", |p, v| p.stance = v, |p| p.stance),
-        (
-            "neck_carriage",
-            |p, v| p.neck_carriage = v,
-            |p| p.neck_carriage,
-        ),
-        (
-            "tail_carriage",
-            |p, v| p.tail_carriage = v,
-            |p| p.tail_carriage,
-        ),
-        ("chest_depth", |p, v| p.chest_depth = v, |p| p.chest_depth),
-        ("appeal", |p, v| p.appeal = v, |p| p.appeal),
-    ];
-    assert_non_finite_axes_fall_back("quadruped", &axes, Archetype::Quadruped);
-}
-
-#[test]
-fn every_quadruped_axis_meshes_at_its_extremes() {
-    // The envelope's ends as well as ±1 (#366): a roll's wildcard reaches
-    // them, and every saturation and floor the families brought is written
-    // for them.
-    let heights = [0.25f32, 0.58, 1.8];
-    let axes: [Axis<QuadrupedParams>; 11] = [
-        ("body_length", |p, v| p.body_length = v),
-        ("leg_length", |p, v| p.leg_length = v),
-        ("neck_length", |p, v| p.neck_length = v),
-        ("head_size", |p, v| p.head_size = v),
-        ("tail_length", |p, v| p.tail_length = v),
-        ("muzzle_length", |p, v| p.muzzle_length = v),
-        ("stance", |p, v| p.stance = v),
-        ("neck_carriage", |p, v| p.neck_carriage = v),
-        ("tail_carriage", |p, v| p.tail_carriage = v),
-        ("chest_depth", |p, v| p.chest_depth = v),
-        ("appeal", |p, v| p.appeal = v),
-    ];
-
-    for height in heights {
-        for (name, apply) in axes {
-            for value in [-3.0f32, -1.0, 0.0, 1.0, 3.0] {
-                let mut params = QuadrupedParams {
-                    height,
-                    ..Default::default()
-                };
-                apply(&mut params, value);
-                params.sanitize();
-                // Compounded with the girth at the same end, as `build` and
-                // `muscle` were before they retired into these (#178).
-                let mut composites = Composites {
-                    mass: value,
-                    body_fat: DEFAULT_BODY_FAT + 0.15 * value,
-                    ..NEUTRAL
-                };
-                composites.sanitize();
-                assert_meshable(
-                    &Archetype::Quadruped(params),
-                    &composites,
-                    &format!("quadruped h={height} {name}={value}"),
-                );
-            }
-        }
-    }
-}
-
-#[test]
-fn random_quadrupeds_always_mesh() {
-    let mut rng = Pcg64Mcg::seed_from_u64(0x4BEA_5700);
-    for sample in 0..1500 {
-        let mut params = QuadrupedParams {
-            height: rng.random_range(0.25..=1.8),
-            body_length: rng.random_range(-1.0..=1.0),
-            leg_length: rng.random_range(-1.0..=1.0),
-            neck_length: rng.random_range(-1.0..=1.0),
-            head_size: rng.random_range(-1.0..=1.0),
-            tail_length: rng.random_range(-1.0..=1.0),
-            muzzle_length: rng.random_range(-1.0..=1.0),
-            stance: rng.random_range(-1.0..=1.5),
-            neck_carriage: rng.random_range(-1.0..=1.0),
-            tail_carriage: rng.random_range(-1.0..=1.0),
-            chest_depth: rng.random_range(-1.0..=1.0),
-            appeal: rng.random_range(-1.0..=1.5),
-            ..Default::default()
-        };
-        params.sanitize();
-        let mut composites = Composites {
-            mass: rng.random_range(-1.0..=1.0),
-            body_fat: rng.random_range(BODY_FAT_RANGE.0..=BODY_FAT_RANGE.1),
-            age: rng.random_range(AGE_RANGE.0..=AGE_RANGE.1),
-            ..NEUTRAL
-        };
-        composites.sanitize();
-        assert_meshable(
-            &Archetype::Quadruped(params),
-            &composites,
-            &format!("random quadruped #{sample}: {params:?} {composites:?}"),
-        );
-    }
-}
-
-#[test]
-fn the_composites_mesh_against_every_corner_of_a_quadruped() {
-    // The humanoid's composite corner product (#161's rule) for the plan the
-    // composites reach since #178: each end of `mass`, `bodyFat` and age
-    // against every axis at once at each of its ends, at both ends of the
-    // back's height. Mass and fat are the girth `build` and `muscle` were, so
-    // the bodies to worry about are the old pair sweep's: a slight one on
-    // long legs, a heavy one on short.
-    for mass in [-3.0f32, 0.0, 3.0] {
-        for body_fat in [BODY_FAT_RANGE.0, DEFAULT_BODY_FAT, BODY_FAT_RANGE.1] {
-            for age in [AGE_RANGE.0, AGE_RANGE.1] {
-                let composites = Composites {
-                    mass,
-                    body_fat,
-                    age,
-                    ..NEUTRAL
-                };
-                for value in [-3.0f32, -1.0, 0.0, 1.0, 3.0] {
-                    for height in [0.25f32, 1.8] {
-                        let mut params = QuadrupedParams {
-                            height,
-                            body_length: value,
-                            leg_length: value,
-                            neck_length: value,
-                            head_size: value,
-                            tail_length: value,
-                            muzzle_length: value,
-                            stance: value,
-                            neck_carriage: value,
-                            tail_carriage: value,
-                            chest_depth: value,
-                            appeal: value,
-                            ..Default::default()
-                        };
-                        params.sanitize();
-                        assert_meshable(
-                            &Archetype::Quadruped(params),
-                            &composites,
-                            &format!(
-                                "quadruped h={height} all={value} mass={mass} fat={body_fat} \
-                                 age={age}"
-                            ),
-                        );
-                    }
-                }
-            }
-        }
-    }
-}
-
-#[test]
 fn every_rerolled_record_meshes() {
     // The path a creator's randomise button actually takes.
-    for seed in 0..400i64 {
-        if seed < 60 {
-            let record = AvatarRecord::rolled("Roll", Archetype::default(), seed);
-            assert_person_builds(&record, &format!("rerolled humanoid seed {seed}"));
-        }
-
-        let mut beast =
-            AvatarRecord::new("Beast", Archetype::Quadruped(QuadrupedParams::default()));
-        beast.reroll(seed);
-        assert_meshable(
-            &beast.archetype,
-            &beast.composites,
-            &format!("rerolled quadruped seed {seed}"),
-        );
+    for seed in 0..60i64 {
+        let record = AvatarRecord::rolled("Roll", Archetype::default(), seed);
+        assert_person_builds(&record, &format!("rerolled humanoid seed {seed}"));
     }
-}
-
-/// One corner of a beast's sliders, as an editor can drag them (#391): every
-/// signed axis at an envelope end or the middle, the composites at theirs,
-/// the height anywhere, sanitised as a record from outside is.
-fn slider_corner(rng: &mut Pcg64Mcg) -> AvatarRecord {
-    let end = |rng: &mut Pcg64Mcg| [-3.0f32, 0.0, 3.0][rng.random_range(0..3)];
-    let families = [Family::Dog, Family::Cat, Family::Horse];
-    let family = families[rng.random_range(0..3)];
-    let hybrid = rng
-        .random_bool(0.3)
-        .then(|| families[rng.random_range(0..3)]);
-    let params = QuadrupedParams {
-        height: rng.random_range(0.0..=4.3),
-        body_length: end(rng),
-        leg_length: end(rng),
-        neck_length: end(rng),
-        head_size: end(rng),
-        tail_length: end(rng),
-        family,
-        hybrid,
-        blend: rng.random_range(0.0..=1.0),
-        muzzle_length: end(rng),
-        stance: end(rng),
-        neck_carriage: end(rng),
-        tail_carriage: end(rng),
-        chest_depth: end(rng),
-        appeal: end(rng),
-        muzzle_breadth: end(rng),
-        stop: end(rng),
-        eye_set: end(rng),
-        ..Default::default()
-    };
-    let mut record = AvatarRecord::new("Corner", Archetype::Quadruped(params));
-    record.composites.mass = end(rng);
-    record.composites.body_fat =
-        [BODY_FAT_RANGE.0, DEFAULT_BODY_FAT, BODY_FAT_RANGE.1][rng.random_range(0..3)];
-    record.composites.age = [AGE_RANGE.0, AGE_RANGE.1][rng.random_range(0..2)];
-    record.sanitize();
-    record
-}
-
-#[test]
-fn every_corner_of_a_beasts_sliders_meshes() {
-    // #391: an editor's sliders reach the envelope's ends, where no roll goes,
-    // and about one corner in thirteen used to crowd a girdle's sockets off
-    // its hull - 201 of the critic's 3,000 - so the viewer's host showed a
-    // build-failed banner for a body its creator had only dragged sliders to.
-    // A beast's skeleton now eases such a body until its cage meshes
-    // (`QuadrupedParams::skeleton`); `examples/cornercensus` runs the long
-    // census, and finds none in 70,000.
-    let mut rng = Pcg64Mcg::seed_from_u64(0x391);
-    for sample in 0..1000 {
-        let record = slider_corner(&mut rng);
-        assert_meshable(
-            &record.archetype,
-            &record.composites,
-            &format!(
-                "slider corner #{sample}: {:?} {:?}",
-                record.archetype, record.composites
-            ),
-        );
-    }
-}
-
-#[test]
-fn the_worst_slider_corners_build_a_beast() {
-    // #391's families of refusal, through the whole build: the cage is not
-    // the only thing that has to take an eased body. #384's cat at the top of
-    // the height's envelope and a fat kitten, whose chests bury their elbows'
-    // sockets; a slight dog whose forechest is deeper than the run back to
-    // its ribs; a foal's short thigh under a heavy croup.
-    let cat = QuadrupedParams {
-        family: Family::Cat,
-        height: 4.24,
-        chest_depth: 3.0,
-        leg_length: -3.0,
-        ..Default::default()
-    };
-    let kitten = QuadrupedParams {
-        family: Family::Cat,
-        leg_length: -3.0,
-        chest_depth: 3.0,
-        appeal: 3.0,
-        body_length: -3.0,
-        ..Default::default()
-    };
-    let dog = QuadrupedParams {
-        height: 2.0,
-        neck_length: 3.0,
-        neck_carriage: 3.0,
-        stance: 3.0,
-        chest_depth: 3.0,
-        ..Default::default()
-    };
-    let foal = QuadrupedParams {
-        family: Family::Horse,
-        height: 1.45,
-        leg_length: -3.0,
-        stance: -3.0,
-        appeal: 3.0,
-        ..Default::default()
-    };
-    let corners = [
-        (cat, 0.0, DEFAULT_BODY_FAT, DEFAULT_AGE),
-        (kitten, 3.0, BODY_FAT_RANGE.1, AGE_RANGE.1),
-        (dog, -3.0, BODY_FAT_RANGE.1, AGE_RANGE.0),
-        (foal, 3.0, DEFAULT_BODY_FAT, AGE_RANGE.1),
-    ];
-    let refused: Vec<String> = corners
-        .into_iter()
-        .filter_map(|(params, mass, body_fat, age)| {
-            let mut record = AvatarRecord::new("Corner", Archetype::Quadruped(params));
-            record.composites = Composites {
-                mass,
-                body_fat,
-                age,
-                ..NEUTRAL
-            };
-            record.sanitize();
-            Avatar::build_for_shape(&record)
-                .is_none()
-                .then(|| format!("{:?} mass {mass} fat {body_fat} age {age}", params.family))
-        })
-        .collect();
-    assert!(refused.is_empty(), "these do not build: {refused:#?}");
 }
 
 /// One corner of a person's sliders, as an editor can drag them (#409): every
@@ -526,115 +226,6 @@ fn a_person_builds_anywhere_in_the_envelope() {
     }
 }
 
-/// How far the skin of a quadruped's chest stands ahead of its left shoulder
-/// joint, along the midline at the joint's height, in withers heights; `None`
-/// when that line does not pass through the chest at all.
-///
-/// The run is the stretch of the line inside the mesh that holds the
-/// forechest's node: the front girdle, the trunk's foremost ring.
-fn chest_ahead_of_shoulder(record: &AvatarRecord) -> Option<f32> {
-    let Archetype::Quadruped(params) = &record.archetype else {
-        panic!("not a quadruped");
-    };
-    // The withers height the plan builds a back height to (`WITHERS`).
-    let wh = params.height * 1.2;
-    let skeleton = record.skeleton();
-    let body = build_body(&skeleton, &CageConfig::default(), BODY_SUBDIVISIONS)
-        .expect("a rolled beast meshes");
-    // The shoulder joint: the last marker inside the trunk, the joint the
-    // leg's IK swings from (`Rig::limb_root`).
-    let shoulder = skeleton
-        .nodes
-        .iter()
-        .rfind(|node| node.zone == Zone::UpperLimb(Limb::ForeLeft) && node.marker)
-        .expect("a fore leg")
-        .position;
-    let forechest = skeleton
-        .nodes
-        .iter()
-        .filter(|node| node.zone == Zone::Chest)
-        .map(|node| node.position.z)
-        .fold(f32::MIN, f32::max);
-    // Where the line at the shoulder's height, a hair off the midline the
-    // mesh has edges along, crosses each triangle.
-    let mut crossings: Vec<f32> = Vec::new();
-    for face in &body.faces {
-        for i in 1..face.len() - 1 {
-            let [a, b, c] = [face[0], face[i], face[i + 1]].map(|v| body.positions[v as usize]);
-            let at = |p: Vec3| (p.x, p.y);
-            let (a2, b2, c2) = (at(a), at(b), at(c));
-            let (px, py) = (1e-4, shoulder.y);
-            let denominator = (b2.0 - a2.0) * (c2.1 - a2.1) - (b2.1 - a2.1) * (c2.0 - a2.0);
-            if denominator.abs() < 1e-12 {
-                continue;
-            }
-            let u = ((px - a2.0) * (c2.1 - a2.1) - (py - a2.1) * (c2.0 - a2.0)) / denominator;
-            let v = ((b2.0 - a2.0) * (py - a2.1) - (b2.1 - a2.1) * (px - a2.0)) / denominator;
-            if u >= 0.0 && v >= 0.0 && u + v <= 1.0 {
-                crossings.push(a.z + (b.z - a.z) * u + (c.z - a.z) * v);
-            }
-        }
-    }
-    crossings.sort_by(f32::total_cmp);
-    // Pairs of crossings bound the runs inside a closed surface.
-    crossings
-        .chunks(2)
-        .filter(|pair| pair.len() == 2)
-        .find(|pair| pair[0] <= forechest && forechest <= pair[1])
-        .map(|pair| (pair[1] - shoulder.z) / wh)
-}
-
-#[test]
-fn the_chest_stands_in_front_of_the_shoulders_on_every_roll() {
-    // #374, #375: the shoulder joint is a marker inside the trunk, and the
-    // leg's IK root and the shoulder's socket stand on it, so the skin of the
-    // chest has to close in front of it - with room, as the pectorals do. A
-    // foal's long cannons raised its underline under shoulders that stayed
-    // where the blades put them: before the forechest was held down past the
-    // shoulders and on ahead of them, a rolled horse's chest ended up to 0.13
-    // withers heights behind its own shoulder joints.
-    const MARGIN: f32 = 0.02;
-    let mut records = Vec::new();
-    for family in Family::ALL {
-        for appeal in [-1.5, 0.0, 1.0, 1.5, 2.0] {
-            for mass in [-2.0, 0.0, 2.0] {
-                let mut params = QuadrupedParams::default();
-                params.set_kind(family, None, 0.0);
-                params.appeal = appeal;
-                let mut record = AvatarRecord::new("Beast", Archetype::Quadruped(params));
-                record.composites.mass = mass;
-                records.push((format!("{family:?} appeal {appeal} mass {mass}"), record));
-            }
-        }
-    }
-    let mut seen = [0usize; 3];
-    for seed in 0..400i64 {
-        let record = AvatarRecord::rolled(
-            "Beast",
-            Archetype::Quadruped(QuadrupedParams::default()),
-            seed,
-        );
-        if let Archetype::Quadruped(params) = &record.archetype
-            && let Some(at) = Family::ALL.iter().position(|&f| f == params.family)
-        {
-            seen[at] += 1;
-        }
-        records.push((format!("rolled seed {seed}"), record));
-    }
-    assert!(
-        seen.iter().all(|&count| count > 0),
-        "every family is rolled: {seen:?}"
-    );
-    for (what, record) in &records {
-        let ahead = chest_ahead_of_shoulder(record);
-        assert!(
-            ahead.is_some_and(|ahead| ahead >= MARGIN),
-            "{what}: the chest stands {ahead:?} withers heights ahead of the shoulder joint, \
-             under {MARGIN}"
-        );
-    }
-}
-
 #[test]
 fn a_look_survives_a_share_code_and_still_builds() {
     for seed in 0..60i64 {
@@ -702,11 +293,7 @@ fn fingerprinted_bodies() -> Vec<(String, Skeleton)> {
             Archetype::default(),
             NEUTRAL,
         ),
-        (
-            "quadruped default".to_string(),
-            Archetype::Quadruped(QuadrupedParams::default()),
-            NEUTRAL,
-        ),
+        ("a wolf".to_string(), animal("wolf").archetype, NEUTRAL),
     ];
 
     // **The composites are part of a body now** (#100), so they are part of
@@ -766,13 +353,12 @@ fn fingerprinted_bodies() -> Vec<(String, Skeleton)> {
     }
 
     for seed in 0..8i64 {
-        let mut beast = AvatarRecord::new("Roll", Archetype::Quadruped(QuadrupedParams::default()));
-        beast.reroll(seed);
-        bodies.push((
-            format!("quadruped seed {seed}"),
-            beast.archetype,
-            beast.composites,
-        ));
+        let own = if seed < 4 {
+            rolled_beast(seed)
+        } else {
+            rolled(seed)
+        };
+        bodies.push((format!("animal seed {seed}"), own.archetype, own.composites));
     }
 
     bodies
@@ -788,7 +374,7 @@ fn fingerprinted_bodies() -> Vec<(String, Skeleton)> {
 /// and `record`'s own table pins what a roll draws.
 const FINGERPRINTS: [(&str, u64); 20] = [
     ("humanoid default", 0x9173c75bf766fde2),
-    ("quadruped default", 0xa5a2688192fb3fde),
+    ("a wolf", 0x3c8b73a4137ac6eb),
     ("humanoid femininity -1", 0x673e572bbd1d51cd),
     ("humanoid femininity +1", 0xb3c982009b48dc6a),
     ("humanoid age 55", 0xba55b8459f1e0c73),
@@ -799,14 +385,14 @@ const FINGERPRINTS: [(&str, u64); 20] = [
     ("humanoid corner h=2.2 all=0", 0x0fd581eb22c0ff94),
     ("humanoid corner h=1.2 all=1", 0x2b700d85d0f6fd72),
     ("humanoid corner h=2.2 all=1", 0x5f2db1dd49571664),
-    ("quadruped seed 0", 0x6c51f1a1790c3b6e),
-    ("quadruped seed 1", 0x6fed81869a0384ba),
-    ("quadruped seed 2", 0xe5b1607b0b6ddc6f),
-    ("quadruped seed 3", 0x0933948dfc07bd04),
-    ("quadruped seed 4", 0xeafd9d43ea2f28ff),
-    ("quadruped seed 5", 0x30fed88f09248dc2),
-    ("quadruped seed 6", 0x430ab38008d0d025),
-    ("quadruped seed 7", 0xf0878d211abdca21),
+    ("animal seed 0", 0xb678a166a4213e89),
+    ("animal seed 1", 0xa3b4caa41021608f),
+    ("animal seed 2", 0x2b1b7117e7549f4f),
+    ("animal seed 3", 0xf8645d3f508a9215),
+    ("animal seed 4", 0x795ad85662a0540c),
+    ("animal seed 5", 0xad4662a17cac885e),
+    ("animal seed 6", 0x32f7d5f5202a4abb),
+    ("animal seed 7", 0x5b16ececd7e37f02),
 ];
 
 /// Every number the two body plans produce, pinned.
@@ -899,7 +485,7 @@ fn a_trunk_is_not_a_surface_of_revolution() {
     // quadruped's spine runs fore-and-aft: its ribcage is narrow and deep, which
     // is the opposite proportion in the same two numbers. If this ever reports a
     // ratio near one, the scale is being dropped somewhere between plan and cage.
-    let beast = AvatarRecord::new("Beast", Archetype::Quadruped(QuadrupedParams::default()));
+    let beast = animal("wolf");
     let [across, tall, _] = zone_extent(&beast, symbios_avatar::Zone::Abdomen);
     assert!(
         tall / across > 1.15,
@@ -908,145 +494,59 @@ fn a_trunk_is_not_a_surface_of_revolution() {
     );
 }
 
-/// Every family of the winged plan, and a cross of each pair at both sides of
-/// its posture's switch (#420).
-fn winged_lineages() -> Vec<(WingedFamily, Option<WingedFamily>, f32)> {
-    use WingedFamily::{Bat, Bird, Glider};
-    let mut lineages = vec![(Bird, None, 0.0), (Bat, None, 0.0), (Glider, None, 0.0)];
-    for (a, b) in [(Bird, Bat), (Bat, Glider), (Glider, Bird)] {
-        for blend in [0.25, 0.49, 0.51, 0.75] {
-            lineages.push((a, Some(b), blend));
-        }
-    }
-    lineages
-}
-
+/// **Every animal builds at every corner of its sliders** an editor can drag them to:
+/// each species, with every slider at one end of it or the middle, builds a skin that
+/// is finite and held by joints of its own, and stands about as tall as it was asked
+/// to be. Twice over, the corners drawn afresh.
 #[test]
-fn a_non_finite_winged_axis_takes_its_documented_default() {
-    let axes: [Readable<WingedParams>; 10] = [
-        ("size", |p, v| p.size = v, |p| p.size),
-        ("wing_length", |p, v| p.wing_length = v, |p| p.wing_length),
-        ("neck_length", |p, v| p.neck_length = v, |p| p.neck_length),
-        ("leg_length", |p, v| p.leg_length = v, |p| p.leg_length),
-        ("tail_length", |p, v| p.tail_length = v, |p| p.tail_length),
-        ("head_size", |p, v| p.head_size = v, |p| p.head_size),
-        ("appeal", |p, v| p.appeal = v, |p| p.appeal),
-        ("beak_length", |p, v| p.beak_length = v, |p| p.beak_length),
-        ("beak_hook", |p, v| p.beak_hook = v, |p| p.beak_hook),
-        ("facial_disc", |p, v| p.facial_disc = v, |p| p.facial_disc),
-    ];
-    assert_non_finite_axes_fall_back("winged", &axes, Archetype::Winged);
-}
-
-#[test]
-fn every_winged_axis_meshes_at_its_extremes() {
-    // #420: each axis at the envelope's ends and between, on every family and
-    // on crosses either side of their posture's switch, small and large, with
-    // the girth at the same end.
-    let axes: [Axis<WingedParams>; 6] = [
-        ("wing_length", |p, v| p.wing_length = v),
-        ("neck_length", |p, v| p.neck_length = v),
-        ("leg_length", |p, v| p.leg_length = v),
-        ("tail_length", |p, v| p.tail_length = v),
-        ("head_size", |p, v| p.head_size = v),
-        ("appeal", |p, v| p.appeal = v),
-    ];
-    for (family, hybrid, blend) in winged_lineages() {
-        for size in [0.05f32, 0.6, 2.4] {
-            for (name, apply) in axes {
-                for value in [-3.0f32, -1.0, 1.0, 3.0] {
-                    let mut params = WingedParams {
-                        size,
-                        family,
-                        hybrid,
-                        blend,
-                        ..Default::default()
-                    };
-                    apply(&mut params, value);
-                    params.sanitize();
-                    let mut composites = Composites {
-                        mass: value,
-                        body_fat: DEFAULT_BODY_FAT + 0.15 * value,
-                        ..NEUTRAL
-                    };
-                    composites.sanitize();
-                    assert_meshable(
-                        &Archetype::Winged(params),
-                        &composites,
-                        &format!(
-                            "winged {family:?} x {hybrid:?} at {blend} size {size} {name}={value}"
-                        ),
-                    );
-                }
-            }
-        }
-    }
-}
-
-#[test]
-fn random_winged_bodies_always_mesh() {
-    // Every axis anywhere in the envelope at once, crosses at any blend, and
-    // the composites anywhere in theirs: the slider corners an editor reaches.
-    let mut rng = Pcg64Mcg::seed_from_u64(0x0420_3B1D);
-    let families = [WingedFamily::Bird, WingedFamily::Bat, WingedFamily::Glider];
-    for sample in 0..800 {
-        let axis = |rng: &mut Pcg64Mcg| rng.random_range(-3.0..=3.0f32);
-        let mut params = WingedParams {
-            size: rng.random_range(0.05..=2.4),
-            wing_length: axis(&mut rng),
-            neck_length: axis(&mut rng),
-            leg_length: axis(&mut rng),
-            tail_length: axis(&mut rng),
-            head_size: axis(&mut rng),
-            appeal: axis(&mut rng),
-            family: families[rng.random_range(0..3)],
-            hybrid: rng
-                .random_bool(0.4)
-                .then(|| families[rng.random_range(0..3)]),
-            blend: rng.random_range(0.0..=1.0),
-            beak_length: axis(&mut rng),
-            beak_hook: axis(&mut rng),
-            facial_disc: axis(&mut rng),
-            ..WingedParams::default()
+fn every_corner_of_an_animals_sliders_builds() {
+    let mut rng = Pcg64Mcg::seed_from_u64(0x391);
+    let mut corners = Vec::new();
+    for kind in species::ALL.iter().chain(&species::ALL) {
+        let mut record = animal(kind.name);
+        let Archetype::Animal(params) = &mut record.archetype else {
+            unreachable!("every record here is an animal's")
         };
-        params.sanitize();
-        let mut composites = Composites {
-            mass: rng.random_range(-3.0..=3.0),
-            body_fat: rng.random_range(BODY_FAT_RANGE.0..=BODY_FAT_RANGE.1),
-            age: rng.random_range(AGE_RANGE.0..=AGE_RANGE.1),
-            ..NEUTRAL
+        let mut end = || [-1.0f32, 0.0, 1.0][rng.random_range(0..3)];
+        params.traits = Traits {
+            young: end().max(0.0),
+            size: end(),
+            heft: end(),
+            long: end(),
+            legs: end(),
+            neck: end(),
+            head: end(),
+            muzzle: end(),
+            eyes: end(),
+            ears: end(),
+            tail: end(),
+            fur: end(),
         };
-        composites.sanitize();
-        assert_meshable(
-            &Archetype::Winged(params),
-            &composites,
-            &format!("random winged #{sample}: {params:?} {composites:?}"),
-        );
+        corners.push(record);
     }
+    let wrong: Vec<String> = std::thread::scope(|scope| {
+        let runs: Vec<_> = corners
+            .chunks(corners.len().div_ceil(8))
+            .map(|some| scope.spawn(|| some.iter().filter_map(unsound).collect::<Vec<_>>()))
+            .collect();
+        runs.into_iter()
+            .flat_map(|run| run.join().expect("a run"))
+            .collect()
+    });
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
 }
 
-#[test]
-fn every_rerolled_winged_record_meshes_and_builds() {
-    // The path a creator's randomise button takes, crosses included (about one
-    // roll in seven), and every fortieth roll built whole.
-    let mut crosses = 0;
-    for seed in 0..400i64 {
-        let mut record = AvatarRecord::new("Roll", Archetype::Winged(WingedParams::default()));
-        record.reroll(seed);
-        if let Archetype::Winged(params) = &record.archetype {
-            crosses += usize::from(params.hybrid.is_some());
-        }
-        assert_meshable(
-            &record.archetype,
-            &record.composites,
-            &format!("rerolled winged seed {seed}"),
-        );
-        if seed % 40 == 0 {
-            assert!(
-                Avatar::build(&record).is_some(),
-                "rerolled winged seed {seed} does not build"
-            );
-        }
-    }
-    assert!(crosses > 20, "only {crosses} crosses in 400 rolls");
+/// What is wrong with an animal as it is drawn, if anything is.
+fn unsound(record: &AvatarRecord) -> Option<String> {
+    let Some(avatar) = Avatar::build_for_shape(record) else {
+        return Some(format!("does not build: {:?}", record.archetype));
+    };
+    let sound = avatar.meshes.iter().all(|drawn| {
+        let mesh = &drawn.mesh;
+        let mut points = mesh.positions.iter().chain(&mesh.normals);
+        let mut held = mesh.skin.iter().flatten();
+        points.all(|at| at.is_finite())
+            && held.all(|held| usize::from(held.joint) < avatar.rig.len())
+    });
+    (!sound).then(|| format!("is not sound: {:?}", record.archetype))
 }

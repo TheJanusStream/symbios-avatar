@@ -492,8 +492,8 @@ fn stocking(
         let place = &template.places[at];
         !place.head && !place.inside && place.at.y < 0.60 && place.at.x.abs() < 0.30
     };
-    for at in 0..template.places.len() {
-        if legs(at) && template.places[at].at.y < leg.top - 0.030 {
+    for (at, place) in template.places.iter().enumerate() {
+        if legs(at) && place.at.y < leg.top - 0.030 {
             grown.hidden.push(at);
         }
     }

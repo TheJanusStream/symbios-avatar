@@ -94,7 +94,7 @@ pub fn humanoid() -> Skeleton {
 /// dragon — only the leg count changes.
 ///
 /// **A mesher fixture, not an avatar**, on the same terms as [`humanoid`]: see
-/// that function and the module docs. Use [`crate::QuadrupedParams::default`]
+/// that function and the module docs. Use [`crate::AnimalParams::default`]
 /// for a body anything zone-driven can be tested on.
 #[must_use]
 pub fn quadruped() -> Skeleton {

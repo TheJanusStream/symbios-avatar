@@ -17,16 +17,13 @@ use symbios_avatar::{Archetype, Avatar, AvatarConfig, AvatarRecord, MeshKind};
 /// Triangles a person may draw, whatever they are made of and wear.
 const TRIANGLES: usize = 25_450;
 
-/// Triangles a beast may draw: its fur is cards by the thousand, and its body,
-/// head and four feet are meshed for a face and hooves rather than a figure's.
-const BEAST_TRIANGLES: usize = 29_800;
-
 /// Triangles an animal of the families may draw, and one with several heads or
 /// tails: its skin, its eyes and its mouth. Its standing hair comes on top, as
 /// much of it as whoever draws it asks for.
 const ANIMAL_TRIANGLES: usize = 17_000;
-/// One born with a mane, horns or wings.
-const DRESSED_TRIANGLES: usize = 23_000;
+/// One born with a mane, horns or wings, a bird with all its feathers, and
+/// one with scales with its teeth, claws and spines.
+const DRESSED_TRIANGLES: usize = 27_000;
 const MANY_HEADED_TRIANGLES: usize = 55_000;
 
 /// Draw calls: skin, hair, cloth and eyes.
@@ -364,147 +361,6 @@ fn wear(record: &mut AvatarRecord, styles: [&str; 4]) {
 }
 
 #[test]
-fn every_quadruped_roll_fits_the_webgl2_budget() {
-    // The rolls a seed makes and the corners of the plan's own axes: the default
-    // beast alone says nothing about either.
-    use symbios_avatar::QuadrupedParams;
-    let mut bodies: Vec<(String, AvatarRecord)> = (1..=24)
-        .map(|seed| {
-            let mut record =
-                AvatarRecord::new("Beast", Archetype::Quadruped(QuadrupedParams::default()));
-            record.reroll(seed);
-            (format!("seed {seed}"), record)
-        })
-        .collect();
-    // Every axis to one end of its envelope at once - sanitize clamps a value
-    // past the end onto it - at the shortest and the tallest back the plan
-    // takes: what a record can ask for and a timid roll does not draw. Per
-    // family, with its own parts, the head's axes and a horn too, and every
-    // zone of fur at its end at BOTH ends (#369): fur is a length, and a low
-    // body with long fur was the dearest corner the sweep never built - a
-    // horse with every axis low at 4.24 m and full fur, 26,540 against the
-    // 24,618 the high corners reached.
-    use symbios_avatar::{Feet, Fur, Nose, OrnamentKind, Ornaments, Pupil};
-    // All six kinds at their dearest, a most-curled line on each and an antler's
-    // most tines: what a piece costs depends on nothing else (#402).
-    let every_ornament = || {
-        let mut worn = Ornaments::default();
-        for kind in OrnamentKind::ALL {
-            worn.wear(kind, true);
-            if let Some(piece) = worn.get_mut(kind) {
-                piece.curve = symbios_avatar::plan::CURVE_RANGE.1;
-            }
-        }
-        if let Some(antlers) = &mut worn.antlers {
-            antlers.points = symbios_avatar::plan::POINTS_RANGE.1;
-        }
-        worn
-    };
-    let (short, tall) = QuadrupedParams::height_envelope();
-    for family in symbios_avatar::Family::ALL {
-        for (name, end) in [("low", -10.0f32), ("high", 10.0)] {
-            for height in [short, tall] {
-                let mut record = AvatarRecord::new(
-                    "Beast",
-                    Archetype::Quadruped(QuadrupedParams {
-                        family,
-                        feet: Feet::of(family),
-                        nose: Nose::of(family),
-                        pupil: Pupil::of(family),
-                        ornaments: every_ornament(),
-                        height,
-                        body_length: end,
-                        leg_length: end,
-                        neck_length: end,
-                        head_size: end,
-                        tail_length: end,
-                        muzzle_length: end,
-                        stance: end,
-                        neck_carriage: end,
-                        tail_carriage: end,
-                        chest_depth: end,
-                        appeal: end,
-                        muzzle_breadth: end,
-                        stop: end,
-                        eye_set: end,
-                        ear_size: end,
-                        ear_point: end,
-                        ear_carriage: end,
-                        whiskers: end,
-                        fur: Fur {
-                            mane: 10.0,
-                            ruff: 10.0,
-                            tail: 10.0,
-                            feathering: 10.0,
-                            tufts: 10.0,
-                            ..Fur::default()
-                        },
-                        ..Default::default()
-                    }),
-                );
-                // And the composites a beast reads to the same end (#178): the
-                // girth `build` and `muscle` carried before they retired.
-                record.composites.mass = end;
-                record.composites.body_fat = end;
-                record.composites.age = if end > 0.0 { 80 } else { 18 };
-                record.sanitize();
-                bodies.push((
-                    format!("{} every axis {name} at {height:.2} m", family.name()),
-                    record,
-                ));
-            }
-        }
-    }
-    let mut worst = (String::new(), 0);
-    // And each body bald (#369): the fur's ceiling is what that leaves, and
-    // re-measured here rather than trusted - a ceiling read off a docstring
-    // goes stale the day the body's own cost moves.
-    let mut bald = (String::new(), 0);
-    for (at, record) in &bodies {
-        let avatar =
-            Avatar::build_for_shape(record).unwrap_or_else(|| panic!("{at} does not build"));
-        if avatar.budget.tris > worst.1 {
-            worst = (at.clone(), avatar.budget.tris);
-        }
-        assert!(
-            avatar.budget.meshes <= DRAWS,
-            "{at} costs {} draws",
-            avatar.budget.meshes
-        );
-        let mut shorn = record.clone();
-        if let Archetype::Quadruped(params) = &mut shorn.archetype {
-            params.fur = symbios_avatar::Fur::default();
-            // A unicorn's horn: past it, what a body wears comes out of the fur's
-            // own ceiling (#402), so this much of a body is what that is left of.
-            params.ornaments = Ornaments {
-                horn: Some(symbios_avatar::Ornament::UNICORN),
-                ..Ornaments::default()
-            };
-        }
-        let shorn =
-            Avatar::build_for_shape(&shorn).unwrap_or_else(|| panic!("{at} bald does not build"));
-        if shorn.budget.tris > bald.1 {
-            bald = (at.clone(), shorn.budget.tris);
-        }
-    }
-    println!("dearest quadruped: {} at {}", worst.1, worst.0);
-    println!("dearest bald quadruped: {} at {}", bald.1, bald.0);
-    assert!(
-        worst.1 <= BEAST_TRIANGLES,
-        "{} costs {} triangles",
-        worst.0,
-        worst.1
-    );
-    assert!(
-        bald.1 + symbios_avatar::hair::fur::MAX_TRIANGLES <= BEAST_TRIANGLES,
-        "{} bald costs {} triangles, and fur's ceiling of {} on it is past the target",
-        bald.0,
-        bald.1,
-        symbios_avatar::hair::fur::MAX_TRIANGLES
-    );
-}
-
-#[test]
 fn every_animal_fits_the_webgl2_budget() {
     use symbios_avatar::AnimalParams;
     use symbios_avatar::animal::{HEADS, TAILS_MOST, species};
@@ -521,7 +377,7 @@ fn every_animal_fits_the_webgl2_budget() {
         println!("{}: {own} triangles", kind.name);
         let most = if kind.heads > 1 || kind.tails > 1 {
             MANY_HEADED_TRIANGLES
-        } else if !kind.born.is_empty() {
+        } else if !kind.born.is_empty() || kind.family.flies() || kind.scaled.is_some() {
             DRESSED_TRIANGLES
         } else {
             ANIMAL_TRIANGLES
@@ -533,4 +389,47 @@ fn every_animal_fits_the_webgl2_budget() {
     let most = cost(params);
     println!("as many heads and tails as there can be: {most} triangles");
     assert!(most <= MANY_HEADED_TRIANGLES, "it costs {most} triangles");
+}
+
+/// Whoever draws a body holds its joints in one uniform of 256, and keeps the
+/// number of a joint in a byte. A griffin has wings to pay for as well, so it
+/// grows fewer tails than a fox does.
+#[test]
+fn no_animal_has_more_joints_than_can_be_drawn() {
+    use symbios_avatar::AnimalParams;
+    use symbios_avatar::animal::{HEADS, JOINTS_MOST, TAILS_MOST, species};
+    use symbios_avatar::extras::Extra;
+    let mut most = (0, "");
+    let mut points_most = 0;
+    let mut seen = Vec::new();
+    for kind in species::ALL {
+        // One of each family, and whatever is born with more than it has.
+        let new = !seen.contains(&kind.family);
+        if !new && kind.born.is_empty() {
+            continue;
+        }
+        seen.push(kind.family);
+        let mut params = AnimalParams::of(&kind);
+        (params.heads, params.tails) = (HEADS, TAILS_MOST);
+        let mut record = AvatarRecord::new("Beast", Archetype::Animal(params));
+        for (piece, style) in [("wings", "hawk"), ("trunk", ""), ("halo", "")] {
+            if kind.born.iter().all(|born| born.kind != piece) {
+                record.extras.push(Extra::new(piece, style));
+            }
+        }
+        let avatar = Avatar::build_with(&record, &AvatarConfig::default()).expect("it builds");
+        let joints = avatar.rig.joints.len();
+        println!("{}: {joints} joints", kind.name);
+        assert!(joints <= JOINTS_MOST, "{} has {joints} joints", kind.name);
+        // The further heads are sewn on by the numbers of the skin's points, two
+        // bytes each and the last of them for none.
+        let points = avatar.parts.body.positions.len();
+        assert!(points < 65_535, "{} has {points} points", kind.name);
+        points_most = points_most.max(points);
+        if joints > most.0 {
+            most = (joints, kind.name);
+        }
+    }
+    println!("most joints: {} of a {}", most.0, most.1);
+    println!("most points: {points_most}");
 }

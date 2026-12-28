@@ -24,11 +24,7 @@
 use std::fmt::Write as _;
 use symbios_avatar::anim::driver::{Driver, Inputs, level_ground, velocity_of};
 use symbios_avatar::anim::{Ground, Heading, emote, gesture};
-use symbios_avatar::plan::{Blended, Lineage};
-use symbios_avatar::{
-    Archetype, Avatar, AvatarConfig, AvatarRecord, Family, QuadrupedParams, Rig, Vec3,
-    WingedFamily, WingedParams,
-};
+use symbios_avatar::{AnimalParams, Archetype, Avatar, AvatarConfig, AvatarRecord, Rig, Vec3};
 
 /// FNV-1a over the bits of every float of a pose.
 fn pose_hash(rotations: &[symbios_avatar::Quat], translation: Vec3) -> u64 {
@@ -91,47 +87,22 @@ fn bodies(winged: bool) -> Vec<(String, AvatarRecord)> {
         person.reroll(seed);
         out.push((format!("person-{seed}"), person));
     }
-    let lineages = [
-        ("dog", Lineage::pure(Family::Dog)),
-        ("cat", Lineage::pure(Family::Cat)),
-        ("horse", Lineage::pure(Family::Horse)),
-        ("dog-cat", Lineage::cross(Family::Dog, Family::Cat, 0.5)),
-        ("cat-horse", Lineage::cross(Family::Cat, Family::Horse, 0.3)),
-        ("horse-dog", Lineage::cross(Family::Horse, Family::Dog, 0.7)),
-    ];
-    for (name, lineage) in lineages {
-        let mut params = QuadrupedParams::default();
-        params.set_lineage(lineage);
+    for name in ["wolf", "house cat", "horse", "brown bear", "red deer"] {
         out.push((
             format!("beast-{name}"),
-            AvatarRecord::new("B", Archetype::Quadruped(params)),
+            AvatarRecord::new("B", animal(name)),
         ));
     }
     for seed in 0..4i64 {
-        let mut beast = AvatarRecord::new("B", Archetype::Quadruped(QuadrupedParams::default()));
+        let mut beast = AvatarRecord::new("B", animal("wolf"));
         beast.reroll(seed);
         out.push((format!("beast-seed{seed}"), beast));
     }
     if winged {
-        let lineages = [
-            ("bird", Lineage::pure(WingedFamily::Bird)),
-            ("bat", Lineage::pure(WingedFamily::Bat)),
-            ("glider", Lineage::pure(WingedFamily::Glider)),
-            (
-                "bird-bat",
-                Lineage::cross(WingedFamily::Bird, WingedFamily::Bat, 0.3),
-            ),
-            (
-                "bat-glider",
-                Lineage::cross(WingedFamily::Bat, WingedFamily::Glider, 0.4),
-            ),
-        ];
-        for (name, lineage) in lineages {
-            let mut params = WingedParams::default();
-            params.set_lineage(lineage);
+        for name in ["raven", "songbird", "swan", "fruit bat", "sugar glider"] {
             out.push((
                 format!("winged-{name}"),
-                AvatarRecord::new("W", Archetype::Winged(params)),
+                AvatarRecord::new("W", animal(name)),
             ));
         }
     }
@@ -306,4 +277,11 @@ fn main() {
         }
     }
     std::fs::write(path, out).expect("written");
+}
+
+/// An animal of the species `name`, as it is.
+fn animal(name: &str) -> Archetype {
+    let species = symbios_avatar::animal::species::named(name)
+        .unwrap_or_else(|| panic!("no species is called {name}"));
+    Archetype::Animal(AnimalParams::of(species))
 }

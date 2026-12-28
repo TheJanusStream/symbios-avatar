@@ -12,6 +12,8 @@ use crate::skeleton::{Node, Skeleton};
 /// lids, the jaw and the ears.
 pub const BODY: usize = 6 + 2 + 4 + 5 + 2 * (5 + 6);
 
+/// The joint a head nods about, which holds its skin.
+pub const HEAD: usize = 27;
 /// The joint of the cranium: what hangs on a head hangs on it.
 pub const CRANIUM: usize = 30;
 /// The tail's joints, from the root.
@@ -21,6 +23,12 @@ pub const TAILS: [usize; 5] = [2, 6, 10, 14, 18];
 pub const KNUCKLES: [usize; 4] = [15, 34, 16, 35];
 /// The joints over them, which hold the shanks: the hocks and the wrists.
 pub const SHANKS: [usize; 4] = [11, 31, 12, 32];
+
+/// The trunk's joints, from over the hips to between the blades.
+pub const SPINE: [usize; 6] = [0, 1, 5, 9, 13, 17];
+/// What holds a foreleg's skin down to its elbow: right and left in turn, from
+/// the blade.
+pub const ARMS: [usize; 6] = [22, 23, 25, 26, 28, 29];
 
 /// Where the trunk's six joints stand between the hips and the withers.
 const RINGS: [f32; 6] = [0.0, 0.26, 0.44, 0.62, 0.80, 1.0];
@@ -194,7 +202,17 @@ mod tests {
             KNUCKLES.map(|joint| wolf.joints[joint].parent.expect("a leg")),
             SHANKS
         );
+        assert_eq!(SPINE[0], 0);
+        for pair in SPINE.windows(2) {
+            assert_eq!(wolf.joints[pair[1]].parent, Some(pair[0]));
+        }
+        for (k, joint) in ARMS.into_iter().enumerate() {
+            let limb = feet[1 + 2 * (k % 2)];
+            assert_eq!(zone(joint), Zone::UpperLimb(limb));
+        }
         assert_eq!(zone(CRANIUM), Zone::Head);
+        assert_eq!(zone(HEAD), Zone::Head);
+        assert_eq!(wolf.joints[CRANIUM].parent, Some(HEAD));
         for (k, joint) in TAILS.into_iter().enumerate() {
             assert_eq!(zone(joint), Zone::Tail);
             let above = wolf.joints[joint].parent;

@@ -4,41 +4,22 @@
 //! rest and up again, and an emote - held to the bounds the flight and the
 //! rests are held to on their own.
 
-use super::winged_bounds::{UNDER_GROUND, lowest_drawn, pops_over, turn_between};
+use super::winged_bounds::{claws, lowest_drawn, pops_over, turn_between};
 use symbios_avatar::anim::driver::{Driver, DriverConfig, Inputs, Source, level_ground};
 use symbios_avatar::anim::emote;
 use symbios_avatar::anim::winged::flight::{Flight, FlightMode};
 use symbios_avatar::anim::winged::rests::roster;
-use symbios_avatar::plan::{Blended, Lineage};
-use symbios_avatar::{
-    Archetype, Avatar, AvatarRecord, Limb, Rig, Vec3, WingedFamily, WingedParams, Zone,
-};
+use symbios_avatar::{Avatar, AvatarRecord, Limb, Rig, Vec3, Zone};
+
+use crate::kinds::{FLIERS, animal, rolled};
 
 /// The three families, each pair crossed either side of and at the halfway
 /// blend, and a few rolls.
 fn bodies() -> Vec<(String, AvatarRecord)> {
-    use WingedFamily::{Bat, Bird, Glider};
-    let record = |lineage: Lineage<WingedFamily>| {
-        let mut params = WingedParams::default();
-        params.set_lineage(lineage);
-        AvatarRecord::new("Winged", Archetype::Winged(params))
-    };
-    let mut bodies: Vec<(String, AvatarRecord)> = [Bird, Bat, Glider]
-        .into_iter()
-        .map(|family| (format!("{family:?}"), record(Lineage::pure(family))))
-        .collect();
-    for (a, b) in [(Bird, Bat), (Bat, Glider), (Glider, Bird)] {
-        for blend in [0.49, 0.5, 0.51] {
-            bodies.push((
-                format!("{a:?} x {b:?} {blend}"),
-                record(Lineage::cross(a, b, blend)),
-            ));
-        }
-    }
+    let mut bodies: Vec<(String, AvatarRecord)> =
+        FLIERS.map(|kind| (kind.to_string(), animal(kind))).into();
     for seed in 1..=3 {
-        let mut rolled = AvatarRecord::new("Roll", Archetype::Winged(WingedParams::default()));
-        rolled.reroll(seed);
-        bodies.push((format!("roll {seed}"), rolled));
+        bodies.push((format!("roll {seed}"), rolled(seed)));
     }
     bodies
 }
@@ -87,7 +68,7 @@ fn hip(rig: &Rig) -> f32 {
 /// The trunk's length, shoulder to hip.
 fn trunk(rig: &Rig) -> f32 {
     let pelvis = rig.in_zone(Zone::Pelvis)[0];
-    let withers = *rig.in_zone(Zone::Chest).last().expect("a chest");
+    let withers = rig.withers().expect("a chest");
     rig.joints[pelvis]
         .position
         .distance(rig.joints[withers].position)
@@ -191,7 +172,7 @@ fn live(label: &str, avatar: &Avatar, steps: Steps) -> Vec<String> {
         }
     }
     let first = first.unwrap_or(0.0);
-    if lowest.0 < first - UNDER_GROUND {
+    if lowest.0 < first - claws(avatar) {
         failures.push(format!(
             "{label}: {:.1} mm below the ground at frame {} ({:?}), standing {:.1}",
             -lowest.0 * 1000.0,

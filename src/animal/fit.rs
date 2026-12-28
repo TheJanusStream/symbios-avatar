@@ -72,7 +72,7 @@ fn held<const N: usize>(rows: &[[f32; N]], (i, share): (usize, f32)) -> [f32; N]
     mixed(rows, (i, share.clamp(0.0, 1.0)))
 }
 
-fn trunk(from: &Page, to: &Page, at: Vec3) -> Vec3 {
+pub(super) fn trunk(from: &Page, to: &Page, at: Vec3) -> Vec3 {
     let keys = |page: &Page| page.trunk.map(|row| row[0]);
     let place = between(keys(from).into_iter(), at.z);
     debug_assert!(place.0 < TRUNK - 1);
@@ -102,7 +102,7 @@ fn neck_frame(page: &Page) -> (Vec3, Quat) {
     (from, along(end(page.neck[NECK - 1]) - from))
 }
 
-fn neck(from: &Page, to: &Page, at: Vec3) -> Vec3 {
+pub(super) fn neck(from: &Page, to: &Page, at: Vec3) -> Vec3 {
     let own = |page: &Page| {
         let (root, turn) = neck_frame(page);
         page.neck.map(|[y, z, nape, throat, wide]| {
@@ -140,7 +140,7 @@ struct Carried {
 }
 
 /// What carries the skull over: in shares of the head, across, up and along.
-struct Skull {
+pub(super) struct Skull {
     frames: [HeadFrame; 2],
     from: Page,
     to: Page,
@@ -150,7 +150,7 @@ struct Skull {
 }
 
 impl Skull {
-    fn of(from: &Page, to: &Page) -> Self {
+    pub(super) fn of(from: &Page, to: &Page) -> Self {
         let eye = |page: &Page| Vec3::new(page.eye_out(), page.eye[2], page.eye[0]);
         // In the head's own shares z runs along and y up, so a gaze turned
         // outward turns about y.
@@ -223,7 +223,7 @@ impl Skull {
     }
 
     /// Where a place of the first head lies on the second.
-    fn over(&self, at: Vec3) -> Vec3 {
+    pub(super) fn over(&self, at: Vec3) -> Vec3 {
         let side = if at.x < 0.0 { -1.0 } else { 1.0 };
         let mut p = self.frames[0].local(at);
         p.x *= side;
@@ -254,14 +254,14 @@ impl Skull {
 }
 
 /// How a bone's flesh is carried over: by the bone's own length and girth.
-struct Bone {
+pub(super) struct Bone {
     ends: [[Vec3; 2]; 2],
     turns: [Quat; 2],
     girth: [f32; 2],
 }
 
 impl Bone {
-    fn of(rigs: [&Rig; 2], joint: usize, end: usize) -> Self {
+    pub(super) fn of(rigs: [&Rig; 2], joint: usize, end: usize) -> Self {
         let ends = rigs.map(|rig| [joint, end].map(|j| rig.joints[j].position));
         let grown = [joint, end].map(|j| rigs[1].joints[j].radius / rigs[0].joints[j].radius);
         Self {
@@ -271,7 +271,7 @@ impl Bone {
         }
     }
 
-    fn over(&self, at: Vec3) -> Vec3 {
+    pub(super) fn over(&self, at: Vec3) -> Vec3 {
         let [[a, b], [a2, b2]] = self.ends;
         let own = self.turns[0].inverse() * (at - a);
         let share = own.y / a.distance(b);
@@ -484,7 +484,7 @@ mod tests {
     use super::*;
     use crate::animal::Animal;
     use crate::animal::Traits;
-    use crate::animal::species::ALL;
+    use crate::animal::species::beasts;
 
     #[test]
     fn the_hide_fits_its_own_animal_as_it_was_cut() {
@@ -500,7 +500,7 @@ mod tests {
     fn the_hide_lies_on_every_animal() {
         let hide = Hide::get();
         let mut wrong = Vec::new();
-        for species in &ALL {
+        for species in beasts() {
             let hoofed = species.foot.hoofed();
             let sculpt = Sculpt::of(species.page, hoofed);
             let fitted = Fitted::of(species.page, hoofed);
@@ -522,7 +522,7 @@ mod tests {
     fn what_is_folded_in_behind_the_lips_stays_there() {
         let hide = Hide::get();
         let openings = hide.openings;
-        for species in &ALL {
+        for species in beasts() {
             for by in Traits::ends_of_the_face() {
                 let animal = Animal::of(species, &species.coats[0]).bent(&by);
                 let hoofed = species.foot.hoofed();
@@ -545,7 +545,7 @@ mod tests {
     fn no_skin_of_a_face_is_folded_over() {
         let hide = Hide::get();
         let mut wrong = Vec::new();
-        for species in &ALL {
+        for species in beasts() {
             for by in Traits::ends_of_the_face() {
                 let animal = Animal::of(species, &species.coats[0]).bent(&by);
                 let hoofed = species.foot.hoofed();

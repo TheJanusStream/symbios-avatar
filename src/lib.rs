@@ -115,7 +115,6 @@ pub mod demo;
 pub(crate) mod det;
 pub mod dress;
 pub mod extras;
-pub mod extremity;
 pub mod face;
 pub mod gltf;
 pub mod hair;
@@ -149,7 +148,6 @@ pub use avatar::{Avatar, AvatarConfig, AvatarMesh, Budget, MeshKind, Parts, VEIL
 pub use cage::{CageConfig, CageError, build_cage};
 pub use dress::{GarmentParams, GarmentTexture, OutfitParams, SurfaceConfig};
 pub use extras::Extra;
-pub use extremity::Attached;
 pub use face::{
     Aperture, Blink, Expression, EyeParams, Eyes, FaceParams, SaccadeConfig, Saccaded, Saccades,
     Talk, TalkConfig, Viseme,
@@ -162,11 +160,8 @@ pub use hull::{HullError, MAX_HULL_POINTS, convex_hull};
 pub use human::hat::{Hat, HatLine};
 pub use mesh::{ManifoldReport, PolyMesh};
 pub use plan::{
-    Anatomy, AnimalParams, Antlers, Archetype, BeastFeet, BeastHead, BodyPlan, Category, Coat,
-    CoatChannel, CoatColours, CompositePriors, Composites, Family, Feet, FootKind, Fur, HeadKind,
-    Horn, HumanoidParams, Legs, Limb, Nose, Ornament, OrnamentKind, Ornaments, Plumage,
-    PlumagePattern, Pupil, QuadrupedParams, Toes, TrunkKind, WingedFamily, WingedFoot,
-    WingedParams, Zone,
+    Anatomy, AnimalParams, Archetype, BodyPlan, Category, CompositePriors, Composites, FootKind,
+    HeadKind, HumanoidParams, Legs, Limb, Pupil, TrunkKind, WingedFamily, Zone,
 };
 pub use record::{AvatarRecord, GENERATOR_VERSION, LockSet, ProfileRecord, ShareCodeError};
 pub use rig::{
@@ -181,7 +176,7 @@ pub use subdiv::catmull_clark;
 /// otherwise name it without depending on `symbios-texture` at exactly the
 /// version this crate pins.
 pub use symbios_texture::generator::TextureMap;
-pub use wing::{Drive, Gaits, Kinship, Stroke, WingParts, WingSide, Wings};
+pub use wing::{Drive, Gaits, Kinship, Stroke, WingSide, Wings};
 
 /// How many Catmull-Clark passes a body's cage gets.
 ///
@@ -218,18 +213,7 @@ pub fn build_body(
     config: &CageConfig,
     subdivisions: usize,
 ) -> Result<PolyMesh, CageError> {
-    let mut mesh = catmull_clark(&build_cage(skeleton, config)?, subdivisions);
-    if let Ok(rig) = Rig::from_skeleton(skeleton) {
-        // The head, onto the one its plan declares (#367).
-        if let Some(head) = &skeleton.beast_head {
-            mesh = face::beast::shape(&mesh, &rig, head);
-        }
-        // And the feet, onto the paws or hooves it declares.
-        if let Some(feet) = &skeleton.beast_feet {
-            mesh = extremity::beast::shape(&mesh, &rig, feet);
-        }
-    }
-    Ok(mesh)
+    Ok(catmull_clark(&build_cage(skeleton, config)?, subdivisions))
 }
 
 pub use texture::SkinParams;

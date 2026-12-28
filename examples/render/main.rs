@@ -49,7 +49,7 @@
 //! cargo run --release --example render -- --top-colour 0.9,0.2,0.2 --trousers-colour 0.1,0.1,0.3
 //! cargo run --release --example render -- --top-texture Fabric,6 --trousers-texture Truchet,3,45 # surface,tiles/m,degrees; none drops one
 //! cargo run --release --example render -- --junction  # tint the skin by which bone deforms it
-//! cargo run --release --example render -- --strand-mask # the image every hair card is cut out of
+//! cargo run --release --example render -- --strand-mask # the image of single hairs every lock is drawn through
 //! cargo run --release --example render -- --jaw 20    # open the mouth this many degrees
 //! cargo run --release --example render -- --brows 8   # raise the brows this many degrees
 //! cargo run --release --example render -- --corners 12 # smile this many degrees (negative frowns)
@@ -77,35 +77,31 @@
 //! cargo run --release --example render -- --quadruped --gallery 16   # 16 rolls side by side
 //! cargo run --release --example render -- --quadruped --gallery 16 --pass silhouette
 //! cargo run --release --example render -- --quadruped --gallery 16 --to-scale  # sizes compared
-//! cargo run --release --example render -- --quadruped --gallery 16 --family cat  # or dog, horse, cross
-//! cargo run --release --example render -- --quadruped --gallery 9 --pattern rosettes  # coats marked so
-//! cargo run --release --example render -- --quadruped --gallery 9 --fantasy  # unnatural coats only
-//! cargo run --release --example render -- --quadruped --seed 6 --pattern brindle --points  # any coat on any family
+//! cargo run --release --example render -- --quadruped --gallery 16 --family lion  # one species, or cross
+//! cargo run --release --example render -- --species horse --coat "snow leopard"  # any coat on any species
 //! cargo run --release --example render -- --quadruped --speed 2.5 --strip 8  # a gait at a speed, one row
 //! cargo run --release --example render -- --quadruped --gait canter --speed 3 --strip 8
 //! cargo run --release --example render -- --quadruped --gesture "Play Bow" --strip 8
 //! cargo run --release --example render -- --quadruped --seed 1 --gesture Sit --rise --strip 8  # getting up from it
 //! cargo run --release --example render -- --quadruped --gesture Sit --interrupt 0.5 --strip 8  # told to get up part way down
 //! cargo run --release --example render -- --quadruped --seed 1 --gesture "Lie Down" --at 1  # one moment, four views
-//! cargo run --release --example render -- --quadruped --kin horse --drive 0.3 --speed 1.5 --strip 8  # driven up a slope
-//! cargo run --release --example render -- --quadruped --kin horse --drive 0 --speed 1.7 --then 3.7 --from 156 --strip 14  # breaking into a trot, frame by frame
-//! cargo run --release --example render -- --quadruped --kin horse --drive 0 --drop 0.6 --from 134 --strip 14  # off a ledge and landing
-//! cargo run --release --example render -- --quadruped --kin horse --drive 0 --jump 2.5 --from 146 --strip 14  # a jump's landing
+//! cargo run --release --example render -- --species horse --drive 0.3 --speed 1.5 --strip 8  # driven up a slope
+//! cargo run --release --example render -- --species horse --drive 0 --speed 1.7 --then 3.7 --from 156 --strip 14  # breaking into a trot, frame by frame
+//! cargo run --release --example render -- --species horse --drive 0 --drop 0.6 --from 134 --strip 14  # off a ledge and landing
+//! cargo run --release --example render -- --species horse --drive 0 --jump 2.5 --from 146 --strip 14  # a jump's landing
 //! cargo run --release --example render -- --quadruped --swim 0.5 --strip 8
 //! cargo run --release --example render -- --quadruped --leap 3 --strip 8
-//! cargo run --release --example render -- --winged                 # a winged body (#420): an owl by default
-//! cargo run --release --example render -- --winged --kin bat        # or glider, or a cross: --kin bird+bat (bird+bat@0.3 at a blend)
-//! cargo run --release --example render -- --winged --gallery 9 --family glider --pass silhouette  # or bird, bat, cross
-//! cargo run --release --example render -- --winged --kin bat --wings  # its wings folded, half and spread, and one close (#421)
-//! cargo run --release --example render -- --winged --head --beak 1,-1,-1  # a bird's head (#422): beakLength,beakHook,facialDisc, a crow's
-//! cargo run --release --example render -- --wings-crosses             # every cross, folded and spread
-//! cargo run --release --example render -- --winged --close foot --beak 1,-1,-1  # a crow's beak: its toes anisodactyl (#422)
-//! cargo run --release --example render -- --winged --beak 1,-1,-1 --plumage crow  # a crow's plumage (#423): or owl, parrot, songbird, beak (the head's nearest)
-//! cargo run --release --example render -- --winged --beak 1,-1,-1 --drive 0 --speed 0.6 --from 180 --strip 12  # a crow's walk (#424): its head holds and thrusts
-//! cargo run --release --example render -- --winged --size 0.4 --beak 0.2,-1.3,-1 --drive 0 --speed 0.4 --strip 8  # a small bird hops
-//! cargo run --release --example render -- --winged --kin bat --drive 0 --speed 1.0 --strip 8  # a bat's bound (0.25 its crawl); --kin glider too
-//! cargo run --release --example render -- --winged --kin bat --drive 0 --speed 1.0 --held --from 180 --strip 16  # its chassis held where it stands (#437)
-//! cargo run --release --example render -- --winged --kin bat --poses poses-Bat.txt  # a host's dumped frames as strips (#448: Overlands' probe_dump_a_flown_life writes them)
+//! cargo run --release --example render -- --winged                 # a bird: a raven by default
+//! cargo run --release --example render -- --species "fruit bat"     # any species by name, or a cross: --species "raven+barn owl" (raven+barn owl@0.3 at a share)
+//! cargo run --release --example render -- --winged --gallery 9 --family "sugar glider" --pass silhouette
+//! cargo run --release --example render -- --species "fruit bat" --wings  # its wings folded, half and spread, and one close (#421)
+//! cargo run --release --example render -- --species raven --head  # a bird's head
+//! cargo run --release --example render -- --species raven --close foot  # its toes
+//! cargo run --release --example render -- --species raven --drive 0 --speed 0.6 --from 180 --strip 12  # a crow's walk (#424): its head holds and thrusts
+//! cargo run --release --example render -- --species songbird --drive 0 --speed 0.4 --strip 8  # a small bird hops
+//! cargo run --release --example render -- --species "fruit bat" --drive 0 --speed 1.0 --strip 8  # a bat's bound (0.25 its crawl); a sugar glider too
+//! cargo run --release --example render -- --species "fruit bat" --drive 0 --speed 1.0 --held --from 180 --strip 16  # its chassis held where it stands (#437)
+//! cargo run --release --example render -- --species "fruit bat" --poses poses-Bat.txt  # a host's dumped frames as strips (#448: Overlands' probe_dump_a_flown_life writes them)
 //! cargo run --release --example render -- --head --far 12  # at the pixels a peer 12 m off gets
 //! cargo run --release --example render -- --tier far  # the FAR tier's hair in the hair's place
 //! cargo run --release --example render -- --tier near # built with a far tier, drawn near (the control)
@@ -116,16 +112,17 @@
 mod light;
 mod scene;
 
-use glam::{Mat4, Quat, Vec3};
+use glam::{Quat, Vec3};
 use light::Image;
 
-use scene::{Cutout, Frame, GBuffer, Item, Material, Paint, ShadowMap};
-use symbios_avatar::plan::{Blended, Kin, Lineage};
+use scene::{Frame, GBuffer, Item, Material, Paint, ShadowMap};
+use symbios_avatar::animal::{coats, species};
+use symbios_avatar::plan::Cross;
 use symbios_avatar::{
-    Archetype, Avatar, AvatarConfig, AvatarMesh, AvatarRecord, Blink, Category, Expression,
-    FaceParams, FootingConfig, Gait, GazeConfig, Ground, Limb, MeshKind, PolyMesh, Pose, Rig, Role,
-    Skeleton, SkinParams, Stride, Viseme, Walk, Zone, anim::contacts_in, anim::gaze,
-    anim::plant_feet_of, gltf::Gltf, retarget,
+    AnimalParams, Archetype, Avatar, AvatarConfig, AvatarMesh, AvatarRecord, Blink, Category,
+    Expression, FaceParams, FootingConfig, Gait, GazeConfig, Ground, Limb, MeshKind, PolyMesh,
+    Pose, Rig, Role, Skeleton, SkinParams, Stride, Viseme, Walk, Zone, anim::contacts_in,
+    anim::gaze, anim::plant_feet_of, gltf::Gltf, retarget,
 };
 
 /// Where the CC0 reference animations sit, relative to this checkout.
@@ -435,15 +432,15 @@ fn run() {
         std::process::exit(1);
     }
 
-    // The strand mask itself (#340): the one image the library ships for every
-    // head of hair, written out to be looked at rather than inferred from the
-    // heads it cuts. Its alpha as grey on black, each texel a 3x3 block.
+    // The image of single hairs itself (#340): the one the library ships for
+    // every head of hair and every mane, written out to be looked at. Its finest
+    // level, each texel a 3x3 block.
     if args.iter().any(|arg| arg == "--strand-mask") {
         let mask = symbios_avatar::strand_mask();
         let side = mask.side * 3;
         let picture = image::RgbaImage::from_fn(side, side, |x, y| {
-            let alpha = mask.rgba[((y / 3 * mask.side + x / 3) * 4 + 3) as usize];
-            image::Rgba([alpha, alpha, alpha, 255])
+            let tone = mask.rgba[((y / 3 * mask.side + x / 3) * 4) as usize];
+            image::Rgba([tone, tone, tone, 255])
         });
         let path = out.join("strand_mask.png");
         match picture.save(&path) {
@@ -454,11 +451,16 @@ fn run() {
     }
 
     // Both archetypes, because everything on a body is shared between them and
-    // only one of them has ever been looked at.
-    let archetype = if args.iter().any(|arg| arg == "--quadruped") {
-        Archetype::Quadruped(symbios_avatar::QuadrupedParams::default())
+    // only one of them has ever been looked at. `--species NAME` is any animal,
+    // `raven+barn owl` a cross of two at half and `raven+barn owl@0.3` at a share
+    // of its own; `--quadruped` is a wolf and `--winged` a raven, which a
+    // `--seed` rolls into any other of its sort.
+    let archetype = if let Some(name) = value("--species") {
+        Archetype::Animal(animal(name))
+    } else if args.iter().any(|arg| arg == "--quadruped") {
+        Archetype::Animal(animal("wolf"))
     } else if args.iter().any(|arg| arg == "--winged") {
-        Archetype::Winged(symbios_avatar::WingedParams::default())
+        Archetype::Animal(animal("raven"))
     } else {
         Archetype::default()
     };
@@ -472,89 +474,34 @@ fn run() {
     if let Some(seed) = seed {
         record.reroll(seed);
     }
-    // Which beast a head is judged on (#388): `--kin horse` turns the roll
-    // into a family (`--kin dog+cat` a cross of the two), `--head-axis 1.5` and
-    // `--appeal 2` are the big-headed and small-headed ends of the roll.
-    // The kin is the plan's own families, through the machinery every plan
-    // with families shares (#419): a new plan is one more arm here.
-    if let Some(kin) = value("--kin") {
-        match &mut record.archetype {
-            Archetype::Quadruped(params) => set_kin(params, kin),
-            Archetype::Winged(params) => {
-                set_kin(params, kin);
-                // An unrolled winged body's eyes are its family's (#423), which
-                // a record is given when it is made: made a bird, then turned
-                // into a bat here, it would look out of an owl's.
-                if seed.is_none() {
-                    record.eyes = AvatarRecord::new("Kin", Archetype::Winged(*params)).eyes;
-                }
-            }
-            _ => {
+    // Which animal a head is judged on (#388): `--species` holds after the roll
+    // too, which keeps what it drew of the size, the build and the coat's marks.
+    if let Archetype::Animal(params) = &mut record.archetype {
+        if let Some(name) = value("--species") {
+            let asked = animal(name);
+            params.become_species(asked.kind());
+            params.cross = asked.cross;
+        }
+        // Any coat on any species.
+        if let Some(name) = value("--coat") {
+            let Some(coat) = coats::named(name) else {
+                let own: Vec<&str> = coats::fitting(params.kind())
+                    .iter()
+                    .map(|coat| coat.name)
+                    .collect();
                 eprintln!(
-                    "--kin picks a family, and this plan has none: add --quadruped or --winged"
+                    "--coat takes a coat's name, not `{name}`; a {} has {}",
+                    params.species,
+                    own.join(", ")
                 );
                 std::process::exit(2);
-            }
-        }
-    }
-    if let Archetype::Quadruped(params) = &mut record.archetype {
-        if let Some(size) = value("--head-axis").and_then(|v| v.parse::<f32>().ok()) {
-            params.head_size = size;
-        }
-        if let Some(appeal) = value("--appeal").and_then(|v| v.parse::<f32>().ok()) {
-            params.appeal = appeal;
-        }
-    }
-    if let Archetype::Winged(params) = &mut record.archetype {
-        if let Some(size) = value("--head-axis").and_then(|v| v.parse::<f32>().ok()) {
-            params.head_size = size;
-        }
-        if let Some(appeal) = value("--appeal").and_then(|v| v.parse::<f32>().ok()) {
-            params.appeal = appeal;
-        }
-        // Its size (#424): `--size 0.4` a small bird, which hops at every pace.
-        if let Some(size) = value("--size").and_then(|v| v.parse::<f32>().ok()) {
-            params.size = size;
-        }
-        // A bird's head (#422): `--beak 1,-1,-1` is beakLength, beakHook and
-        // facialDisc - a crow's.
-        if let Some(spec) = value("--beak") {
-            let axes: Vec<f32> = spec
-                .split(',')
-                .filter_map(|a| a.trim().parse().ok())
-                .collect();
-            let [length, hook, disc] = axes[..] else {
-                eprintln!("--beak takes beakLength,beakHook,facialDisc, not `{spec}`");
-                std::process::exit(2);
             };
-            (params.beak_length, params.beak_hook, params.facial_disc) = (length, hook, disc);
+            params.coat = coat.name.into();
         }
-        // A bird's plumage (#423): `--plumage crow` dresses it in a kind's
-        // preset (owl, crow, parrot, songbird), `--plumage beak` in the one its
-        // head's axes stand nearest.
-        if let Some(kind) = value("--plumage") {
-            use symbios_avatar::Plumage;
-            params.plumage = match kind.as_str() {
-                "owl" => Plumage::OWL,
-                "crow" => Plumage::CROW,
-                "parrot" => Plumage::PARROT,
-                "songbird" => Plumage::SONGBIRD,
-                "beak" => params.plumage_for_head(),
-                _ => {
-                    eprintln!("--plumage takes owl, crow, parrot, songbird or beak, not `{kind}`");
-                    std::process::exit(2);
-                }
-            };
+        // `--young 1` is the whole way to a young and cute one.
+        if let Some(young) = value("--young").and_then(|v| v.parse::<f32>().ok()) {
+            params.traits.young = young;
         }
-    }
-    // An unrolled bird's eyes follow the head `--beak` gave it (#423), as a
-    // record made with that head would have them: a crow's dark, a parrot's
-    // pale, where it was made an owl and would look out of an owl's gold.
-    if seed.is_none()
-        && value("--beak").is_some()
-        && let Archetype::Winged(params) = &record.archetype
-    {
-        record.eyes = AvatarRecord::new("Beak", Archetype::Winged(*params)).eyes;
     }
     // One exact record, as its JSON is saved (#395): `--record cat.json`, for the
     // body someone is wearing rather than a roll that looks like it.
@@ -562,78 +509,6 @@ fn run() {
         let text = std::fs::read_to_string(path).expect("the record's file reads");
         record = serde_json::from_str(&text).expect("the file holds a record");
     }
-    // A mane's length, whatever the roll grew (#386): `--fur-mane 1.5`.
-    if let Some(length) = value("--fur-mane").and_then(|v| v.parse::<f32>().ok()) {
-        match &mut record.archetype {
-            Archetype::Quadruped(params) => params.fur.mane = length,
-            _ => {
-                eprintln!("--fur-mane grows a quadruped's mane: add --quadruped");
-                std::process::exit(2);
-            }
-        }
-    }
-    // A mane's stiffness, which no roll draws (#389): `--fur-stiffness 0.8`.
-    let stiffness = value("--fur-stiffness").and_then(|v| v.parse::<f32>().ok());
-    if let Some(stiffness) = stiffness {
-        match &mut record.archetype {
-            Archetype::Quadruped(params) => params.fur.mane_stiffness = stiffness,
-            _ => {
-                eprintln!("--fur-stiffness stiffens a quadruped's mane: add --quadruped");
-                std::process::exit(2);
-            }
-        }
-    }
-    // A horn, which no roll gives (#367): `--unicorn` puts one on a beast.
-    if args.iter().any(|arg| arg == "--unicorn") {
-        match &mut record.archetype {
-            Archetype::Quadruped(params) => {
-                params.ornaments.horn = Some(symbios_avatar::Ornament::UNICORN);
-            }
-            _ => {
-                eprintln!("--unicorn horns a quadruped: add --quadruped");
-                std::process::exit(2);
-            }
-        }
-    }
-
-    // Antlers, which few rolls give (#407 looks at a mane against them).
-    if args.iter().any(|arg| arg == "--antlers") {
-        match &mut record.archetype {
-            Archetype::Quadruped(params) => {
-                params
-                    .ornaments
-                    .wear(symbios_avatar::OrnamentKind::Antlers, true);
-            }
-            _ => {
-                eprintln!("--antlers crowns a quadruped: add --quadruped");
-                std::process::exit(2);
-            }
-        }
-    }
-
-    // A coat pattern, or a colourpoint, that a family never rolls (#376):
-    // `--pattern NAME` marks one beast's coat so - in a gallery it filters
-    // instead - and `--points` gives it a colourpoint, so every pattern is
-    // judged on every family.
-    if args.iter().any(|arg| arg == "--points") || value("--pattern").is_some() {
-        let Archetype::Quadruped(params) = &mut record.archetype else {
-            eprintln!("--pattern and --points mark a quadruped's coat: add --quadruped");
-            std::process::exit(2);
-        };
-        if let Some(name) = value("--pattern") {
-            params.coat.pattern = symbios_avatar::plan::Pattern::ALL
-                .into_iter()
-                .find(|pattern| pattern.name() == name.as_str())
-                .unwrap_or_else(|| {
-                    eprintln!("--pattern takes a coat pattern's name, not `{name}`");
-                    std::process::exit(2);
-                });
-        }
-        if args.iter().any(|arg| arg == "--points") {
-            params.coat.points = true;
-        }
-    }
-
     // Six numbers, in the order the axes are declared: nose, its width, brow,
     // mouth, its width, ears. Set on the record rather than through a config
     // override, because that is where a face lives. Same reason `--skin` exists:
@@ -1133,9 +1008,8 @@ fn run() {
         far_tier: tier == Some(true),
     };
     let mandible = jaw_pivot(&avatar.rig, &record.skeleton());
-    let beast_jaw = avatar.parts.beast.is_some();
-    if jaw.is_some() && mandible.is_none() && !beast_jaw {
-        eprintln!("this body has no jaw: --jaw needs a humanoid or a beast");
+    if jaw.is_some() && mandible.is_none() {
+        eprintln!("this body has no jaw: --jaw needs a person or an animal with a mouth");
         std::process::exit(1);
     }
     let arches = face_leaves(&avatar.rig, &record.skeleton(), true);
@@ -1152,16 +1026,11 @@ fn run() {
     // the instrument the creature work is judged by. Every other flag is
     // ignored, the build's own overrides included - hair, complexion, dress,
     // tier - because each tile is its own record built as it rolled; only the
-    // pass, `--seed` (the first roll), `--to-scale`, `--family`,
-    // `--portrait`, `--fantasy` and `--pattern` carry.
+    // pass, `--seed` (the first roll), `--to-scale`, `--family` and
+    // `--portrait` carry.
     // A winged body's wings (#421): `--wings` draws one body folded, half
     // and spread, from the side, the three quarters and above, and one wing
-    // close; `--wings-crosses` every pair of families crossed, folded and
-    // spread. `--extend E` poses any other sheet's wings at E instead.
-    if args.iter().any(|arg| arg == "--wings-crosses") {
-        wing_crosses(value("--pass").cloned(), &out);
-        return;
-    }
+    // close. `--extend E` poses any other sheet's wings at E instead.
     // A host's motion as strips (Overlands #1877, kept by #448): `--poses
     // FILE` draws the frames a host dumped - each line `row col lift qx qy qz
     // qw tx ty tz`, then the pose's joint rotations - with the chassis'
@@ -1169,30 +1038,36 @@ fn run() {
     // `probe_dump_a_flown_life` (src/player/rigged/beast_tests/flight.rs)
     // writes such a file for the bird, the bat and the glider.
     if let Some(file) = value("--poses") {
-        let name = value("--kin").cloned().unwrap_or_else(|| "winged".into());
-        pose_strips(&record, file, &out, &name.replace('+', "-"));
+        let name = value("--species")
+            .cloned()
+            .unwrap_or_else(|| "winged".into());
+        pose_strips(&record, file, &out, &name.replace(['+', ' '], "-"));
         return;
     }
     // A winged body's flight (#424): `--flight` drives one body through a
     // takeoff, flapping, a glide, a dive, a flare and a landing, a row of
     // each from the side and from ahead.
     if args.iter().any(|arg| arg == "--flight") {
-        let name = value("--kin").cloned().unwrap_or_else(|| "winged".into());
+        let name = value("--species")
+            .cloned()
+            .unwrap_or_else(|| "winged".into());
         flight_strips(
             &record,
             value("--pass").cloned(),
             &out,
-            &name.replace('+', "-"),
+            &name.replace(['+', ' '], "-"),
         );
         return;
     }
     if args.iter().any(|arg| arg == "--wings") {
-        let name = value("--kin").cloned().unwrap_or_else(|| "winged".into());
+        let name = value("--species")
+            .cloned()
+            .unwrap_or_else(|| "winged".into());
         wing_sheets(
             &record,
             value("--pass").cloned(),
             &out,
-            &name.replace('+', "-"),
+            &name.replace(['+', ' '], "-"),
         );
         return;
     }
@@ -1201,79 +1076,37 @@ fn run() {
             eprintln!("--gallery takes how many rolls to draw, at least one, not `{given}`");
             std::process::exit(2);
         };
-        // `--family dog`, `cat` or `horse` keeps the rolls of that family that
-        // are no cross, and `--family cross` keeps only the crosses (#366): any
-        // of the plan's own families (#419).
+        // `--family NAME` keeps the rolls of one species that are no cross, and
+        // `--family cross` keeps only the crosses (#366).
         let family = value("--family").cloned();
         if let Some(name) = &family {
-            let Some(families) = families_of(&record.archetype) else {
-                eprintln!(
-                    "--family picks a plan's family, and this plan has none: add --quadruped or --winged"
-                );
-                std::process::exit(2);
-            };
-            if name != "cross" && !families.contains(&name.as_str()) {
-                eprintln!(
-                    "--family takes {} or cross, not `{name}`",
-                    families.join(", ")
-                );
+            if !matches!(record.archetype, Archetype::Animal(_)) {
+                eprintln!("--family picks an animal's species: add --quadruped or --winged");
                 std::process::exit(2);
             }
-        }
-        // `--fantasy` keeps only the coats drawn in an unnatural palette, and
-        // `--pattern NAME` only the coats marked with it (#368).
-        let fantasy = args.iter().any(|arg| arg == "--fantasy");
-        let pattern = value("--pattern").map(|name| {
-            symbios_avatar::plan::Pattern::ALL
-                .into_iter()
-                .find(|pattern| pattern.name() == name.as_str())
-                .unwrap_or_else(|| {
-                    eprintln!("--pattern takes a coat pattern's name, not `{name}`");
-                    std::process::exit(2);
-                })
-        });
-        if (fantasy || pattern.is_some()) && !matches!(record.archetype, Archetype::Quadruped(_)) {
-            eprintln!("--fantasy and --pattern pick a quadruped's coat: add --quadruped");
-            std::process::exit(2);
-        }
-        let keep = |record: &AvatarRecord| {
-            let coat = match &record.archetype {
-                Archetype::Quadruped(params) => Some(params.coat),
-                _ => None,
-            };
-            let coat = (!fantasy
-                || coat.is_some_and(|coat| coat.fantasy != symbios_avatar::plan::Fantasy::None))
-                && pattern.is_none_or(|pattern| coat.is_some_and(|coat| coat.pattern == pattern));
-            coat && match (&record.archetype, family.as_deref()) {
-                (_, None) => true,
-                (Archetype::Quadruped(params), Some(filter)) => keeps(params, filter),
-                (Archetype::Winged(params), Some(filter)) => keeps(params, filter),
-                _ => false,
+            if name != "cross" {
+                animal(name);
             }
-        };
-        let plan = match &record.archetype {
-            Archetype::Quadruped(_) => {
-                Archetype::Quadruped(symbios_avatar::QuadrupedParams::default())
+        }
+        let keep = |record: &AvatarRecord| match (&record.archetype, family.as_deref()) {
+            (_, None) => true,
+            (Archetype::Animal(params), Some("cross")) => params.cross.is_some(),
+            (Archetype::Animal(params), Some(name)) => {
+                params.cross.is_none() && params.species == name
             }
-            Archetype::Winged(_) => Archetype::Winged(symbios_avatar::WingedParams::default()),
-            _ => Archetype::default(),
+            _ => false,
         };
+        let plan = record.archetype.clone();
         let to_scale = args.iter().any(|arg| arg == "--to-scale");
         // `--portrait`: each tile the head alone, from the front three
         // quarters, which is where a face is judged (#367).
         let portrait = args.iter().any(|arg| arg == "--portrait");
-        let mane = value("--fur-mane").and_then(|v| v.parse::<f32>().ok());
         gallery(
             &plan,
             seed.unwrap_or(1),
             count,
             show.pass,
-            Tiles {
-                to_scale,
-                portrait,
-                mane,
-                stiffness,
-            },
+            Tiles { to_scale, portrait },
             &keep,
             &out,
         );
@@ -1941,17 +1774,6 @@ fn report(avatar: &Avatar) {
             drawn.mesh.vertex_count(),
         );
     }
-    // A beast's fur, zone by zone (#407): what a mane costs against the rest.
-    if let Some(fur) = &avatar.parts.fur {
-        for grown in &fur.grown {
-            println!(
-                "{:<8} {:>7} tris  {:>6} clumps",
-                grown.zone.name(),
-                grown.tris,
-                grown.clumps
-            );
-        }
-    }
     // The far tier's own line (#350): drawn in the hair's place, never beside it.
     if let Some(far) = &avatar.far_hair {
         println!(
@@ -2013,6 +1835,9 @@ struct Show {
     /// Whether the FAR tier's hair is drawn in the near hair's place (#350).
     far_tier: bool,
 }
+
+/// How far a tongue turns out over the lower lip at the most, in radians.
+const TONGUE_OUT: f32 = 0.7;
 
 /// The joint `rig`'s mandible turns about, if this body has one: the parent of
 /// the one marker whose parent is also a marker, the chain being
@@ -2208,11 +2033,12 @@ impl Subject {
         if let (Some(degrees), Some(jaw)) = (self.show.jaw, self.jaw) {
             pose.rotations[jaw] = Quat::from_rotation_x(degrees.to_radians());
         }
-        if let Some(beast) = &self.avatar.parts.beast {
-            let open = self.show.jaw.map_or(0.0, |degrees| {
-                degrees.to_radians() / symbios_avatar::face::beast::jaw::MAX_OPEN
-            });
-            beast.jaw.pose(&mut pose, open, self.show.tongue);
+        // An animal's tongue hangs on its jaw, and turns out over the lip.
+        if self.show.tongue > 0.0
+            && let Some(jaw) = self.jaw
+            && let Some(tongue) = (0..rig.len()).find(|&j| rig.joints[j].parent == Some(jaw))
+        {
+            pose.rotations[tongue] = Quat::from_rotation_x(TONGUE_OUT * self.show.tongue);
         }
         // About the lateral axis at each brow's pivot on the skull's own axis,
         // NEGATIVE because positive x-rotation drops what is forward of the
@@ -2443,7 +2269,7 @@ impl Subject {
             // zooms straight back out to the body sheet. The leg above it comes
             // along, because a foot with no ankle in shot says nothing about
             // whether the ankle is right.
-            Focus::Foot if parts.feet.is_empty() => {
+            Focus::Foot => {
                 let deformed =
                     posed.deform(&self.avatar.rig, &parts.body.positions, &parts.weights);
                 let limb = if self.show.other {
@@ -2582,33 +2408,6 @@ impl Subject {
                         hold(deformed[vertex]);
                     }
                 }
-            }
-            // A bird's or a bat's toes, parts of their own (#422).
-            Focus::Foot => {
-                let part = if self.show.other {
-                    parts.feet.get(1).or(parts.feet.first())?
-                } else {
-                    parts.feet.first()?
-                };
-                let to_world = Mat4::from_rotation_translation(
-                    posed.rotations[part.joint],
-                    posed.positions[part.joint],
-                );
-                for &point in &part.mesh.positions {
-                    hold(to_world.transform_point3(point));
-                }
-                // They grow from a foot the body itself ends in: the ball or
-                // the sole comes into shot.
-                let deformed =
-                    posed.deform(&self.avatar.rig, &parts.body.positions, &parts.weights);
-                for (vertex, zone) in parts.zones.iter().enumerate() {
-                    if *zone == Zone::Extremity(part.limb) {
-                        hold(deformed[vertex]);
-                    }
-                }
-                let wrist = posed.positions[part.joint];
-                hold(wrist + Vec3::splat(part.reach * 0.25));
-                hold(wrist - Vec3::splat(part.reach * 0.25));
             }
         }
         if lo.x > hi.x {
@@ -3261,7 +3060,6 @@ fn items<'a>(
         normals: None,
         paint: Paint::Flat,
         tint: None,
-        cutout: None,
         material: Material {
             albedo: Vec3::new(0.30, 0.31, 0.35),
             roughness: 1.0,
@@ -3299,15 +3097,13 @@ fn items<'a>(
                 normals: Some(&cloth.normal),
                 size: [cloth.width, cloth.height],
             },
+            (MeshKind::Hair, _) => Paint::Hair {
+                colours: &drawn.mesh.colours,
+                uvs: &drawn.mesh.uvs,
+                strands: symbios_avatar::strand_mask(),
+            },
             _ => Paint::Vertex(&drawn.mesh.colours),
         };
-        // Hair is cut out of the strand mask the library ships (#340), as the
-        // adapter's alpha-masked hair material cuts it: this instrument has to
-        // draw the locks a consumer draws, not the rectangles under them.
-        let cutout = matches!(drawn.kind, MeshKind::Hair).then(|| Cutout {
-            uvs: &drawn.mesh.uvs,
-            mask: symbios_avatar::strand_mask(),
-        });
         // A skin that carries colours of its own over its atlas - a beast's
         // mouth, its tongue (#367) - is drawn with them, as a consumer that
         // multiplies vertex colour into the atlas draws it. An overlay tint
@@ -3322,7 +3118,6 @@ fn items<'a>(
             normals: Some(&drawn.mesh.normals),
             paint,
             tint: tint.as_deref().or(own),
-            cutout,
             material,
             // The clay `--pass wire` draws each kind in (#308): warm for skin,
             // cool for cloth, darker for hair, pale for the eyes, so the four
@@ -3340,134 +3135,43 @@ fn items<'a>(
     items
 }
 
-/// Where a beast's fur grows and how long, for a gallery's list of tiles
-/// (#369).
-fn fur_words(fur: &symbios_avatar::Fur) -> String {
-    let zones: Vec<String> = [
-        ("mane", fur.mane),
-        ("ruff", fur.ruff),
-        ("tail", fur.tail),
-        ("feathering", fur.feathering),
-        ("tufts", fur.tufts),
-    ]
-    .into_iter()
-    .filter(|(_, length)| *length > 0.0)
-    .map(|(zone, length)| format!("{zone} {length:.2}"))
-    .collect();
-    if zones.is_empty() {
-        "no fur".to_string()
-    } else {
-        format!("fur {}", zones.join(", "))
-    }
-}
-
-/// A coat's loci in a breeder's words, for a gallery's list of tiles (#368).
-fn coat_words(coat: &symbios_avatar::Coat) -> String {
-    use symbios_avatar::plan::{Fantasy, Pattern, White};
-    let mut words = vec![
-        if coat.dilute {
-            format!("dilute {}", coat.pigment.name())
-        } else {
-            coat.pigment.name().to_string()
-        },
-        coat.agouti.name().to_string(),
-    ];
-    if coat.pattern != Pattern::None {
-        words.push(coat.pattern.name().to_string());
-    }
-    if coat.white != White::None {
-        words.push(format!("white {}", coat.white.name()));
-    }
-    for (carried, locus) in [
-        (coat.points, "points"),
-        (coat.merle, "merle"),
-        (coat.roan, "roan"),
-        (coat.dun, "dun"),
-        (coat.tortie, "tortie"),
-    ] {
-        if carried {
-            words.push(locus.to_string());
-        }
-    }
-    if coat.fantasy != Fantasy::None {
-        words.push(format!("in {}", coat.fantasy.name()));
-    }
-    if !coat.colours.is_empty() {
-        words.push("free colours".to_string());
-    }
-    words.push(format!(
-        "intensity {:.2}, marks {}",
-        coat.intensity, coat.marks
-    ));
-    words.join(", ")
-}
-
-/// The names of a plan's families, or `None` for a plan that has none (#419):
-/// the one place a plan with families is named, beside [`set_kin`]'s.
-fn families_of(archetype: &Archetype) -> Option<Vec<&'static str>> {
-    match archetype {
-        Archetype::Quadruped(_) => Some(names::<symbios_avatar::Family>()),
-        Archetype::Winged(_) => Some(names::<symbios_avatar::WingedFamily>()),
-        _ => None,
-    }
-}
-
-/// Every family of a plan, by name, in its own order.
-fn names<K: Kin>() -> Vec<&'static str> {
-    K::ALL.iter().map(|kin| kin.name()).collect()
-}
-
-/// One of a plan's families by name, or the tool's refusal of it.
-fn family_named<K: Kin>(name: &str) -> K {
-    K::parse(name).unwrap_or_else(|| {
-        eprintln!(
-            "--kin takes {} or two joined by +, not `{name}`",
-            names::<K>().join(", ")
-        );
-        std::process::exit(2);
-    })
-}
-
-/// `--kin horse` makes the body that family, `--kin dog+cat` a cross of the
-/// two at half: through the plan's own change of family, so its character is
-/// carried across (#388, #419).
-fn set_kin<P: Blended>(params: &mut P, kin: &str) {
-    // `bird+bat@0.3` a cross at a blend of its own (#422), `bird+bat` at half.
-    let (kin, blend) = match kin.split_once('@') {
-        Some((kin, blend)) => (kin, blend.parse::<f32>().unwrap_or(0.5)),
-        None => (kin, 0.5),
+/// An animal by its species' name, or a cross of two joined by `+`, at half or at
+/// the share after an `@`; or the tool's refusal of it.
+fn animal(name: &str) -> AnimalParams {
+    let found = |name: &str| {
+        species::named(name).unwrap_or_else(|| {
+            let all: Vec<&str> = species::ALL.iter().map(|species| species.name).collect();
+            eprintln!(
+                "an animal is one of {} or two joined by +, not `{name}`",
+                all.join(", ")
+            );
+            std::process::exit(2);
+        })
     };
-    let lineage = match kin.split_once('+') {
-        Some((own, other)) => {
-            Lineage::cross(family_named::<P::Kin>(own), family_named(other), blend)
-        }
-        None => Lineage::pure(family_named::<P::Kin>(kin)),
+    let (name, share) = match name.split_once('@') {
+        Some((name, share)) => (name, share.parse::<f32>().unwrap_or(0.5)),
+        None => (name, 0.5),
     };
-    params.set_lineage(lineage);
+    let (own, with) = match name.split_once('+') {
+        Some((own, with)) => (own, Some(with)),
+        None => (name, None),
+    };
+    let mut params = AnimalParams::of(found(own));
+    params.cross = with.map(|with| Cross {
+        with: found(with).name.into(),
+        share,
+    });
+    params
 }
 
-/// Whether a roll is one `--family` keeps: `cross` keeps the crosses, a
-/// family's name the rolls of that family that are no cross.
-fn keeps<P: Blended>(params: &P, filter: &str) -> bool {
-    let lineage = params.lineage();
-    match filter {
-        "cross" => lineage.hybrid.is_some(),
-        name => lineage.hybrid.is_none() && lineage.family.name() == name,
-    }
-}
-
-/// A body's family as a caption says it: `cat`, or `dog x horse at 0.40`.
-fn lineage_words<P: Blended>(params: &P) -> String {
-    let lineage = params.lineage();
-    match lineage.hybrid {
-        Some(other) => format!(
-            "{} x {} at {:.2}",
-            lineage.family.name(),
-            other.name(),
-            lineage.blend
-        ),
-        None => lineage.family.name().to_string(),
-    }
+/// An animal as a gallery's list of tiles says it: `lion in tawny`, or `wolf x fox
+/// at 0.40 in grey`, and how far each of its sliders stands from the middle.
+fn animal_words(params: &AnimalParams) -> String {
+    let kind = params.crossed().map_or_else(
+        || params.species.clone(),
+        |(with, share)| format!("{} x {} at {share:.2}", params.species, with.name),
+    );
+    format!("{kind} in {}: {:?}", params.dressed().name, params.traits)
 }
 
 /// Draws `count` rolls of `plan` that `keep` accepts, seeds `first` onward,
@@ -3504,10 +3208,6 @@ fn gallery(
     while records.len() < count && seed < first + 1000 * count as i64 {
         let mut record = AvatarRecord::new("Gallery", plan.clone());
         record.reroll(seed);
-        if let Archetype::Quadruped(params) = &mut record.archetype {
-            params.fur.mane = tiles.mane.unwrap_or(params.fur.mane);
-            params.fur.mane_stiffness = tiles.stiffness.unwrap_or(params.fur.mane_stiffness);
-        }
         if keep(&record) {
             records.push((seed, record));
         }
@@ -3515,29 +3215,7 @@ fn gallery(
     }
     for (tile, (seed, record)) in records.iter().enumerate() {
         let kind = match &record.archetype {
-            Archetype::Quadruped(params) => {
-                let family = lineage_words(params);
-                format!(
-                    "{family}: {}; {}",
-                    coat_words(&params.coat),
-                    fur_words(&params.fur)
-                )
-            }
-            Archetype::Winged(params) => format!(
-                "{}: size {:.2}, wing {:+.2}, neck {:+.2}, legs {:+.2}, tail {:+.2}, head {:+.2}, appeal {:+.2}, beak {:+.2},{:+.2},{:+.2}; {}",
-                lineage_words(params),
-                params.size,
-                params.wing_length,
-                params.neck_length,
-                params.leg_length,
-                params.tail_length,
-                params.head_size,
-                params.appeal,
-                params.beak_length,
-                params.beak_hook,
-                params.facial_disc,
-                surface_words(params)
-            ),
+            Archetype::Animal(params) => animal_words(params),
             other => other.name().to_string(),
         };
         println!("tile {tile}: seed {seed}, {kind}");
@@ -3605,34 +3283,6 @@ fn gallery(
         records.len(),
         seed - 1
     );
-}
-
-/// A winged body's surfaces in words (#423): its plumage's upper and under
-/// colours, pattern and gloss, and the coat it stores, if any.
-fn surface_words(params: &symbios_avatar::WingedParams) -> String {
-    let rgb = |colour: [f32; 3]| {
-        format!(
-            "#{:02x}{:02x}{:02x}",
-            (colour[0] * 255.0) as u8,
-            (colour[1] * 255.0) as u8,
-            (colour[2] * 255.0) as u8
-        )
-    };
-    let plumage = &params.plumage;
-    let coat = params
-        .coat
-        .as_ref()
-        .map_or_else(|| "family coat".to_string(), coat_words);
-    format!(
-        "plumage head {} upper {} under {} flight {} tail {}, {} gloss {:.2}; {coat}",
-        rgb(plumage.head),
-        rgb(plumage.upper),
-        rgb(plumage.under),
-        rgb(plumage.flight),
-        rgb(plumage.tail),
-        plumage.pattern.name(),
-        plumage.gloss
-    )
 }
 
 /// A winged body posed at one extension of both wings and its tail (#421).
@@ -3923,7 +3573,7 @@ fn pose_strips(record: &AvatarRecord, file: &str, out: &std::path::Path, name: &
         });
         if v.len() < 10 || (v.len() - 10) != rig.len() * 4 {
             eprintln!(
-                "--poses line {}: {} numbers, and this rig of {} joints wants {} - the dump is of another body (match --kin and the seed to the host's)",
+                "--poses line {}: {} numbers, and this rig of {} joints wants {} - the dump is of another body (match --species and the seed to the host's)",
                 at + 1,
                 v.len(),
                 rig.len(),
@@ -4007,60 +3657,13 @@ fn print_wing_budget(name: &str, avatar: &Avatar) {
         .iter()
         .map(|drawn| format!("{} {}", drawn.kind.name(), drawn.mesh.triangulated().len()))
         .collect();
-    let wings = avatar.parts.wings.as_ref();
     println!(
-        "{name}: {} triangles in {} draws ({}), {} joints; membrane {} and feathers {} triangles",
+        "{name}: {} triangles in {} draws ({}), {} joints",
         avatar.budget.tris,
         avatar.budget.meshes,
         draws.join(", "),
         avatar.budget.joints,
-        wings.map_or(0, |w| w.membrane.triangulated().len()),
-        wings.map_or(0, |w| w.feathers.triangulated().len()),
     );
-}
-
-/// Every pair of winged families crossed at both sides of the halfway blend,
-/// each folded side on and spread from above (#421): `wings-crosses.png`.
-fn wing_crosses(pass: Option<String>, out: &std::path::Path) {
-    use WingedFamily::{Bat, Bird, Glider};
-    use symbios_avatar::{WingedFamily, WingedParams};
-    let crosses = [
-        (Bird, Bat, 0.3),
-        (Bird, Bat, 0.7),
-        (Bat, Glider, 0.3),
-        (Bat, Glider, 0.7),
-        (Glider, Bird, 0.3),
-        (Glider, Bird, 0.7),
-    ];
-    let mut sheet = Image::new(4 * VIEW, 3 * VIEW);
-    for (index, &(family, other, blend)) in crosses.iter().enumerate() {
-        let mut params = WingedParams::default();
-        params.set_kind(family, Some(other), blend);
-        let record = AvatarRecord::new("Cross", Archetype::Winged(params));
-        let Some(avatar) = Avatar::build(&record) else {
-            eprintln!("{family:?} x {other:?} at {blend} does not build");
-            continue;
-        };
-        print_wing_budget(&format!("{family:?} x {other:?} {blend}"), &avatar);
-        let show = Show {
-            pass: pass.clone(),
-            ..Show::default()
-        };
-        let subject = Subject::new(avatar, show, None, Vec::new(), Vec::new());
-        for (column, extension) in [0.0f32, 1.0].into_iter().enumerate() {
-            let pose = wing_pose(&subject.avatar.rig, extension);
-            let frames = wing_frames(&subject, &pose);
-            let frame = if extension == 0.0 {
-                frames[0]
-            } else {
-                frames[2]
-            };
-            let view = subject.view(&pose, 0.0, &frame);
-            sheet.blit(&view, ((index % 2) * 2 + column) * VIEW, (index / 2) * VIEW);
-        }
-    }
-    write(out, "wings-crosses", &sheet);
-    println!("wrote wings-crosses.png");
 }
 
 /// How a gallery frames its tiles.
@@ -4072,10 +3675,6 @@ struct Tiles {
     /// The head alone, from the front three quarters, rather than the whole
     /// body side on (#367).
     portrait: bool,
-    /// A mane's length, whatever each roll grew (#386).
-    mane: Option<f32>,
-    /// A mane's stiffness, whatever a roll starts at (#389).
-    stiffness: Option<f32>,
 }
 
 /// How far round from the face a portrait looks: the front three quarters.
@@ -4431,13 +4030,9 @@ mod tests {
         // Every frame of the sheet and of each close-up the body has, on the
         // three beasts the defect was seen on and on the persons the goldens
         // draw and two rolls of them.
-        let beasts = [13, 2, 17].map(|seed| {
-            let mut record = AvatarRecord::new(
-                "Rendered",
-                Archetype::Quadruped(symbios_avatar::QuadrupedParams::default()),
-            );
-            record.reroll(seed);
-            (format!("beast {seed}"), record)
+        let beasts = ["horse", "house cat", "wolf"].map(|name| {
+            let record = AvatarRecord::new("Rendered", Archetype::Animal(animal(name)));
+            (name.to_string(), record)
         });
         let persons = [None, Some(1), Some(2)].map(|seed| {
             let mut record = AvatarRecord::default();

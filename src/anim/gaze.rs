@@ -166,7 +166,7 @@ pub fn look_at(rig: &Rig, pose: &mut Pose, target: Vec3, config: &GazeConfig) ->
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::plan::{BodyPlan, HumanoidParams, QuadrupedParams};
+    use crate::plan::{BodyPlan, HumanoidParams};
 
     fn biped() -> Rig {
         Rig::from_skeleton(&HumanoidParams::default().skeleton(&crate::Composites::default()))
@@ -276,9 +276,10 @@ mod tests {
 
     #[test]
     fn a_creature_without_a_full_chain_still_looks() {
-        let rig =
-            Rig::from_skeleton(&QuadrupedParams::default().skeleton(&crate::Composites::default()))
-                .expect("rigs");
+        let rig = Rig::from_skeleton(
+            &crate::animal::named("wolf").skeleton(&crate::Composites::default()),
+        )
+        .expect("rigs");
         let mut pose = Pose::rest(&rig);
         let target = head_at(&rig, &pose) + Vec3::new(1.0, 0.5, 1.0);
 

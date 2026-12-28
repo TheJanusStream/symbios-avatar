@@ -1,12 +1,16 @@
 //! The species: for each its page, its feet, its eyes and its coats.
 
+use super::bird::{Bird, species as bird};
 use super::coat::{Coat, Hair};
 use super::coats;
 use super::kinds;
+use super::mammals::species as mammals;
 use super::page::Page;
 use super::parts::{Foot, Nose};
+use super::scaled::{Scaly, species as scales};
+use super::webbed;
 use crate::extras::{Extra, Slider};
-use crate::plan::Pupil;
+use crate::plan::{Pupil, WingedFamily};
 
 /// What kind of animal a species is. Two species cross only inside a family:
 /// their pages say the same things in the same places.
@@ -26,6 +30,58 @@ pub enum Family {
     Cattle,
     /// The pigs: the Suidae.
     Pigs,
+    /// Eagles, falcons and what else hunts by day.
+    Raptors,
+    /// The owls.
+    Owls,
+    /// Ducks, geese and swans.
+    Waterfowl,
+    /// Flamingos, herons and what else stands in shallow water.
+    Waders,
+    /// Ravens, magpies and the other crows.
+    Crows,
+    /// Robins, tits and what else sings in a hedge.
+    Songbirds,
+    /// The parrots.
+    Parrots,
+    /// Hens and peafowl.
+    Fowl,
+    /// The penguins.
+    Penguins,
+    /// The bats.
+    Bats,
+    /// The sugar gliders.
+    Gliders,
+    /// Monitors, iguanas and geckos, and the basilisk with them.
+    Lizards,
+    /// The crocodiles.
+    Crocodiles,
+    /// The tortoises.
+    Tortoises,
+    /// The salamanders, which have no scales.
+    Salamanders,
+    /// The dragons, which nobody has seen.
+    Dragons,
+    /// Hares and rabbits: the Leporidae.
+    Hares,
+    /// Squirrels, mice and beavers: the Rodentia.
+    Rodents,
+    /// Otters, martens, weasels and badgers: the Mustelidae.
+    Martens,
+    /// The raccoons: the Procyonidae.
+    Raccoons,
+    /// The hedgehogs: the Erinaceidae.
+    Hedgehogs,
+    /// The elephants, the woolly one among them: the Elephantidae.
+    Elephants,
+    /// The rhinoceroses: the Rhinocerotidae.
+    Rhinoceroses,
+    /// The hippopotamuses: the Hippopotamidae.
+    Hippopotamuses,
+    /// Camels and llamas: the Camelidae.
+    Camels,
+    /// The giraffes: the Giraffidae.
+    Giraffes,
 }
 
 impl Family {
@@ -52,7 +108,104 @@ impl Family {
             Self::Deer => "deer",
             Self::Cattle => "cattle and goats",
             Self::Pigs => "pigs",
+            Self::Lizards => "lizards",
+            Self::Crocodiles => "crocodiles",
+            Self::Tortoises => "tortoises",
+            Self::Salamanders => "salamanders",
+            Self::Dragons => "dragons",
+            Self::Raptors => "birds of prey",
+            Self::Owls => "owls",
+            Self::Waterfowl => "ducks, geese and swans",
+            Self::Waders => "waders",
+            Self::Crows => "crows",
+            Self::Songbirds => "songbirds",
+            Self::Parrots => "parrots",
+            Self::Fowl => "fowl",
+            Self::Penguins => "penguins",
+            Self::Bats => "bats",
+            Self::Gliders => "gliders",
+            Self::Hares => "hares and rabbits",
+            Self::Rodents => "rodents",
+            Self::Martens => "martens and otters",
+            Self::Raccoons => "raccoons",
+            Self::Hedgehogs => "hedgehogs",
+            Self::Elephants => "elephants",
+            Self::Rhinoceroses => "rhinoceroses",
+            Self::Hippopotamuses => "hippopotamuses",
+            Self::Camels => "camels and llamas",
+            Self::Giraffes => "giraffes",
         }
+    }
+
+    /// Whether its species are the ones with scales, or a salamander.
+    #[must_use]
+    pub fn is_scaled(self) -> bool {
+        matches!(
+            self,
+            Self::Lizards | Self::Crocodiles | Self::Tortoises | Self::Salamanders | Self::Dragons
+        )
+    }
+
+    /// Which of the three it is of those that fly by birth, a bird, a bat or a
+    /// glider: nothing for all that go on four legs and no other way.
+    #[must_use]
+    pub fn wings(self) -> Option<WingedFamily> {
+        match self {
+            Self::Dogs
+            | Self::Cats
+            | Self::Bears
+            | Self::Horses
+            | Self::Deer
+            | Self::Cattle
+            | Self::Pigs
+            | Self::Lizards
+            | Self::Crocodiles
+            | Self::Tortoises
+            | Self::Salamanders
+            | Self::Dragons
+            | Self::Hares
+            | Self::Rodents
+            | Self::Martens
+            | Self::Raccoons
+            | Self::Hedgehogs
+            | Self::Elephants
+            | Self::Rhinoceroses
+            | Self::Hippopotamuses
+            | Self::Camels
+            | Self::Giraffes => None,
+            Self::Raptors
+            | Self::Owls
+            | Self::Waterfowl
+            | Self::Waders
+            | Self::Crows
+            | Self::Songbirds
+            | Self::Parrots
+            | Self::Fowl
+            | Self::Penguins => Some(WingedFamily::Bird),
+            Self::Bats => Some(WingedFamily::Bat),
+            Self::Gliders => Some(WingedFamily::Glider),
+        }
+    }
+
+    /// Whether its species fly by birth: every bird, a hen and a penguin too, every
+    /// bat and every glider. A roll that is given no family stays among those that
+    /// do or those that do not ([`crate::AnimalParams::reroll_kind`]). A griffin has
+    /// its wings from its species and is of a family that does not.
+    #[must_use]
+    pub fn flies(self) -> bool {
+        self.wings().is_some()
+    }
+
+    /// Whether its species are birds.
+    #[must_use]
+    pub fn is_bird(self) -> bool {
+        self.wings() == Some(WingedFamily::Bird)
+    }
+
+    /// What it flies with, if that is skin between its limbs.
+    #[must_use]
+    pub fn webbed(self) -> Option<WingedFamily> {
+        self.wings().filter(|own| *own != WingedFamily::Bird)
     }
 
     /// Its species, the real ones first.
@@ -92,16 +245,71 @@ pub struct Species {
     pub tails: u8,
     /// The horns, the wings or whatever else its kind is born with.
     pub born: &'static [Born],
+    /// What it is if it is a bird, whose measures are of another kind.
+    pub bird: Option<&'static Bird>,
+    /// What it is besides if it has scales, and a skin of its own.
+    pub scaled: Option<&'static Scaly>,
     /// What it may wear, the commonest first.
     pub coats: &'static [Coat],
 }
 
 impl Species {
-    /// Whether it is born with more than hair: horns, antlers, wings, a beak.
+    /// Whether it is born with more than hair: horns, antlers, wings, a beak. A
+    /// bird always is, and nothing else grows on it; nor does it on scales by
+    /// itself.
     #[must_use]
     pub fn is_adorned(&self) -> bool {
         let hair = ["mane", "brush", "whiskers"];
-        self.born.iter().any(|own| !hair.contains(&own.kind))
+        self.bird.is_some()
+            || self.scaled.is_some()
+            || self.born.iter().any(|own| !hair.contains(&own.kind))
+    }
+
+    /// What its body is covered with.
+    #[must_use]
+    pub fn covering(&self) -> Covering {
+        if self.bird.is_some() {
+            Covering::Feathers
+        } else if self.family == Family::Salamanders {
+            Covering::Skin
+        } else if self.scaled.is_some() {
+            Covering::Scales
+        } else if self.born.iter().any(|own| own.kind == "quills") {
+            Covering::Spines
+        } else if self.hair.body < BARE {
+            Covering::Skin
+        } else {
+            Covering::Hair
+        }
+    }
+}
+
+/// Shorter than this, in shares of an animal's height, no hair of its body is
+/// drawn.
+pub(super) const BARE: f32 = 0.003;
+
+/// What the body of a species is covered with: what its coat is to be called, and
+/// whether there is a fur to make longer or shorter.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Covering {
+    /// Hair.
+    Hair,
+    /// Spines on the back, and hair on the face, the legs and the belly: a
+    /// hedgehog's.
+    Spines,
+    /// Bare skin: an elephant's, a pig's, a salamander's.
+    Skin,
+    /// Feathers.
+    Feathers,
+    /// Scales.
+    Scales,
+}
+
+impl Covering {
+    /// Whether the slider of the fur changes anything one sees.
+    #[must_use]
+    pub fn has_fur(self) -> bool {
+        matches!(self, Self::Hair | Self::Spines)
     }
 }
 
@@ -152,6 +360,7 @@ impl Born {
             "antlers" => (0.5, Slider::Size, 1.4),
             "horns" => (0.75, Slider::Size, 1.1),
             "unicorn" => (1.0, Slider::Length, 0.8),
+            "tusks" | "nose horn" => (0.6, Slider::Length, 1.9),
             "mane" | "brush" => (1.0, Slider::Length, 0.7),
             _ => return Some(extra),
         };
@@ -188,6 +397,7 @@ pub const GREY_WOLF: Species = Species {
     heads: 1,
     tails: 1,
     born: &[],
+    bird: None,
     coats: &[
         coats::GREY_WOLF,
         coats::BLACK_WOLF,
@@ -195,6 +405,7 @@ pub const GREY_WOLF: Species = Species {
         coats::BROWN_WOLF,
         coats::HUSKY,
     ],
+    scaled: None,
 };
 
 /// The red fox.
@@ -224,12 +435,14 @@ pub const RED_FOX: Species = Species {
     heads: 1,
     tails: 1,
     born: &[],
+    bird: None,
     coats: &[
         coats::RED_FOX,
         coats::SILVER_FOX,
         coats::ARCTIC_FOX,
         coats::SPIRIT_FOX,
     ],
+    scaled: None,
 };
 
 /// The retriever.
@@ -259,6 +472,7 @@ pub const RETRIEVER: Species = Species {
     heads: 1,
     tails: 1,
     born: &[],
+    bird: None,
     coats: &[
         coats::GOLDEN,
         coats::CREAM,
@@ -268,6 +482,7 @@ pub const RETRIEVER: Species = Species {
         coats::PATCHED,
         coats::EMBER,
     ],
+    scaled: None,
 };
 
 /// The corgi.
@@ -297,12 +512,14 @@ pub const CORGI: Species = Species {
     heads: 1,
     tails: 1,
     born: &[],
+    bird: None,
     coats: &[
         coats::RED_AND_WHITE,
         coats::TRICOLOUR,
         coats::MERLE,
         coats::PATCHED,
     ],
+    scaled: None,
 };
 
 /// The fox with nine tails of the stories of East Asia.
@@ -313,6 +530,7 @@ pub const NINE_TAILS: Species = Species {
     iris: [[0.86, 0.60, 0.16], [0.72, 0.30, 0.06]],
     tails: 9,
     born: &[],
+    bird: None,
     coats: &[
         coats::SPIRIT_FOX,
         coats::RED_FOX,
@@ -349,16 +567,18 @@ pub const THREE_HEADS: Species = Species {
     heads: 3,
     tails: 1,
     born: &[],
+    bird: None,
     coats: &[
         coats::EMBER,
         coats::BLACK,
         coats::BLACK_WOLF,
         coats::CHOCOLATE,
     ],
+    scaled: None,
 };
 
 /// Every species there is.
-pub static ALL: [Species; 33] = [
+pub static ALL: [Species; 100] = [
     GREY_WOLF,
     RED_FOX,
     RETRIEVER,
@@ -392,7 +612,96 @@ pub static ALL: [Species; 33] = [
     PEGASUS,
     GRIFFIN,
     HIPPOGRIFF,
+    bird::GOLDEN_EAGLE,
+    bird::WHITE_HEADED_EAGLE,
+    bird::FALCON,
+    bird::BARN_OWL,
+    bird::SNOWY_OWL,
+    bird::EAGLE_OWL,
+    bird::RAVEN,
+    bird::MAGPIE,
+    bird::SONGBIRD,
+    bird::MACAW,
+    bird::COCKATOO,
+    bird::PARROT,
+    bird::DUCK,
+    bird::GOOSE,
+    bird::SWAN,
+    bird::HEN,
+    bird::ROOSTER,
+    bird::PEACOCK,
+    bird::FLAMINGO,
+    bird::HERON,
+    bird::CRANE,
+    bird::PENGUIN,
+    bird::PHOENIX,
+    bird::THUNDERBIRD,
+    bird::SUN_CROW,
+    webbed::FLYING_FOX,
+    webbed::MOUSE_EARED,
+    webbed::GLIDER,
+    scales::KOMODO,
+    scales::IGUANA,
+    scales::GECKO,
+    scales::BASILISK,
+    scales::CROCODILE,
+    scales::TORTOISE,
+    scales::SALAMANDER,
+    scales::AXOLOTL,
+    scales::DRAGON,
+    scales::WOOD_DRAGON,
+    scales::FROST_DRAGON,
+    scales::EASTERN_DRAGON,
+    scales::HYDRA,
+    scales::DRAGONET,
+    mammals::HARE,
+    mammals::RABBIT,
+    mammals::SQUIRREL,
+    mammals::MOUSE,
+    mammals::BEAVER,
+    mammals::OTTER,
+    mammals::MARTEN,
+    mammals::WEASEL,
+    mammals::BADGER,
+    mammals::RACCOON,
+    mammals::HEDGEHOG,
+    mammals::ELEPHANT,
+    mammals::MAMMOTH,
+    mammals::RHINOCEROS,
+    mammals::HIPPOPOTAMUS,
+    mammals::CAMEL,
+    mammals::LLAMA,
+    mammals::GIRAFFE,
+    mammals::MOOSE,
+    mammals::BISON,
+    mammals::SABRE_TOOTH,
+    mammals::MANTICORE,
+    mammals::JACKALOPE,
+    mammals::WOLPERTINGER,
+    mammals::QILIN,
 ];
+
+/// The species that go on four legs and no other way, all in the one hide.
+pub fn beasts() -> impl Iterator<Item = &'static Species> {
+    ALL.iter()
+        .filter(|species| !species.family.flies() && species.scaled.is_none())
+}
+
+/// The ones with skin between their limbs, in the same hide.
+pub fn webbed() -> impl Iterator<Item = &'static Species> {
+    ALL.iter()
+        .filter(|species| species.family.webbed().is_some())
+}
+
+/// The ones with scales and the salamanders, on four legs in a skin of their own.
+pub fn scaled() -> impl Iterator<Item = &'static Species> {
+    ALL.iter().filter(|species| species.scaled.is_some())
+}
+
+/// The birds.
+pub fn birds() -> impl Iterator<Item = &'static Species> {
+    ALL.iter().filter(|species| species.bird.is_some())
+}
 
 /// The species of a name.
 #[must_use]
@@ -432,6 +741,8 @@ pub const LIONESS: Species = Species {
     fore: None,
     nose: Nose::Triangle,
     born: &[Born::new("whiskers", "fan"), Born::new("brush", "tuft")],
+    bird: None,
+    scaled: None,
 };
 
 /// The lion.
@@ -466,6 +777,7 @@ pub const TIGER: Species = Species {
     },
     coats: &[coats::TIGER, coats::WHITE_TIGER],
     born: &[Born::new("whiskers", "fan")],
+    bird: None,
     ..LIONESS
 };
 
@@ -477,6 +789,7 @@ pub const LEOPARD: Species = Species {
     iris: [[0.70, 0.68, 0.36], [0.54, 0.50, 0.22]],
     coats: &[coats::LEOPARD, coats::BLACK_PANTHER],
     born: &[Born::new("whiskers", "fan")],
+    bird: None,
     ..LIONESS
 };
 
@@ -500,6 +813,7 @@ pub const SNOW_LEOPARD: Species = Species {
     },
     coats: &[coats::SNOW_LEOPARD],
     born: &[Born::new("whiskers", "fan")],
+    bird: None,
     ..LIONESS
 };
 
@@ -543,6 +857,8 @@ pub const HOUSE_CAT: Species = Species {
     fore: None,
     nose: Nose::Triangle,
     born: &[Born::new("whiskers", "fan")],
+    bird: None,
+    scaled: None,
 };
 
 /// The brown bear.
@@ -579,6 +895,8 @@ pub const BROWN_BEAR: Species = Species {
     fore: None,
     nose: Nose::Plate,
     born: &[],
+    bird: None,
+    scaled: None,
 };
 
 /// The polar bear.
@@ -684,6 +1002,8 @@ pub const HORSE: Species = Species {
     fore: None,
     nose: Nose::Soft,
     born: &[Born::new("mane", "falling"), Born::new("brush", "flowing")],
+    bird: None,
+    scaled: None,
 };
 
 /// The pony.
@@ -734,6 +1054,7 @@ pub const DONKEY: Species = Species {
     },
     coats: &[coats::DONKEY, coats::BROWN_DONKEY],
     born: &[Born::new("mane", "standing"), Born::new("brush", "tuft")],
+    bird: None,
     ..HORSE
 };
 
@@ -756,6 +1077,7 @@ pub const ZEBRA: Species = Species {
     },
     coats: &[coats::ZEBRA],
     born: &[Born::new("mane", "standing"), Born::new("brush", "tuft")],
+    bird: None,
     ..HORSE
 };
 
@@ -788,6 +1110,8 @@ pub const RED_DEER: Species = Species {
     fore: None,
     nose: Nose::Wet,
     born: &[Born::new("antlers", "stag")],
+    bird: None,
+    scaled: None,
 };
 
 /// The fallow deer.
@@ -809,6 +1133,7 @@ pub const FALLOW_DEER: Species = Species {
     },
     coats: &[coats::FALLOW_DEER, coats::WINTER_DEER, coats::WHITE],
     born: &[Born::new("antlers", "moose")],
+    bird: None,
     ..RED_DEER
 };
 
@@ -831,6 +1156,7 @@ pub const REINDEER: Species = Species {
     },
     coats: &[coats::REINDEER, coats::WHITE_REINDEER],
     born: &[Born::new("antlers", "stag")],
+    bird: None,
     ..RED_DEER
 };
 
@@ -869,6 +1195,8 @@ pub const COW: Species = Species {
     fore: None,
     nose: Nose::Wet,
     born: &[Born::new("horns", "bull"), Born::new("brush", "tuft")],
+    bird: None,
+    scaled: None,
 };
 
 /// The highland cow.
@@ -895,6 +1223,7 @@ pub const HIGHLAND_COW: Species = Species {
         coats::BROWN_COW,
     ],
     born: &[Born::new("horns", "bull"), Born::new("brush", "tuft")],
+    bird: None,
     ..COW
 };
 
@@ -925,6 +1254,7 @@ pub const GOAT: Species = Species {
     ],
     nose: Nose::Soft,
     born: &[Born::new("horns", "goat")],
+    bird: None,
     ..COW
 };
 
@@ -948,6 +1278,7 @@ pub const SHEEP: Species = Species {
     },
     coats: &[coats::WOOL, coats::BLACKFACE, coats::BLACK],
     born: &[],
+    bird: None,
     ..COW
 };
 
@@ -980,6 +1311,8 @@ pub const WILD_BOAR: Species = Species {
     fore: None,
     nose: Nose::Plate,
     born: &[],
+    bird: None,
+    scaled: None,
 };
 
 /// The house pig.
@@ -1017,6 +1350,7 @@ pub const UNICORN: Species = Species {
         Born::new("mane", "falling"),
         Born::new("brush", "flowing"),
     ],
+    bird: None,
     coats: &[coats::WHITE, coats::BLACK],
     ..HORSE
 };
@@ -1030,6 +1364,7 @@ pub const PEGASUS: Species = Species {
         Born::new("mane", "falling"),
         Born::new("brush", "flowing"),
     ],
+    bird: None,
     coats: &[coats::WHITE, coats::PALOMINO, coats::DAPPLE_GREY],
     ..HORSE
 };
@@ -1055,6 +1390,7 @@ pub const GRIFFIN: Species = Species {
         Born::new("wings", "hawk"),
         Born::new("brush", "tuft"),
     ],
+    bird: None,
     coats: &[coats::GOLDEN_GRIFFIN, coats::WHITE_HEADED_GRIFFIN],
     ..LIONESS
 };
@@ -1080,6 +1416,7 @@ pub const HIPPOGRIFF: Species = Species {
         Born::new("wings", "hawk"),
         Born::new("brush", "flowing"),
     ],
+    bird: None,
     coats: &[coats::DAPPLED_HIPPOGRIFF],
     ..HORSE
 };

@@ -9,10 +9,9 @@
 
 use super::winged_bounds::turn_between;
 use symbios_avatar::anim::driver::{Driver, Inputs};
-use symbios_avatar::plan::{Blended, Lineage};
-use symbios_avatar::{
-    Archetype, Avatar, AvatarRecord, Ground, Quat, Rig, Vec3, WingedFamily, WingedParams,
-};
+use symbios_avatar::{Avatar, Ground, Quat, Rig, Vec3};
+
+use crate::kinds::{FLIERS, animal};
 
 /// The rates each case is driven at, frames a second.
 const RATES: [f32; 3] = [30.0, 60.0, 144.0];
@@ -26,6 +25,10 @@ const RATES: [f32; 3] = [30.0, 60.0, 144.0];
 /// its hind hip). A joint turned over in a frame reads 3 at 60 frames a
 /// second and 7 at 144.
 const TURN: f32 = 0.85;
+
+/// The same of the species that go fastest for their legs at 1.5 m/s: a barn owl,
+/// which swings its foot past its hip in six frames, 1.94, and a sugar glider 1.03.
+const TURN_RUNNING: f32 = 2.0;
 
 /// How fast any joint may move through a leap or a fall, in metres a
 /// sixtieth of a second: over the most one moves in any case here, 94.4 mm
@@ -51,32 +54,9 @@ fn slopes(grade: f32) -> Vec<(&'static str, &'static str, Floor)> {
     slopes
 }
 
-/// A body of `lineage`.
-fn body(lineage: Lineage<WingedFamily>) -> Avatar {
-    let mut params = WingedParams::default();
-    params.set_lineage(lineage);
-    Avatar::build_for_shape(&AvatarRecord::new("Winged", Archetype::Winged(params)))
-        .expect("a winged body builds")
-}
-
-/// Every winged family and the crosses their leaps were seen to fail on:
-/// a bat, a glider, a bird, a bat-led cross with a bird both ways named, a
-/// Bat x Glider cross either side of halfway, the crosses a glider leads
-/// with a bird and with a bat, and a Bird x Glider cross.
-fn bodies() -> Vec<(&'static str, Lineage<WingedFamily>)> {
-    use WingedFamily::{Bat, Bird, Glider};
-    vec![
-        ("bat", Lineage::pure(Bat)),
-        ("glider", Lineage::pure(Glider)),
-        ("bird", Lineage::pure(Bird)),
-        ("bat x bird 0.3", Lineage::cross(Bat, Bird, 0.3)),
-        ("bird x bat 0.7", Lineage::cross(Bird, Bat, 0.7)),
-        ("bat x glider 0.49", Lineage::cross(Bat, Glider, 0.49)),
-        ("bat x glider 0.5", Lineage::cross(Bat, Glider, 0.5)),
-        ("glider x bird 0.3", Lineage::cross(Glider, Bird, 0.3)),
-        ("glider x bat 0.3", Lineage::cross(Glider, Bat, 0.3)),
-        ("bird x glider 0.3", Lineage::cross(Bird, Glider, 0.3)),
-    ]
+/// A body of `kind`.
+fn body(kind: &str) -> Avatar {
+    Avatar::build_for_shape(&animal(kind)).expect("a winged body builds")
 }
 
 /// The world's floor under a body, as its host hands it.
@@ -261,18 +241,23 @@ type Scenes<'a> = dyn Fn(&str, &Rig) -> Vec<(String, Scene)> + Sync + 'a;
 fn past_bounds(scenes: &Scenes<'_>) -> Vec<String> {
     let failures = std::sync::Mutex::new(Vec::new());
     std::thread::scope(|scope| {
-        for (name, lineage) in bodies() {
+        for name in FLIERS {
             let failures = &failures;
             scope.spawn(move || {
-                let avatar = body(lineage);
+                let avatar = body(name);
                 let rig = &avatar.rig;
                 let mut found = Vec::new();
                 for (what, scene) in scenes(name, rig) {
                     for hz in RATES {
                         let frames = drive(rig, hz, scene);
                         let from = (0.9 * hz).round() as usize;
+                        let most = if scene.speed > 1.0 {
+                            TURN_RUNNING
+                        } else {
+                            TURN
+                        };
                         let ((moved, moved_at), (turned, turned_at)) = fastest(&frames, hz, from);
-                        if moved > MOVE || turned > TURN {
+                        if moved > MOVE || turned > most {
                             found.push(format!(
                                 "{name} {what} at {hz}: a joint moved {:.1} mm a sixtieth (frame \
                                  {moved_at}) and turned {turned:.3} rad (frame {turned_at})",

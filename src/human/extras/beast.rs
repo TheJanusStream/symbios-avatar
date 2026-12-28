@@ -23,6 +23,7 @@ use crate::animal::{HeadFrame, Page};
 use crate::extras::{Extra, MOST};
 use crate::human::shape::Shaped;
 use crate::human::template::{Corner, JOINTS, Lips, Place, Template};
+use crate::mesh::VertexSkin;
 use crate::rig::Rig;
 
 /// The joints of the first neck's end and its head, which a place on a head is
@@ -105,16 +106,18 @@ fn on_body(page: &Page, at: Vec3) -> Vec3 {
     Vec3::new(at.x * 1.05, 1.40 + at.z * 0.52, -0.080 + (top - at.y) * 0.4)
 }
 
+/// Whether a joint is one of its head's.
+fn headed(joint: u16) -> bool {
+    let joint = usize::from(joint);
+    HEADED.contains(&joint) || (LIDS..=JAW).contains(&joint)
+}
+
 /// The animals' hide with a person's places.
 fn template() -> &'static Template {
     static BEAST: OnceLock<Template> = OnceLock::new();
     BEAST.get_or_init(|| {
         let hide = Hide::get();
         let head = HeadFrame::of(&NEUTRAL);
-        let headed = |joint: u16| {
-            let joint = usize::from(joint);
-            HEADED.contains(&joint) || (LIDS..=JAW).contains(&joint)
-        };
         placed(|point| {
             let at = hide.points[point];
             let on: f32 = hide.holds[point]
@@ -151,15 +154,23 @@ fn placed(place: impl Fn(usize) -> (Vec3, bool)) -> Template {
             }
         })
         .collect();
+    net(places, &hide.holds, &hide.corners, &hide.triangles)
+}
+
+fn net(
+    places: Vec<Place>,
+    holds: &[VertexSkin],
+    corners: &[crate::animal::hide::Corner],
+    triangles: &[[u32; 3]],
+) -> Template {
     Template {
         half: 0,
         image_of: Vec::new(),
         points: Vec::new(),
-        skin: hide.holds.clone(),
+        skin: holds.to_vec(),
         turn: Vec::new(),
         places,
-        corners: hide
-            .corners
+        corners: corners
             .iter()
             .map(|corner| Corner {
                 point: corner.point,
@@ -167,7 +178,7 @@ fn placed(place: impl Fn(usize) -> (Vec3, bool)) -> Template {
                 island: 0,
             })
             .collect(),
-        triangles: hide.triangles.clone(),
+        triangles: triangles.to_vec(),
         joints: [Vec3::ZERO; JOINTS],
         directions: Vec::new(),
         islands: Vec::new(),
@@ -177,6 +188,52 @@ fn placed(place: impl Fn(usize) -> (Vec3, bool)) -> Template {
         lips: Lips::default(),
         globe: 0.0,
         swing: [0.0; 2],
+    }
+}
+
+/// The skin of an animal that wears another net than the one hide, with a
+/// person's places and with its own.
+pub(crate) struct Nets {
+    person: Template,
+    own: Template,
+}
+
+impl Nets {
+    /// `kin` is where on the neutral animal each point of the skin is, or nothing
+    /// for one no piece may sit on.
+    pub fn of(skin: &crate::animal::skin::Skin, kin: &[Option<Vec3>]) -> Self {
+        let head = HeadFrame::of(&NEUTRAL);
+        let all = |person: bool| {
+            let places = kin.iter().zip(&skin.holds).map(|(kin, hold)| {
+                let at = kin.unwrap_or(Vec3::ZERO);
+                let on: f32 = hold
+                    .iter()
+                    .filter(|own| headed(own.joint))
+                    .map(|own| own.weight)
+                    .sum();
+                let (at, head) = match (person, on > 0.5) {
+                    (true, true) => (on_head(&NEUTRAL, head.local(at)), true),
+                    (true, false) => (on_body(&NEUTRAL, at), false),
+                    _ => (at, false),
+                };
+                Place {
+                    at,
+                    head,
+                    inside: kin.is_none(),
+                    ..Place::default()
+                }
+            });
+            net(
+                places.collect(),
+                &skin.holds,
+                &skin.corners,
+                &skin.triangles,
+            )
+        };
+        Self {
+            person: all(true),
+            own: all(false),
+        }
     }
 }
 
@@ -190,12 +247,17 @@ pub(crate) struct Beast<'a> {
     pub head: f32,
     /// What most of its coat is, in sRGB.
     pub tone: Vec3,
+    /// The places of its skin, if it does not wear the one hide.
+    pub nets: Option<&'a Nets>,
 }
 
 impl Beast<'_> {
     /// Its hide alone.
     pub fn hide(&self) -> Shaped {
-        let count = Hide::get().points.len();
+        let count = match self.nets {
+            Some(nets) => nets.own.places.len(),
+            None => Hide::get().points.len(),
+        };
         Shaped {
             points: self.points[..count].to_vec(),
             normals: self.normals[..count].to_vec(),
@@ -205,9 +267,13 @@ impl Beast<'_> {
     }
 
     /// Its hide as a body whose places are the neutral animal's.
-    pub fn body<'a>(&self, hide: &'a Shaped, rig: &'a mut Rig) -> Body<'a> {
+    pub fn body<'a>(&'a self, hide: &'a Shaped, rig: &'a mut Rig) -> Body<'a> {
         let sizes = [self.tall, self.head / 0.25];
-        Body::beast(hide, own_template(), rig, sizes, self.tone, false)
+        let places = match self.nets {
+            Some(nets) => &nets.own,
+            None => own_template(),
+        };
+        Body::beast(hide, places, rig, sizes, self.tone, false)
     }
 }
 
@@ -239,7 +305,10 @@ pub(crate) fn grow(extras: &[Extra], beast: &Beast, rig: &mut Rig) -> Grown {
         let from = grown.marks();
         let mut body = Body::beast(
             if stood { &upright } else { &own },
-            template(),
+            match beast.nets {
+                Some(nets) => &nets.person,
+                None => template(),
+            },
             rig,
             sizes,
             beast.tone,

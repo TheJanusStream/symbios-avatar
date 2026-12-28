@@ -103,7 +103,7 @@ use symbios_avatar::{
         Target,
         gesture::{self, ROSTER},
     },
-    plan::{BodyPlan, Composites, HumanoidParams, QuadrupedParams},
+    plan::{BodyPlan, Composites, HumanoidParams},
     rig::landmark,
 };
 
@@ -599,18 +599,20 @@ fn main() {
     );
 }
 
-/// The beasts a beast's roster is judged on (#370): each family as a roll
-/// gives it, and the default dog at both ends of its height and its legs -
-/// a rolled record's seed, or `None` for the default with a height and a leg
-/// length.
-const BEASTS: [(&str, Option<i64>, f32, f32); 7] = [
-    ("dog", None, 0.0, 0.0),
-    ("cat", Some(2), 0.0, 0.0),
-    ("horse", Some(6), 0.0, 0.0),
-    ("small dog", None, 0.25, 0.0),
-    ("big dog", None, 1.4, 0.0),
-    ("short legs", None, 0.0, -1.0),
-    ("long legs", None, 0.0, 1.0),
+/// The beasts a beast's roster is judged on (#370): one of each family's build, and
+/// the retriever at both ends of its size and of its legs - a species, and how far
+/// its size and its legs stand from the middle.
+const BEASTS: [(&str, &str, f32, f32); 10] = [
+    ("dog", "retriever", 0.0, 0.0),
+    ("cat", "house cat", 0.0, 0.0),
+    ("horse", "horse", 0.0, 0.0),
+    ("bear", "brown bear", 0.0, 0.0),
+    ("pig", "pig", 0.0, 0.0),
+    ("corgi", "corgi", 0.0, 0.0),
+    ("small dog", "retriever", -1.0, 0.0),
+    ("big dog", "retriever", 1.0, 0.0),
+    ("short legs", "retriever", 0.0, -1.0),
+    ("long legs", "retriever", 0.0, 1.0),
 ];
 
 /// A beast's roster over [`BEASTS`] (#370): for each emote and each body,
@@ -632,22 +634,16 @@ fn beasts(samples: usize, wanted: Option<&str>) {
     };
     let bodies: Vec<(&str, symbios_avatar::Avatar)> = BEASTS
         .iter()
-        .map(|&(name, seed, height, legs)| {
+        .map(|&(name, species, size, legs)| {
+            let species = symbios_avatar::animal::species::named(species)
+                .unwrap_or_else(|| panic!("no species is called {species}"));
+            let mut params = symbios_avatar::AnimalParams::of(species);
+            params.traits.size = size;
+            params.traits.legs = legs;
             let mut record = symbios_avatar::AvatarRecord::new(
                 "Beast",
-                symbios_avatar::Archetype::Quadruped(QuadrupedParams::default()),
+                symbios_avatar::Archetype::Animal(params),
             );
-            if let Some(seed) = seed {
-                record.reroll(seed);
-            }
-            if let symbios_avatar::Archetype::Quadruped(params) = &mut record.archetype {
-                if height > 0.0 {
-                    params.height = height;
-                }
-                if legs != 0.0 {
-                    params.leg_length = legs;
-                }
-            }
             record.sanitize();
             let avatar = symbios_avatar::Avatar::build(&record).expect("the plan builds a body");
             (name, avatar)

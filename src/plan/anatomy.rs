@@ -197,6 +197,10 @@ pub struct Anatomy {
     /// two the way a missing part of the anatomy is.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub legs: Option<Legs>,
+    /// Whether it couches (#584): goes down on its knees and then on its hocks,
+    /// whether told to sit or to lie, as a camel does, which sits no other way.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub couches: bool,
 }
 
 impl Anatomy {
@@ -208,6 +212,7 @@ impl Anatomy {
         hands: true,
         feet: FootKind::Human,
         legs: Some(Legs::HIND),
+        couches: false,
     };
 
     /// A four-legged beast's: nothing human, no hands, and all four limbs
@@ -218,6 +223,7 @@ impl Anatomy {
         hands: false,
         feet: FootKind::Beast,
         legs: Some(Legs::ALL),
+        couches: false,
     };
 
     /// Whether the head is a human skull, which everything facial and the

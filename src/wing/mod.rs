@@ -2,7 +2,7 @@
 //! and the one value that folds and spreads them.
 //!
 //! **Built at the fold, spread by a pose.** A winged body's rest is its wing
-//! folded, as its plan stands it (`plan::derive::winged`): a bird's arm a Z
+//! folded: a bird's arm a Z
 //! of markers along its flank, a bat's crawling on its wrists, a glider's an
 //! ordinary foreleg. What this module adds to the rig is the joints a wing
 //! needs beyond that arm - a bat's five digits, a bird's flight feathers one
@@ -14,26 +14,19 @@
 //! is continuous over the whole range and the motion phase (#424) drives a
 //! wing with one number a side.
 //!
-//! **The surface follows the family that leads the body**, as its posture
-//! does: feathers for a bird and a bird-led cross, a membrane for a bat, a
-//! glider and every cross they lead. Its proportions are the body's own,
-//! blended: a part reads its lengths off the arm it hangs from.
+//! What is here is what every wing shares, and the skin of a bat's and a glider's.
+//! A bird's own wing, bones and feathers, is [`crate::animal`]'s.
 //!
-//! - **A membrane** (`membrane`) is a closed thin shell in the skin's draw,
-//!   whose material is single-sided: two sheets a millimetre or two apart and
-//!   a rim between them. It is laid out **spread**, where its shape is
-//!   simple - taut between its spars, scalloped between their tips - and
-//!   bound there by weights interpolated from its edges, each edge's own
-//!   (a digit's joints, the arm's, the body's skin where it roots, the hind
-//!   leg's at the ankle), under the four-influence cap. Its rest is that
-//!   surface carried back by the inverse of its own binding, so the fold is
-//!   what the binding makes of it - the spars laid together, the membrane
-//!   bunched between them - and a spread pose puts it back exactly.
-//! - **Flight feathers** (`feather`) are cards in the hair's draw, which is
-//!   double-sided and cut by the strand mask, each on a joint at its root
-//!   turned by its own share of the fan: stacked along the flank when
-//!   folded, fanned when spread. Coverts ride between the joints of the
-//!   feathers they cover, graded.
+//! **A membrane** (`membrane`) is a closed thin shell in the skin's draw, whose
+//! material is single-sided: two sheets a millimetre or two apart and a rim
+//! between them. It is laid out **spread**, where its shape is simple - taut
+//! between its spars, scalloped between their tips - and bound there by weights
+//! interpolated from its edges, each edge's own (a digit's joints, the arm's, the
+//! body's skin where it roots, the hind leg's at the ankle), under the
+//! four-influence cap. Its rest is that surface carried back by the inverse of its
+//! own binding, so the fold is what the binding makes of it - the spars laid
+//! together, the membrane bunched between them - and a spread pose puts it back
+//! exactly.
 //!
 //! New geometry and trigonometry here go through `crate::det`, so a wing is
 //! the same bits natively and in a browser.
@@ -41,28 +34,9 @@
 //! docs/winged-anatomy.md has the targets, their sources in research-10 and
 //! research-11, and every departure.
 
-mod feather;
 mod membrane;
 
-pub(crate) use feather::{Vane, vanes};
 pub(crate) use membrane::{Charted, charted};
-
-/// What a whole winged body may cost, in triangles (#421, #423): about a
-/// beast's, its every draw counted - the skin with its membrane and toes, the
-/// eyes and beak, and the hair's draw its flight feathers share with its
-/// contour feathers or its fur. A winged body's cards are fitted to what its
-/// other draws leave of it (`Avatar`'s winged cards), so none goes past it.
-///
-/// Provenance: **chosen** at W2 (#421) against the dearest body then, a
-/// bat-led roll at 25,142, at 26,000; and **raised to 27,200 at W4 (#423),
-/// the owner's call**, where the cards take what is left: at 26,000 a
-/// bat-led cross kept as little as 156 of the 1,332 fur triangles it asked
-/// for, and every winged body wears its cards whole under 27,158 (the
-/// dearest, seed 2, a bat-glider cross, over 181 bodies of every family,
-/// cross and appeal and 100 rolls). At W5 (#424) the contour cards under a
-/// folded wing are thinned rather than cleared, so a spread wing shows no
-/// bare skin, and the dearest is 27,164 (the same seed 2).
-pub const MAX_TRIANGLES: usize = 27_200;
 
 use glam::{Mat3, Quat, Vec3};
 
@@ -70,7 +44,7 @@ use crate::anim::Pose;
 use crate::anim::dual::{self, DualQuat};
 use crate::det::{self, Rot};
 use crate::mesh::{PolyMesh, VertexSkin};
-use crate::plan::{Blended, Limb, WingedFamily, WingedParams, Zone};
+use crate::plan::{Limb, WingedFamily, Zone};
 use crate::rig::skin::{Influence, MAX_INFLUENCES};
 use crate::rig::{Rig, Role, SkinWeights};
 
@@ -208,12 +182,12 @@ pub struct Wings {
     )]
     pub kinship: Option<Kinship>,
     /// How a bird goes on the ground (#424): its head-bob and its hop, its
-    /// kind's and its size's ([`Gaits::of`]). Neither on a body a bird does
+    /// kind's and its size's. Neither on a body a bird does
     /// not lead; default on a rig from an older build, whose bird then walks
     /// and runs without either.
     #[cfg_attr(feature = "serde-avatar", serde(default))]
     pub gaits: Gaits,
-    /// How high the lowest point of the drawn wing parts stands at the fold,
+    /// How high the lowest point of the drawn wing skins stands at the fold,
     /// in body space, the ground at nought (#424): how far a perching body
     /// can come down before its folded wing meets the ground. `None` on a rig
     /// from an older build, which a rest then does not limit.
@@ -222,12 +196,67 @@ pub struct Wings {
         serde(default, skip_serializing_if = "Option::is_none")
     )]
     pub low: Option<f32>,
+    /// Where its flight feathers are, each on its joint, on a body whose wings
+    /// were laid out by [`crate::animal`] and not by this module: its feathers
+    /// are not those of the tables here, so they cannot be read back. Empty on
+    /// every other.
+    #[cfg_attr(
+        feature = "serde-avatar",
+        serde(default, skip_serializing_if = "Vec::is_empty")
+    )]
+    pub quills: Vec<Vane>,
+    /// How its crest rises and its train opens when it shows them
+    /// ([`Self::show`]). Empty on a body that has neither.
+    #[cfg_attr(
+        feature = "serde-avatar",
+        serde(default, skip_serializing_if = "Vec::is_empty")
+    )]
+    pub shown: Vec<Drive>,
+    /// How it carries its legs and its neck in the air. `None` on a body whose
+    /// legs hang under it there and whose neck stays as it stands, which is every
+    /// one the tables here build.
+    #[cfg_attr(
+        feature = "serde-avatar",
+        serde(default, skip_serializing_if = "Option::is_none")
+    )]
+    pub aloft: Option<Aloft>,
+    /// The beak that opens, on a bird of [`crate::animal`].
+    #[cfg_attr(
+        feature = "serde-avatar",
+        serde(default, skip_serializing_if = "Option::is_none")
+    )]
+    pub beak: Option<Beak>,
+}
+
+/// A beak as a gesture needs it. See [`Wings::beak`].
+#[derive(Clone, Copy, Debug, PartialEq)]
+#[cfg_attr(feature = "serde-avatar", derive(serde::Serialize, serde::Deserialize))]
+pub struct Beak {
+    /// The joint its lower half hangs on.
+    pub jaw: usize,
+    /// Where its tip is at rest, from the head's joint.
+    pub tip: Vec3,
+    /// What of it stands lowest as it picks at the ground, from the same: its
+    /// tip, and on a beak that hooks the bend before it.
+    pub bend: Vec3,
+}
+
+/// How a bird carries itself in the air. See [`Wings::aloft`].
+#[derive(Clone, Copy, Debug, PartialEq)]
+#[cfg_attr(feature = "serde-avatar", derive(serde::Serialize, serde::Deserialize))]
+pub struct Aloft {
+    /// How far its neck is stretched ahead, `0` as it stands to `1` straight: a
+    /// goose's is and an owl has none to stretch.
+    pub neck: f32,
+    /// How far down its tail turns, in radians: standing it is carried higher than
+    /// it lies in the air, to keep it off the ground.
+    pub tail: f32,
 }
 
 /// Which families a winged body is (#424), and which leads it: each family's
-/// share of its lineage, summing to one - a family's own body all of one, a
-/// cross shared by its blend - and its leading family, as its posture and its
-/// surface are that family's ([`crate::plan::Lineage::leading`]).
+/// share of it, summing to one - a family's own body all of one, a cross's
+/// shared as it is crossed - and its leading family, as its posture and its
+/// surface are that family's.
 ///
 /// **Every choice of one family is the leading one's, every blend the
 /// shares'**: the gait a body goes in, whether it beats its wings and how it
@@ -253,20 +282,6 @@ pub struct Kinship {
 }
 
 impl Kinship {
-    /// The kinship a body of `params` is drawn from.
-    #[must_use]
-    pub fn of(params: &WingedParams) -> Self {
-        let lineage = params.lineage();
-        let mut kinship = Self::pure(lineage.family);
-        if let Some(other) = lineage.crossed() {
-            let blend = lineage.blend.clamp(0.0, 1.0);
-            *kinship.share_mut(lineage.family) = 1.0 - blend;
-            *kinship.share_mut(other) += blend;
-        }
-        kinship.leading = lineage.leading();
-        kinship
-    }
-
     /// A body wholly of `family`.
     #[must_use]
     pub fn pure(family: WingedFamily) -> Self {
@@ -332,41 +347,6 @@ pub struct Gaits {
         serde(default, skip_serializing_if = "Option::is_none")
     )]
     pub hops_from: Option<f32>,
-}
-
-/// A bird whose `size` is at most this hops at every pace, in metres of head
-/// and body: the bottom eighth of the plan's range, a songbird's end of it.
-/// Provenance: **chosen** (#424) on research-11 2.1, "small passerines
-/// usually hop": the dossier gives the habit, not a size.
-pub const HOP_SIZE: f32 = 0.45;
-
-/// The beak's hook from which a bird bobs none, and the one from which it
-/// bobs whole: the toes' cut (`WingedParams::toes`, -0.5) is where a hooked
-/// beak ends, and the crow's straight beak (-1) bobs all of it.
-const BOB_HOOK: (f32, f32) = (-0.5, -1.0);
-
-impl Gaits {
-    /// What a body built from `params`, of `kinship`, goes by: nothing of a
-    /// bird's unless a bird leads it.
-    #[must_use]
-    pub fn of(params: &WingedParams, kinship: &Kinship) -> Self {
-        if kinship.leading != WingedFamily::Bird {
-            return Self::default();
-        }
-        let straight =
-            ((BOB_HOOK.0 - params.beak_hook) / (BOB_HOOK.0 - BOB_HOOK.1)).clamp(0.0, 1.0);
-        let hops_from = if params.size <= HOP_SIZE {
-            Some(0.0)
-        } else if params.beak_hook <= BOB_HOOK.0 {
-            Some(crate::anim::speed::FROUDE_TRANSITION)
-        } else {
-            None
-        };
-        Self {
-            bob: straight * straight * (3.0 - 2.0 * straight),
-            hops_from,
-        }
-    }
 }
 
 /// One wing's pose beyond its extension (#424): how far it is spread, and
@@ -564,6 +544,11 @@ impl Wings {
         }
     }
 
+    /// Raises the crest and opens the train, `much` of the way.
+    pub fn show(&self, pose: &mut Pose, much: f32) {
+        write(&self.shown, pose, much);
+    }
+
     /// Whether the wings added `joint` to the rig ([`Self::joints`]).
     #[must_use]
     pub fn owns(&self, joint: usize) -> bool {
@@ -574,7 +559,7 @@ impl Wings {
 /// Writes `drives` into `pose` at `extension`: each joint's turn in the
 /// body's frame, reckoned against its anchor's turn at the same extension.
 /// An extension that is not finite writes the fold ([`unit()`]).
-fn write(drives: &[Drive], pose: &mut Pose, extension: f32) {
+pub(crate) fn write(drives: &[Drive], pose: &mut Pose, extension: f32) {
     let extension = unit(extension);
     let mut turned: Vec<(usize, Quat)> = Vec::with_capacity(drives.len());
     for drive in drives {
@@ -628,62 +613,65 @@ impl Rig {
 /// What kind of surface a winged body's wings carry: its leading family's.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Kind {
-    /// A bird's flight feathers.
-    Feathers,
     /// A bat's membrane, on five digits.
     Bat,
     /// A glider's patagium, from the forefoot to the ankle.
     Glider,
 }
 
-impl Kind {
-    /// The leading family's.
-    pub(crate) fn of(params: &WingedParams) -> Self {
-        match params.lineage().leading() {
-            WingedFamily::Bird => Kind::Feathers,
-            WingedFamily::Bat => Kind::Bat,
-            WingedFamily::Glider => Kind::Glider,
-        }
+/// One flight feather as a pose can read it (#440): the joint that carries
+/// it, and its corners at the fold, each from that joint, two to a row.
+#[derive(Clone, Debug, PartialEq)]
+#[cfg_attr(feature = "serde-avatar", derive(serde::Serialize, serde::Deserialize))]
+pub struct Vane {
+    /// The quill's joint, which alone holds the feather.
+    pub joint: usize,
+    /// Its corners at the fold, from the joint.
+    pub corners: [Vec3; ROWS * 2],
+}
+
+/// How many rows of corners a [`Vane`] has.
+const ROWS: usize = 6;
+
+impl Vane {
+    /// Where its corners stand in a pose, `at` and `turned` its joints' places and
+    /// turns ([`crate::anim::Posed`]).
+    pub(crate) fn posed<'a>(
+        &'a self,
+        at: &'a [Vec3],
+        turned: &'a [Quat],
+    ) -> impl Iterator<Item = Vec3> + 'a {
+        let (from, turn) = (at[self.joint], turned[self.joint]);
+        self.corners.iter().map(move |&corner| from + turn * corner)
     }
 }
 
-/// The wing parts a winged body is drawn with, in body space at the fold and
-/// skinned to the rig they were grown on.
-#[derive(Clone, Debug, Default, PartialEq)]
-pub struct WingParts {
-    /// The membranes and a bat's digits, one closed shell per piece, for the
-    /// skin's draw: their own texture coordinates, `0..1`, until the build
-    /// moves them into the atlas region it reserves for them.
-    pub membrane: PolyMesh,
-    /// The flight feathers and the tail fan, for the hair's draw: cards cut
-    /// from the strand mask, coloured per vertex.
-    pub feathers: PolyMesh,
-    /// How far out each vertex of [`Self::membrane`] stands along its piece,
-    /// `0` where it roots in the body or rides inside a limb, to `1` at its
-    /// free edge: what a check that the fold clears the body asks of.
-    pub membrane_reach: Vec<f32>,
-    /// The same for [`Self::feathers`]: `0` at a quill, `1` at its tip.
-    pub feather_reach: Vec<f32>,
+/// Every flight feather of `rig`'s wings (#440). Empty on a body with none.
+///
+/// **A pose cannot see a feather otherwise**: a rig carries a quill's joint and no
+/// feather, and one reaches far past its joint. What moves a wing near the ground -
+/// a beat on it, a stretch laid down - asks this where its feathers are.
+pub(crate) fn vanes(rig: &Rig) -> &[Vane] {
+    rig.wings.as_ref().map_or(&[], |wings| &wings.quills)
 }
 
-/// Grows a winged body's wing parts on `rig` (#421): attaches the joints
-/// they need, records every drive on [`Rig::wings`], and builds the
-/// surfaces. `body` and `weights` are the body's surface and binding, which
-/// a membrane roots in.
-pub(crate) fn grow(
+/// Grows the skin between the limbs of a bat or a glider of [`crate::animal`],
+/// on whatever four legs `rig` has: attaches the joints it needs, records every
+/// drive on [`Rig::wings`], and builds the surfaces. `body` and `weights` are the
+/// body's surface and binding, which a membrane roots in. Nothing for a bird, whose
+/// wings are its own ([`crate::animal`]).
+pub(crate) fn skins(
     rig: &mut Rig,
     body: &PolyMesh,
     weights: &SkinWeights,
-    params: &WingedParams,
-) -> Option<WingParts> {
-    let kind = Kind::of(params);
+    family: WingedFamily,
+) -> Option<PolyMesh> {
+    let kind = match family {
+        WingedFamily::Bird => return None,
+        WingedFamily::Bat => Kind::Bat,
+        WingedFamily::Glider => Kind::Glider,
+    };
     let trunk = Trunk::of(rig)?;
-    let normals = body.vertex_normals();
-    // The plumage every feather is coloured from (#423), on the body as it is
-    // before any wing joint is attached: the tail zone's last joint is then
-    // still the plan's own, not a fan's edge.
-    let read = crate::texture::coat::CoatBody::of(rig, None, None);
-    let plumage = crate::texture::coat::PlumageSampler::new(params.plumage, &read);
     let mut book = Book::new(rig.len());
     let mut sides = Vec::new();
     for limb in [Limb::ForeLeft, Limb::ForeRight] {
@@ -691,69 +679,50 @@ pub(crate) fn grow(
             continue;
         };
         let side = match kind {
-            Kind::Feathers => Side::Feathers(feather::wing(
-                rig,
-                &mut book,
-                &trunk,
-                &arm,
-                (body, &normals),
-                &plumage,
-            )),
-            Kind::Bat => Side::Membrane(Box::new(membrane::bat(rig, &mut book, &trunk, &arm))),
-            Kind::Glider => {
-                Side::Membrane(Box::new(membrane::glider(rig, &mut book, &trunk, &arm)))
-            }
+            Kind::Bat => membrane::bat(rig, &mut book, &trunk, &arm, membrane::Hand::FLESH),
+            Kind::Glider => membrane::glider(rig, &mut book, &trunk, &arm),
         };
         sides.push((arm, side));
     }
-    let tail = (kind == Kind::Feathers)
-        .then(|| feather::tail(rig, &mut book, &trunk, params, body, &plumage))
-        .flatten();
     rig.wings = Some(book.resolve(rig));
 
     // A membrane's spars, which follow the arm and the leg spread, so after
     // them; then every drive again.
-    if kind != Kind::Feathers {
-        // **A glider's arm and leg are held short first** (#434): its
-        // membrane hangs from joints that all turn alike, which no blend
-        // tears, and its spars are laid out to where the arm and the leg
-        // reach spread, so they have to reach there - held short after, as a
-        // long-winged cross's are, the patagium's edge stood off its arm.
-        if kind == Kind::Glider {
-            fit(rig, &blended_skins(weights.vertices.iter()));
-        }
-        let spread = {
-            let mut pose = Pose::rest(rig);
-            rig.spread_wings(&mut pose, 1.0, 1.0);
-            pose.forward(rig).positions
-        };
-        for (arm, side) in &mut sides {
-            if let Side::Membrane(plan) = side {
-                plan.spars(rig, &mut book, &spread, arm, (body, weights));
-            }
-        }
-        let mut wings = book.resolve(rig);
-        if let Some(fitted) = rig.wings.as_ref().filter(|_| kind == Kind::Glider) {
-            for drive in wings.sides.iter_mut().flat_map(|side| &mut side.drives) {
-                if let Some(held) = fitted
-                    .sides
-                    .iter()
-                    .flat_map(|side| &side.drives)
-                    .find(|held| held.joint == drive.joint)
-                {
-                    drive.spread = held.spread;
-                }
-            }
-        }
-        rig.wings = Some(wings);
+    // **A glider's arm and leg are held short first** (#434): its
+    // membrane hangs from joints that all turn alike, which no blend
+    // tears, and its spars are laid out to where the arm and the leg
+    // reach spread, so they have to reach there - held short after, as a
+    // long-winged cross's are, the patagium's edge stood off its arm.
+    if kind == Kind::Glider {
+        fit(rig, &blended_skins(weights.vertices.iter()));
     }
+    let spread = {
+        let mut pose = Pose::rest(rig);
+        rig.spread_wings(&mut pose, 1.0, 1.0);
+        pose.forward(rig).positions
+    };
+    for (arm, side) in &mut sides {
+        side.spars(rig, &mut book, &spread, arm, (body, weights));
+    }
+    let mut wings = book.resolve(rig);
+    if let Some(fitted) = rig.wings.as_ref().filter(|_| kind == Kind::Glider) {
+        for drive in wings.sides.iter_mut().flat_map(|side| &mut side.drives) {
+            if let Some(held) = fitted
+                .sides
+                .iter()
+                .flat_map(|side| &side.drives)
+                .find(|held| held.joint == drive.joint)
+            {
+                drive.spread = held.spread;
+            }
+        }
+    }
+    rig.wings = Some(wings);
 
     // Which families the body is and how it goes on the ground (#424), which
     // nothing below rewrites: every winged motion reads them.
     if let Some(wings) = &mut rig.wings {
-        let kinship = Kinship::of(params);
-        wings.gaits = Gaits::of(params, &kinship);
-        wings.kinship = Some(kinship);
+        wings.kinship = Some(Kinship::pure(family));
     }
 
     // The surfaces, now every drive is known: a membrane is laid out with the
@@ -761,47 +730,23 @@ pub(crate) fn grow(
     // blend a drawn vertex makes, and the surfaces laid out again if it was.
     let surfaces = |rig: &Rig| {
         let spread = Spread::of(rig);
-        let mut parts = WingParts::default();
+        let mut skins = PolyMesh::default();
         for (arm, side) in &sides {
-            match side {
-                Side::Feathers(plan) => {
-                    let (mesh, reach) = plan.mesh();
-                    parts.feathers.append(&mesh);
-                    parts.feather_reach.extend(reach);
-                }
-                Side::Membrane(plan) => {
-                    let (mesh, reach) = plan.mesh(rig, &spread, body, weights, arm);
-                    parts.membrane.append(&mesh);
-                    parts.membrane_reach.extend(reach);
-                }
-            }
+            skins.append(&side.mesh(rig, &spread, body, weights, arm).0);
         }
-        if let Some(tail) = &tail {
-            let (mesh, reach) = tail.mesh();
-            parts.feathers.append(&mesh);
-            parts.feather_reach.extend(reach);
-        }
-        parts
+        skins
     };
-    let parts = surfaces(rig);
-    let blends = blended_skins(
-        weights
-            .vertices
-            .iter()
-            .chain(&parts.membrane.skin)
-            .chain(&parts.feathers.skin),
-    );
-    let parts = if fit(rig, &blends) {
+    let skins = surfaces(rig);
+    let blends = blended_skins(weights.vertices.iter().chain(&skins.skin));
+    let skins = if fit(rig, &blends) {
         surfaces(rig)
     } else {
-        parts
+        skins
     };
     // How far the folded wing stands off the ground, for a rest (#424).
-    let low = parts
-        .membrane
+    let low = skins
         .positions
         .iter()
-        .chain(&parts.feathers.positions)
         .map(|at| at.y)
         .fold(f32::MAX, f32::min);
     if let Some(wings) = &mut rig.wings
@@ -809,7 +754,7 @@ pub(crate) fn grow(
     {
         wings.low = Some(low);
     }
-    Some(parts)
+    Some(skins)
 }
 
 /// How near a half turn apart two joints a drawn vertex blends may come at
@@ -873,21 +818,21 @@ fn blended_skins<'a>(skins: impl Iterator<Item = &'a VertexSkin>) -> Vec<Vec<(us
     let mut seen = std::collections::BTreeSet::new();
     let mut blends = Vec::new();
     for skin in skins {
-        let mut parts: Vec<(usize, f32)> = skin
+        let mut skins: Vec<(usize, f32)> = skin
             .iter()
             .filter(|hold| hold.weight > 0.02)
             .map(|hold| (hold.joint as usize, hold.weight))
             .collect();
-        if parts.len() < 2 {
+        if skins.len() < 2 {
             continue;
         }
-        parts.sort_by(|a, b| b.1.total_cmp(&a.1).then(a.0.cmp(&b.0)));
-        let key: Vec<(usize, u32)> = parts
+        skins.sort_by(|a, b| b.1.total_cmp(&a.1).then(a.0.cmp(&b.0)));
+        let key: Vec<(usize, u32)> = skins
             .iter()
             .map(|&(joint, weight)| (joint, (weight * 20.0).round() as u32))
             .collect();
         if seen.insert(key) {
-            blends.push(parts);
+            blends.push(skins);
         }
     }
     blends
@@ -947,10 +892,10 @@ fn fit(rig: &mut Rig, blends: &[Vec<(usize, f32)>]) -> bool {
             // As dual-quaternion skinning blends: each part against the
             // running sum of those before it, which a part near a half
             // turn from it flips.
-            for parts in blends {
-                let (first, weight) = parts[0];
+            for skins in blends {
+                let (first, weight) = skins[0];
                 let mut sum = posed.rotations[first] * weight;
-                for &(joint, weight) in &parts[1..] {
+                for &(joint, weight) in &skins[1..] {
                     let part = posed.rotations[joint];
                     let agree = det::dot4(sum, part) / det::dot4(sum, sum).sqrt().max(f32::EPSILON);
                     if agree.abs() < BLEND_MARGIN || agree < 0.0 {
@@ -1001,12 +946,6 @@ fn fit(rig: &mut Rig, blends: &[Vec<(usize, f32)>]) -> bool {
     changed
 }
 
-/// One wing's plan, before its surface is built.
-enum Side {
-    Feathers(feather::Wing),
-    Membrane(Box<membrane::Wing>),
-}
-
 /// The trunk's own frame, which a spread wing is laid out in: `along` from
 /// the hip toward the shoulders, `up` out of the back, both in the body's
 /// midplane.
@@ -1021,7 +960,7 @@ pub(crate) struct Trunk {
 impl Trunk {
     fn of(rig: &Rig) -> Option<Self> {
         let pelvis = *rig.in_zone(Zone::Pelvis).first()?;
-        let withers = *rig.in_zone(Zone::Chest).last()?;
+        let withers = rig.withers()?;
         let run = rig.joints[withers].position - rig.joints[pelvis].position;
         let along = Vec3::new(0.0, run.y, run.z).normalize_or(Vec3::Z);
         let up = (Vec3::Y - along * along.y).normalize_or(Vec3::Y);
@@ -1310,10 +1249,10 @@ impl Hold {
         )
     }
 
-    /// The sum of `parts`, each scaled by its weight, joint by joint.
-    pub(crate) fn mix(parts: &[(&Hold, f32)]) -> Self {
+    /// The sum of `skins`, each scaled by its weight, joint by joint.
+    pub(crate) fn mix(skins: &[(&Hold, f32)]) -> Self {
         let mut sum: Vec<(usize, f32)> = Vec::new();
-        for (hold, weight) in parts {
+        for (hold, weight) in skins {
             for &(joint, share) in &hold.0 {
                 match sum.iter_mut().find(|(at, _)| *at == joint) {
                     Some(entry) => entry.1 += share * weight,

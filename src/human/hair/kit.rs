@@ -5,9 +5,9 @@ use glam::{Vec2, Vec3};
 
 use super::clear::Clear;
 use super::skull::{Skull, angles, dir, smooth};
-use super::strands::{EVEN, LIFT};
 use crate::det::{DetMath, Rot};
 use crate::hair::Cut;
+use crate::hair::mask::{EVEN, LIFT};
 use crate::mesh::{PolyMesh, VertexSkin};
 use crate::rig::skin::Influence;
 use crate::texture::shade::{linear, srgb};

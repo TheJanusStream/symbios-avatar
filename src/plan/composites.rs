@@ -168,8 +168,7 @@ impl CompositePriors {
 
     /// Moves `composites` from these priors to `to`'s, as unusual for the new
     /// ones as they were for these: what a change of a body's kind does to its
-    /// composites, as [`super::QuadrupedParams::set_kind`] does to its own
-    /// axes. The frame axis is a person's and is left alone.
+    /// composites. The frame axis is a person's and is left alone.
     ///
     /// **Body fat keeps its distance from its own centre**, which is the
     /// plan's fraction plus what mass, the frame and age add to it

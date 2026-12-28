@@ -771,7 +771,7 @@ mod tests {
     use crate::anim::Pose;
     use crate::anim::clip::gaze_config;
     use crate::det::DetMath;
-    use crate::plan::{BodyPlan, Composites, HumanoidParams, QuadrupedParams, Zone};
+    use crate::plan::{BodyPlan, Composites, HumanoidParams, Zone};
     use crate::rig::Rig;
 
     /// The bodies every gesture is judged on: a stature in metres, then limb
@@ -1827,7 +1827,7 @@ mod tests {
         // track would have been to hang it off a limb the way every other track
         // is, and a quadruped's front limb is a leg.
         let quadruped =
-            Rig::from_skeleton(&QuadrupedParams::default().skeleton(&Composites::default()))
+            Rig::from_skeleton(&crate::animal::named("wolf").skeleton(&Composites::default()))
                 .expect("the plan builds a quadruped");
         let (dip, chest) = dipped(&quadruped, &nod());
         let wanted = NOD_DIP.det_atan().to_degrees();
@@ -1909,7 +1909,7 @@ mod tests {
         // quadruped bow is #248's deferred quadruped clause, and this guard is
         // about the trunk not breaking either way.
         let quadruped =
-            Rig::from_skeleton(&QuadrupedParams::default().skeleton(&Composites::default()))
+            Rig::from_skeleton(&crate::animal::named("wolf").skeleton(&Composites::default()))
                 .expect("the plan builds a quadruped");
         let (chord, girdle) = inclined(&quadruped, &bow());
         assert!(
@@ -1931,7 +1931,7 @@ mod tests {
         // so it has to — and a one-handed wave written with it waves a
         // quadruped's front leg at you.
         let quadruped =
-            Rig::from_skeleton(&QuadrupedParams::default().skeleton(&Composites::default()))
+            Rig::from_skeleton(&crate::animal::named("wolf").skeleton(&Composites::default()))
                 .expect("the plan builds a quadruped");
         let rest = Pose::rest(&quadruped).forward(&quadruped).positions;
         for clip in [wave(Limb::ForeLeft), wave(Limb::ForeRight), reject()] {

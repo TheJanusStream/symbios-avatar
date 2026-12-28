@@ -7,10 +7,12 @@
 //! sliders a leg or a belly is at its longest under.
 
 use symbios_avatar::anim::driver::{Driver, Inputs, level_ground};
-use symbios_avatar::anim::{Ground, Pattern, Pose, emote, gesture};
+use symbios_avatar::anim::winged::flight::{Flight, FlightMode};
+use symbios_avatar::anim::{Ground, Pattern, Pose, Swim, emote, gesture};
 use symbios_avatar::animal::{Traits, species};
 use symbios_avatar::plan::Zone;
-use symbios_avatar::{Archetype, Avatar, AvatarRecord, Quat, Rig, Speed, Vec3};
+use symbios_avatar::rig::Role;
+use symbios_avatar::{Archetype, Avatar, AvatarRecord, Quat, Rig, Speed, Vec3, Wings};
 
 use crate::driver::midstance_slide;
 
@@ -55,8 +57,8 @@ fn built(name: &str, what: &str, traits: Traits) -> Beast {
     }
 }
 
-/// Every species as it is, and the first of them at the ends of what its legs
-/// and its trunk can be.
+/// Every species on four legs as it is, and the first of them at the ends of what
+/// its legs and its trunk can be.
 fn beasts() -> Vec<Beast> {
     let ends = [
         (" long on the leg", 0.0, 1.0, 1.0, -1.0),
@@ -67,7 +69,7 @@ fn beasts() -> Vec<Beast> {
     let first = species::ALL[0].name;
     std::thread::scope(|scope| {
         let mut waiting = Vec::new();
-        for kind in species::ALL {
+        for kind in species::beasts().chain(species::scaled()) {
             waiting.push(scope.spawn(|| built(kind.name, "", Traits::default())));
         }
         for (what, young, legs, long, heft) in ends {
@@ -151,8 +153,9 @@ fn every_animal_moves_on_the_ground_and_not_in_it() {
             if low.0 <= -SINK {
                 wrong.push(format!("{} sinks {name}: {low:?}", beast.what));
             }
-            // Only a walk always has a foot down.
-            if name == "walking" && high >= FLOAT {
+            // Only a walk always has a foot down, and a hare hops at that pace too.
+            let walks = Speed::new(rig, pace).pattern() == Some(Pattern::Walk);
+            if walks && high >= FLOAT {
                 wrong.push(format!("{} floats {name}: {high}", beast.what));
             }
         }
@@ -365,6 +368,184 @@ fn every_gesture_of_an_animal_stays_above_the_ground() {
         }
     }
     assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
+/// How far the chin of `beast` is under the top of its back in `pose`, against its
+/// height, read off the joints of both: what hangs from a head may be in the water,
+/// a trunk, a beard and a dewlap.
+fn chin_under(beast: &Beast, pose: &Pose) -> f32 {
+    let rig = &beast.avatar.rig;
+    let posed = pose.forward(rig);
+    let (mut chin, mut back) = (f32::MAX, f32::MIN);
+    for (joint, it) in rig.joints.iter().enumerate() {
+        if it.marker || it.role != Role::Deform {
+            continue;
+        }
+        let (at, half) = (posed.positions[joint].y, it.radius * it.scale.y);
+        match it.zone {
+            Zone::Head => chin = chin.min(at - half),
+            Zone::Neck | Zone::Tail => {}
+            zone if zone.is_core() => back = back.max(at + half),
+            _ => {}
+        }
+    }
+    (back - chin) / beast.tall
+}
+
+/// A game lets a swimming animal float with its back awash and lifts it a little
+/// where its chin is under water; a rhinoceros, whose head hangs, had to be lifted
+/// out of the water for that (#584).
+#[test]
+fn every_animal_swims_with_its_chin_up() {
+    /// What a chin may be under the back, against the height.
+    const DEEP: f32 = 0.45;
+    let mut wrong = Vec::new();
+    for beast in beasts() {
+        let rig = &beast.avatar.rig;
+        for pace in [0.0, 1.0] {
+            let deep = (0..12)
+                .map(|step| {
+                    let mut pose = Pose::rest(rig);
+                    Swim::at(step as f32 / 12.0)
+                        .toward(pace)
+                        .drive(rig, &mut pose);
+                    chin_under(&beast, &pose)
+                })
+                .fold(f32::MIN, f32::max);
+            println!("{} at {pace} m/s: {deep:.3} of its height", beast.what);
+            if deep > DEEP {
+                wrong.push(format!("{} at {pace} m/s: {deep:.3}", beast.what));
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
+/// One that holds its head high as it is swims as it did.
+#[test]
+fn a_swim_leaves_a_head_that_is_high_enough() {
+    for name in ["wolf", "house cat", "horse", "red deer"] {
+        let beast = built(name, "", Traits::default());
+        let rig = &beast.avatar.rig;
+        let neck = rig.in_zone(Zone::Neck)[0];
+        let mut pose = Pose::rest(rig);
+        Swim::at(0.25).toward(1.0).drive(rig, &mut pose);
+        // The neck only takes back what the trunk pitches: a tenth of a radian.
+        let (_, turned) = pose.rotations[neck].to_axis_angle();
+        assert!(turned.abs() < 0.12, "{name}'s neck turned {turned}");
+    }
+}
+
+/// Every bird on its two legs, and a bat and a glider on their four: at a walk, at
+/// a run or a hop, and through all it does where it stands. A beast's paw is let in
+/// by [`SINK`]; a bird that pushes off at a run digs in the points of its claws.
+#[test]
+fn everything_with_wings_goes_on_the_ground_and_not_in_it() {
+    /// Both against its height.
+    const CLAWS: f32 = 0.040;
+    /// One that roosts settles onto the feathers of its belly.
+    const BELLY: f32 = 0.026;
+    /// How far a bird's hips come down at a run, against how high they stand: a
+    /// heron's, its shanks held upright, sank it to its belly at every footfall. The
+    /// most now is a penguin's, 0.27: it has next to no leg.
+    const SINKS: f32 = 0.3;
+    let mut wrong = Vec::new();
+    for kind in species::birds().chain(species::webbed()) {
+        let beast = built(kind.name, "", Traits::default());
+        let rig = &beast.avatar.rig;
+        for froude in [0.05, 0.3, 1.0] {
+            let pace = Speed::from_froude(froude).metres_per_second(rig);
+            let mut driver = Driver::seeded(7);
+            let mut at = Vec3::ZERO;
+            let mut low = (f32::MAX, 0);
+            let hip = rig.in_zone(Zone::Pelvis)[0];
+            let stands = rig.joints[hip].position.y;
+            let mut hips = f32::MAX;
+            for frame in 0..240 {
+                let velocity = Vec3::Z * pace;
+                at += velocity * STEP;
+                let inputs = Inputs {
+                    delta: STEP,
+                    velocity,
+                    at,
+                    ..Inputs::default()
+                };
+                let driven = driver
+                    .drive(rig, &inputs, level_ground)
+                    .expect("an unheld body is posed every frame");
+                if frame >= 120 && frame % 3 == 0 {
+                    let off = lowest(&beast, &driven.pose);
+                    low = if off.0 < low.0 { off } else { low };
+                    hips = hips.min(driven.pose.forward(rig).positions[hip].y / stands);
+                }
+            }
+            println!(
+                "{} at {pace:.2} m/s: {low:?} of its height, its hips at {hips:.2} of theirs",
+                beast.what
+            );
+            if kind.family.is_bird() && hips < 1.0 - SINKS {
+                wrong.push(format!(
+                    "{} at {pace:.2} m/s: its hips at {hips:.2}",
+                    beast.what
+                ));
+            }
+            if low.0 <= -if froude < 0.2 { SINK } else { CLAWS } {
+                wrong.push(format!("{} sinks at {pace:.2} m/s: {low:?}", beast.what));
+            }
+        }
+        for name in gesture::roster(rig) {
+            let clip = gesture::for_body(rig, name).expect("its own roster");
+            let steps = 24;
+            for step in 0..=steps {
+                let mut pose = Pose::rest(rig);
+                clip.apply(rig, &mut pose, step as f32 / steps as f32);
+                let low = lowest(&beast, &pose);
+                if low.0 <= -if *name == "Roost" { BELLY } else { SINK } {
+                    wrong.push(format!("{} sinks in its {name}: {low:?}", beast.what));
+                    break;
+                }
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
+/// How fast it beats is a matter of how long its trunk is, and a program asks that
+/// of the skeleton, before there is a body: what grows on one changes neither. An
+/// eagle's hackles were once taken for its withers, and it beat a quarter too slow.
+#[test]
+fn everything_that_flies_beats_as_its_bare_bones_do() {
+    let beat = |rig: &Rig| {
+        let mut driver = Driver::seeded(7);
+        for _ in 0..90 {
+            let inputs = Inputs {
+                delta: STEP,
+                velocity: Vec3::Z * 3.0,
+                flight: Some(Flight::new(FlightMode::Flap)),
+                ..Inputs::default()
+            };
+            driver.drive(rig, &inputs, |_| None);
+        }
+        driver.flight(rig).expect("it flies").rate
+    };
+    for kind in species::ALL.iter().filter(|own| own.family.flies()) {
+        let record = record(kind.name, Traits::default());
+        let built = Avatar::build_for_shape(&record).expect("it builds").rig;
+        let mut bare = Rig::from_skeleton(&record.skeleton()).expect("it rigs");
+        let trunk = |rig: &Rig| rig.trunk().collect::<Vec<usize>>();
+        assert_eq!(trunk(&built), trunk(&bare), "{}", kind.name);
+        bare.wings = Some(Wings {
+            kinship: built.wings.as_ref().and_then(|own| own.kinship),
+            ..Wings::default()
+        });
+        let (built, bare) = (beat(&built), beat(&bare));
+        println!("{}: {built:.3} a second, its bones {bare:.3}", kind.name);
+        assert!(
+            (built / bare - 1.0).abs() < 0.01,
+            "{} beats {built} times a second, its bones {bare}",
+            kind.name
+        );
+    }
 }
 
 /// The record of an animal with `heads` and `tails`.

@@ -8,6 +8,7 @@
 
 use glam::Vec3;
 
+use super::bird::coat::{How, Where};
 use super::face::Face;
 use super::hide::NEUTRAL;
 use super::marks::{self, Own};
@@ -33,6 +34,8 @@ pub enum Ink {
 /// Where a stroke lies.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Place {
+    /// A patch of an animal with scales, by its own measure; nothing on any other.
+    Scaly(super::scaled::coat::Patch),
     /// What faces up.
     Back,
     /// A cape over the back and the flanks, down to this height.
@@ -134,6 +137,24 @@ pub enum Place {
     EarSpots,
     /// Lines along the body, as young boars have.
     Lines,
+    /// A bird's: which of its feathers, what of each, and a colour of its own in
+    /// the ink's stead. It lies nowhere on any other animal.
+    Plume(Where, How, Option<[f32; 3]>),
+    /// The ears from this share of them to their tips.
+    EarTips(f32),
+    /// A stripe from the nose over each eye and the ear behind it: a badger's.
+    EyeStripes,
+    /// A raccoon's mask: over both eyes and down the cheeks.
+    Bandit,
+    /// So many rings round the tail, and its tip.
+    Rings(f32),
+    /// The creases of a skin that has no hair, which stands in folds with it.
+    Folds,
+    /// Large patches with a net of light lines between them: a giraffe's.
+    Tiles,
+    /// The rim of every scale, on an animal whose feathers this makes scales: a
+    /// qilin's.
+    Mail,
 }
 
 /// One colour laid over what lies under it.
@@ -283,9 +304,15 @@ impl Chart {
     pub(super) fn see(&self, spot: Spot) -> Seen {
         let at = spot.at;
         let one = Vec3::new(at.x.abs(), at.y, at.z);
-        let face = self.head.local(one);
+        let mut face = self.head.local(one);
+        if spot.part == Part::Trunk {
+            // All of a trunk is the upper side of the muzzle it grows out of.
+            face = Vec3::new(0.02 * face.x.signum(), 0.02 + 0.10 * spot.on.y, 0.72);
+        }
         let head = if spot.part == Part::Hide {
             step(-0.22, 0.06, face.z) * step(-0.62, -0.40, face.y)
+        } else if spot.part == Part::Trunk {
+            1.0
         } else {
             0.0
         };
@@ -626,6 +653,7 @@ impl Chart {
             }
             Place::Plumes => self.plumed(seen),
             Place::Scales => self.scales(seen),
+            Place::Scaly(_) => 0.0,
             _ => marks::much(place, seen, &self.own),
         }
     }
@@ -643,7 +671,7 @@ impl Chart {
         let turn = self.own.turn() * std::f32::consts::TAU;
         let wave = match part {
             Part::Tail => (on.x * 44.0).det_sin(),
-            Part::Ear | Part::Foot => -1.0,
+            Part::Ear | Part::Foot | Part::Trunk => -1.0,
             Part::Hide if head > 0.5 => {
                 // Lines up the forehead, and from the eye back over the cheek.
                 (face.x * 62.0 + wander * 0.6).det_cos() * step(0.12, 0.2, face.y)
@@ -677,6 +705,8 @@ impl Chart {
                 let rim = step(0.95, 0.60, on.y.abs());
                 return hair.ears * step(1.0, 0.6, on.x) * rim * (1.0 - 0.4 * on.z);
             }
+            // Bristles, and none at its end.
+            Part::Trunk => return hair.face * 0.45 * step(0.95, 0.70, on.x),
             Part::Tail if on.x < 0.0 => return 0.0,
             Part::Tail => return hair.tail * (0.35 + 0.65 * step(0.0, 0.30, on.x)),
             Part::Hide => {}
@@ -713,6 +743,7 @@ impl Chart {
         let run = match part {
             Part::Foot => Vec3::new(0.0, -1.0, 0.35),
             Part::Ear => Vec3::new(at.x.signum() * 0.25, 1.0, 0.0),
+            Part::Trunk => Vec3::new(0.0, -1.0, 0.15),
             Part::Tail => {
                 let [mut run, mut near] = [Vec3::NEG_Y, Vec3::MAX];
                 for pair in NEUTRAL.tail.windows(2) {

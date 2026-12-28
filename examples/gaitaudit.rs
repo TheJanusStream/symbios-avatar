@@ -3,8 +3,8 @@
 //! docs/research/research-08-quadruped-gait.md.
 //!
 //! ```text
-//! cargo run --release --example gaitaudit                  # dog, cat, horse, a cross
-//! cargo run --release --example gaitaudit -- --kin dog     # one body (dog, cat, horse, a+b)
+//! cargo run --release --example gaitaudit                  # wolf, house cat, horse
+//! cargo run --release --example gaitaudit -- --kin corgi   # one species
 //! cargo run --release --example gaitaudit -- --seed 6      # a rolled record
 //! ```
 //!
@@ -38,8 +38,8 @@
 
 use symbios_avatar::anim::driver::{Driver, Inputs, level_ground};
 use symbios_avatar::anim::{Gait, Lead, Pattern, Phase, Speed};
-use symbios_avatar::plan::{Kin, Zone};
-use symbios_avatar::{Archetype, Avatar, AvatarRecord, Family, Limb, QuadrupedParams, Vec3};
+use symbios_avatar::plan::Zone;
+use symbios_avatar::{AnimalParams, Archetype, Avatar, AvatarRecord, Limb, Vec3};
 
 /// Samples a second: fine enough to find a touch-down within a degree.
 const RATE: f32 = 240.0;
@@ -47,15 +47,6 @@ const RATE: f32 = 240.0;
 /// Whether `--verbose` asks where in the cycle a pop came.
 fn args_verbose() -> bool {
     std::env::args().any(|arg| arg == "--verbose")
-}
-
-/// One of the quadruped's families by name, as the plan's own machinery reads
-/// it (#419).
-fn family(name: &str) -> Family {
-    <Family as Kin>::parse(name).unwrap_or_else(|| {
-        let names: Vec<&str> = <Family as Kin>::ALL.iter().map(|kin| kin.name()).collect();
-        panic!("--kin takes {} or a+b, not {name}", names.join(", "))
-    })
 }
 
 /// A body's sensible speeds, in multiples of `sqrt(g h)`, hip height `h`.
@@ -534,32 +525,24 @@ fn main() {
             .and_then(|at| args.get(at + 1))
             .cloned()
     };
-    let beast = |own: Family, other: Option<Family>| {
-        let mut params = QuadrupedParams::default();
-        params.set_kind(own, other, if other.is_some() { 0.5 } else { 0.0 });
-        AvatarRecord::new("Gait", Archetype::Quadruped(params))
-    };
     if let Some(seed) = value("--seed").and_then(|seed| seed.parse::<i64>().ok()) {
-        let mut record =
-            AvatarRecord::new("Gait", Archetype::Quadruped(QuadrupedParams::default()));
+        let mut record = AvatarRecord::new("Gait", animal("wolf"));
         record.reroll(seed);
         audit(&format!("seed {seed}"), &record);
         return;
     }
     if let Some(kin) = value("--kin") {
-        let record = match kin.split_once('+') {
-            Some((own, other)) => beast(family(own), Some(family(other))),
-            None => beast(family(&kin), None),
-        };
-        audit(&kin, &record);
+        audit(&kin, &AvatarRecord::new("Gait", animal(&kin)));
         return;
     }
-    for (name, own, other) in [
-        ("dog", Family::Dog, None),
-        ("cat", Family::Cat, None),
-        ("horse", Family::Horse, None),
-        ("cat+horse", Family::Cat, Some(Family::Horse)),
-    ] {
-        audit(name, &beast(own, other));
+    for name in ["wolf", "house cat", "horse"] {
+        audit(name, &AvatarRecord::new("Gait", animal(name)));
     }
+}
+
+/// An animal of the species `name`, as it is.
+fn animal(name: &str) -> Archetype {
+    let species = symbios_avatar::animal::species::named(name)
+        .unwrap_or_else(|| panic!("no species is called {name}"));
+    Archetype::Animal(AnimalParams::of(species))
 }

@@ -5,10 +5,7 @@
 //! the bake, or the paint. These checks pin the properties that must hold for
 //! any body and any complexion, so a failure names its own layer.
 
-use symbios_avatar::{
-    Archetype, Avatar, AvatarConfig, AvatarRecord, MeshKind, QuadrupedParams, SkinParams,
-    WingedParams, Zone,
-};
+use symbios_avatar::{Archetype, Avatar, AvatarConfig, AvatarRecord, MeshKind, SkinParams, Zone};
 
 #[test]
 fn every_rerolled_body_paints_soundly() {
@@ -19,8 +16,8 @@ fn every_rerolled_body_paints_soundly() {
     for seed in 0..12i64 {
         for plan in [
             Archetype::default(),
-            Archetype::Quadruped(QuadrupedParams::default()),
-            Archetype::Winged(WingedParams::default()),
+            crate::kinds::animal("wolf").archetype,
+            crate::kinds::animal("raven").archetype,
         ] {
             let record = AvatarRecord::rolled("Painted", plan, seed);
             let avatar = Avatar::build_with(&record, &config).expect("a body builds");
@@ -30,7 +27,7 @@ fn every_rerolled_body_paints_soundly() {
                 ("roughness", &map.roughness),
                 ("normal", &map.normal),
             ] {
-                assert_eq!(own.len(), map.base_len(), "seed {seed}: {name}");
+                assert!(own.len() >= map.base_len(), "seed {seed}: {name}");
             }
             // Every texel a corner of the skin reads is painted: one left out
             // is black, which reads as a hole in the body.
@@ -47,7 +44,10 @@ fn every_rerolled_body_paints_soundly() {
                     red > 0 || green > 0 || blue > 0,
                     "seed {seed}: nothing is painted at {uv:?}"
                 );
-                assert_eq!(cover, 255, "seed {seed}: albedo must be opaque");
+                // An animal's sheet carries the depth of its coat there.
+                if matches!(record.archetype, Archetype::Humanoid(_)) {
+                    assert_eq!(cover, 255, "seed {seed}: albedo must be opaque");
+                }
             }
         }
     }

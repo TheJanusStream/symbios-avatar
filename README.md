@@ -3,9 +3,9 @@
 Parametric humanoid and creature bodies from records of a few kilobytes. The
 engine-agnostic half of the pair; [`bevy_symbios_avatar`] binds it to Bevy.
 
-Creatures are generated from code, and the animals of the new families from one
-hide of ours, `assets/hide.bin`, stretched over the page of numbers each species
-is. People grow from one human figure
+An animal is a page of numbers. What goes on four legs in fur wears one hide of
+ours, `assets/hide.bin`, stretched over its page; a bird and whatever has scales
+is woven by code from its own. People grow from one human figure
 the crate carries, `assets/human.bin`: half a megabyte of shape data derived
 from Google's free scan model, and some seventy directions that move it from as
 real as a scan to a cartoon. `assets/wear.bin` holds the cut of 26 garments,
@@ -19,12 +19,10 @@ an off-by-default feature. See [`docs/clips.md`](docs/clips.md) for which clip
 came from where.
 
 ```text
-creature   Record  ──►  Skeleton  ──►  control cage  ──►  Catmull-Clark  ──►  render mesh
-           (~2 KiB)     (capsules)     (quad-dominant)    (smooth, all-quad)
+person   Record  ──►  Skeleton  ──►  measured figure, moved by the sliders  ──►  render mesh
 
-person     Record  ──►  Skeleton  ──►  measured figure, moved by the sliders  ──►  render mesh
-
-animal     Record  ──►  a species' page, bent by the sliders  ──►  sculpt and skeleton  ──►  the hide laid over it
+animal   Record  ──►  a species' page, bent by the sliders  ──►  skeleton and shape  ──►  the hide laid over it,
+                                                                                         or a skin woven from it
 ```
 
 ```rust
@@ -45,23 +43,27 @@ for drawn in avatar.drawn(0.0) {
 }
 ```
 
-A creature's stages are public - `build_cage`, `catmull_clark`, `skin::bind`,
-`unwrap`, `texture::bake` - but `Avatar::build` is the one recipe, and it is what
-the examples consume.
+`Avatar::build` is the one recipe, and it is what the examples consume. The mesher
+the creatures of before were built with is public still, stage by stage:
+`build_cage`, `catmull_clark`, `skin::bind`, `unwrap` and `texture::bake` make a
+body of any skeleton. No avatar uses them now.
 
 ## What it does
 
-- **An animal is a species of a family, and a species is a page of numbers.** `Archetype::Animal` names it - 33 in
-  seven families: dogs, cats, bears, horses, deer, cattle and pigs, with a griffin, a unicorn, a pegasus and a three-headed
-  hound among them - and bends it by twelve sliders, from the real animal to a cub or a caricature. Species of one family
-  cross, coats and colours are free, the marks of a coat lie elsewhere on every animal, and up to five heads and nine
-  tails move with the first. Horns, wings, a mane or a beak are extras, on any of them. Its hair is a `Pelt`: how long it
-  is and which way it lies at every point, for a renderer to stand up in layers.
+- **An animal is a species of a family, and a species is a page of numbers.** `Archetype::Animal` names it - a
+  hundred in 33 families, from the hare to the elephant, the songbird to the phoenix and the gecko to the dragon, with
+  a unicorn, a griffin and a three-headed hound among them - and bends it by twelve sliders, from the real animal to a
+  cub or a caricature. Species of one family cross, coats and colours are free, the marks of a coat lie elsewhere on
+  every animal, and up to five heads and nine tails move with the first. Horns, wings, a mane or a beak are extras,
+  on whatever goes on four legs. Hair is a `Pelt`: how long it is and which way it lies at every point, for a renderer
+  to stand up in layers.
+
+- **A bird folds its wings.** Its feathers lie closed on its flank and each has a turn that takes it to its place in
+  the open wing, so one body walks, perches, preens, sleeps with its head on its back, takes off and flies. A griffin,
+  a winged horse and a dragon fly by the same `Inputs::flight`, and an eastern dragon does without wings.
 
 - **A body is a record, not a mesh.** Fourteen plan axes for a person
-  (nineteen for a quadruped, with its pupils, nose and feet as parts, any
-  head ornaments, horns, fangs, tusks or antlers, a creator's or a rare roll's, a coat recorded as a breeder would, in coat-genetics loci, and five
-  lengths of fur, rolled as a dog, a cat, a horse or a cross of two) plus four
+  (twelve sliders for an animal, with its species, its coat and what it is crossed with) plus four
   composites — femininity, mass, body fat, age — with eyes,
   face, skin, hair, outfit and extras in blocks of their own, a few kilobytes of
   JSON all told. Geometry is derived on demand, so the avatar belongs to the
@@ -70,7 +72,7 @@ the examples consume.
   fail when sliders reach shapes that cannot be built. The constraints live in the
   body plans, and a sweep over random bodies of every plan plus every axis
   extreme holds them honest.
-- **People and creatures on one rig.** Whoever the skin came from, the skeleton is
+- **People and animals on one rig.** Whoever the skin came from, the skeleton is
   a graph its plan declares, and every solver, gait and clip reads that.
 - **Deterministic.** The same record always yields the same vertex layout, so
   geometry caches stay valid and a look reproduces exactly.
@@ -121,6 +123,8 @@ The record remains the source of truth.
 
 ## How joints work
 
+This is `build_cage`, the mesher that makes a body of any skeleton.
+
 Joints are the hard part of skeleton-to-mesh conversion, and the construction
 here follows B-Mesh (Ji, Liu & Wang, 2010): each limb gets a *socket ring* near
 the joint, the sockets are hulled, and the facets that *are* sockets are deleted
@@ -165,10 +169,11 @@ glTF export.
 
 A meshed body is also a posable one. `Rig` roots the capsule graph into a
 hierarchy ordered parent-before-child — the order glTF wants joints
-written in — and `rig::skin::bind` attaches a creature's mesh to it. Weights are
-derived analytically rather than solved for, because the same code generated both
-the skeleton and the surface, then smoothed across the surface so a torso does not
-crease where two bones' influence meets. A person's figure brings its own.
+written in. A person's figure, an animal's hide and a woven skin bring their
+weights along. `rig::skin::bind` attaches a meshed cage: its weights are derived
+analytically rather than solved for, because the same code generated both the
+skeleton and the surface, then smoothed across the surface so a torso does not
+crease where two bones' influence meets.
 
 Every node carries a **zone** saying what part of the body it is, which is what
 lets the rest of the system address a body without knowing which plan built it:
@@ -222,9 +227,11 @@ assert!(avatar.cloth.is_some(), "a textured outfit paints a cloth atlas");
 ## Texture atlas
 
 One atlas covers the whole avatar. A person's figure comes with its charts, and
-its two sides share their texels, so what a record paints is painted on both.
+its two sides share their texels, so what a record paints is painted on both. An
+animal's skin comes with its places too: a bird's or a lizard's two sides share
+them, and in fur each side has its own, so a patch over one eye stays over one eye.
 
-A creature unwraps into charts that follow its own zones, so a chart is *named*: a
+A meshed cage unwraps into charts that follow its own zones, so a chart is *named*: a
 painter addresses "the chest" rather than "island 7". The seam runs out of sight,
 and chart area is weighted by importance, so a face gets more texels than an equal
 area of flank. Its attached parts - ears, jaw, lids, toes - are given regions of
@@ -240,12 +247,12 @@ disconnected, so key on `Chart::zone` and expect more than one chart per zone.
 ## Painting
 
 Painting a body needs the inverse of rendering: for each texel, *where on the
-body is this?* For a creature, `texture::bake` answers that once by rasterising
-the charts into a buffer of position, normal and zone per texel, and its coat or
-plumage is then a function of one texel's sample: a spot becomes arithmetic on a
-position rather than a search through geometry. A person's texels know their place
-on the figure, whoever wears it, so a lip or a brow is painted where it lies on
-everybody.
+body is this?* A person's texels know their place on the figure, whoever wears it,
+so a lip or a brow is painted where it lies on everybody. An animal's know theirs
+on the animal as it stood when its hide was cut, so a stripe goes round a leg
+however long the leg is, and a bird is painted feather by feather. For a meshed
+cage, `texture::bake` answers it by rasterising the charts into a buffer of
+position, normal and zone per texel.
 
 The output is a `symbios_texture::generator::TextureMap` — the same container
 every other symbios generator produces — so an avatar's skin travels through the
@@ -284,8 +291,8 @@ renderer swaps in past about twelve metres, handed back as `Avatar::far_hair`
 beside the meshes rather than among them. It costs less than the near tier it
 replaces, and the near tier is the same bytes whether or not it is asked for.
 
-A beast grows a mane, a ruff, a brush, feathering and ear tufts instead, and a
-bird its contour feathers, cut out of the same mask.
+An animal's hair is no locks but its `Pelt`, and a bird's feathers are part of its
+skin.
 
 Style names are additive on the wire. A reader that does not know a name draws
 nothing in that region and writes the name back unchanged; **clients before
@@ -430,11 +437,11 @@ the measured figure and the mesher, rigging, skinning, zones, landmarks, UV
 charting, painted skin, hair, garments, extras, the face (expressions, blink, talk
 and visemes), and motion (pose, IK, foot placement, inertialization, gait,
 goal-space clips, baked-clip playback, gaze) are in place and tested. So are
-four-legged bodies (#364) - dogs, cats, horses and their crosses - from coat
-and fur to gaits, swimming and emotes, and winged ones.
+a hundred animals on four legs and on two, from coat and fur, feathers and scales
+to gaits, swimming, flight and emotes. A beast or a bird saved before there were
+species is read as the species nearest to it.
 
-Still ahead: a GLB writer (the glTF module only *reads*, for clip import),
-and creature variety —
+Still ahead: a GLB writer (the glTF module only *reads*, for clip import);
 see [`docs/plan.md`](docs/plan.md). [`docs/budget.md`](docs/budget.md) is the
 triangle economy and how to measure a proposal against it;
 [`docs/instruments.md`](docs/instruments.md) is the measurement fleet and the

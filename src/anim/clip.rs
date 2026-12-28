@@ -229,6 +229,17 @@ pub enum Target {
     /// preening one's reaching for its wing. Turned past any gaze's limit,
     /// as a bird's neck does. Does nothing on a body with no wings.
     Tuck,
+    /// How far a bird raises its crest or opens its train, the key's `z`
+    /// ([`crate::Wings::show`]). Does nothing on a body that has neither.
+    Show,
+    /// How far a bird has bent down to the ground before its feet with its beak,
+    /// the key's `z`, `0` standing to `1` with the tip on the ground: the body
+    /// tips as far as the neck is too short for it. Does nothing on a body with
+    /// no beak.
+    Peck,
+    /// How far a bird has drawn up its right leg under its belly, the key's `z`.
+    /// Does nothing on a body with no such leg.
+    Stork,
     /// How far a four-legged winged body has lain down to rest, the key's
     /// `z`, `0` standing to `1` down (#424): low on its belly, its legs
     /// folded under it, a bat's wrists drawn in close and its head down on
@@ -285,6 +296,9 @@ impl Target {
             | Target::Fan
             | Target::Grip
             | Target::Tuck
+            | Target::Show
+            | Target::Peck
+            | Target::Stork
             | Target::Curl => Vec::new(),
         }
     }
@@ -666,6 +680,7 @@ impl Clip {
             | Target::Pitch
             | Target::Sit
             | Target::Lie
+            | Target::Peck
             | Target::Curl => 0,
             Target::Trunk | Target::Roll => 1,
             Target::Gaze => 3,
@@ -673,7 +688,12 @@ impl Clip {
             // A winged body's own parts (#424): after the limbs are solved,
             // since a bat's wing is the leg it walks on, and the head's turn
             // back after its gaze, which it goes past.
-            Target::Wing(_) | Target::Fan | Target::Grip | Target::Tuck => 5,
+            Target::Wing(_)
+            | Target::Fan
+            | Target::Grip
+            | Target::Tuck
+            | Target::Show
+            | Target::Stork => 5,
             _ => 2,
         });
 
@@ -769,6 +789,20 @@ impl Clip {
                 }
                 Target::Fan => {
                     rig.spread_tail(pose, offset.z.clamp(0.0, 1.0));
+                    continue;
+                }
+                Target::Show => {
+                    if let Some(wings) = &rig.wings {
+                        wings.show(pose, offset.z.clamp(0.0, 1.0));
+                    }
+                    continue;
+                }
+                Target::Peck => {
+                    super::winged::plumed::peck(rig, pose, offset.z);
+                    continue;
+                }
+                Target::Stork => {
+                    super::winged::plumed::draw_up(rig, pose, offset.z);
                     continue;
                 }
                 Target::Grip => {
@@ -896,6 +930,7 @@ impl Clip {
                 }
             }
         }
+        super::rest::ends_up(rig, pose);
         if rig.build.is_some() {
             // Sat down, a person's hands go to their thighs.
             let at = |target: Target| {
@@ -1093,11 +1128,21 @@ fn turn_ears(rig: &Rig, pose: &mut Pose, turn: Vec3) {
     }
 }
 
+/// How far a beast's jaw opens at the most, in radians: a yawn's.
+const MAX_OPEN: f32 = 0.65;
+
+/// How far its tongue turns out over the lower lip at the most, in radians: a
+/// pant's.
+const TONGUE_OUT: f32 = 0.7;
+
 /// Opens a beast's jaw `offset.y` of the way and puts its tongue out
 /// `offset.z` of the way: the jaw is the facial joint the head carries that
 /// carries one of its own, the tongue. See [`Target::Jaw`].
 fn open_jaw(rig: &Rig, pose: &mut Pose, offset: Vec3) {
-    use crate::face::beast::jaw::{MAX_OPEN, TONGUE_OUT};
+    if let Some(beak) = rig.wings.as_ref().and_then(|wings| wings.beak) {
+        pose.rotations[beak.jaw] *= Rot::x(super::winged::plumed::GAPES * offset.y.clamp(0.0, 1.0));
+        return;
+    }
     let facial = |joint: usize| rig.joints[joint].role == Role::Facial;
     let child_of = |parent: usize| {
         (0..rig.len()).find(|&joint| rig.joints[joint].parent == Some(parent) && facial(joint))
@@ -1385,7 +1430,7 @@ impl Frame {
 mod tests {
     use super::*;
     use crate::anim::gait::{self, Gait};
-    use crate::plan::{BodyPlan, HumanoidParams, QuadrupedParams};
+    use crate::plan::{BodyPlan, HumanoidParams};
 
     fn biped() -> Rig {
         Rig::from_skeleton(&HumanoidParams::default().skeleton(&crate::Composites::default()))
@@ -1393,7 +1438,7 @@ mod tests {
     }
 
     fn quadruped() -> Rig {
-        Rig::from_skeleton(&QuadrupedParams::default().skeleton(&crate::Composites::default()))
+        Rig::from_skeleton(&crate::animal::named("wolf").skeleton(&crate::Composites::default()))
             .expect("rigs")
     }
 

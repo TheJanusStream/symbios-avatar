@@ -34,15 +34,6 @@ use std::fmt::Write as _;
 
 use crate::rig::skin::{Influence, MAX_INFLUENCES};
 
-/// The two ends of an edge, in the order that makes both its faces agree.
-///
-/// A shared edge is visited once from each side, in opposite directions. Keying
-/// on the ordered pair is what lets the second visit find the midpoint the first
-/// one made, instead of building a duplicate and tearing the surface along it.
-fn edge_key(a: u32, b: u32) -> (u32, u32) {
-    if a < b { (a, b) } else { (b, a) }
-}
-
 /// How tight a fold [`PolyMesh::crease`] calls fully creased, in metres.
 ///
 /// A curvature radius, not a gain, and that is what makes the measure independent
@@ -61,36 +52,6 @@ fn edge_key(a: u32, b: u32) -> (u32, u32) {
 /// singularity and reads sharper the more finely it is cut, which is correct but
 /// means nothing here reads a hard edge as a cavity by accident.
 const CREASE_FOLD: f32 = 0.035;
-
-/// How much of the tangent-plane correction a curved refinement takes, and it
-/// is the fraction that turns a chord back into an arc.
-///
-/// [`PolyMesh::refine_curved`] places a new vertex by projecting the plain
-/// midpoint onto the tangent plane of each corner it comes from and averaging;
-/// taken whole that overshoots, because a tangent plane leaves the surface
-/// faster than the surface does. The fraction that lands exactly on a circle
-/// falls out of the arithmetic and does not have to be tuned.
-///
-/// For an edge whose two corners sit at ±φ on a circle of radius `r`, the
-/// midpoint is at `r·cos φ` and the averaged correction is `r·cos φ·sin²φ`, so
-/// the fraction that restores `r` is `(1 − cos φ) / (cos φ·sin²φ)`. For a quad
-/// centroid on a sphere the same sum gives `1 / (cos²φ·(1 + cos²φ))`. Both are
-/// one half as the facets get small, and both are within three percent of it at
-/// the 22.5° facets the head arrives with:
-///
-/// ```text
-///   facet     edge rule   centroid rule
-///   22.5°       0.515         0.530
-///   11.25°      0.504         0.507
-///    5.6°       0.501         0.502
-/// ```
-///
-/// So one half, for both, and a surface refined twice is within a part in a
-/// thousand of round. Overshoot is the failure mode that matters — a lift past
-/// the arc puts a bulge in the middle of every facet, which is the faceting
-/// back again with its phase inverted — and one half is under the exact figure
-/// at every scale rather than over it.
-const ROUND: f32 = 0.5;
 
 /// A vertex's bone influences, strongest first — one entry of [`PolyMesh::skin`].
 pub type VertexSkin = [Influence; MAX_INFLUENCES];
@@ -618,102 +579,6 @@ impl PolyMesh {
             *normal = normal.normalize_or(Vec3::Y);
         }
         normals
-    }
-
-    /// The selected faces quartered, with the new vertices placed on the
-    /// surface's own curvature instead of on the chord.
-    ///
-    /// **A linear split adds sampling and no shape, and on a surface that is
-    /// already a polygon that makes the faceting worse rather than better**:
-    /// every midpoint sits on a chord, so each facet only gets more vertices
-    /// sharing its one normal. So a new vertex is lifted onto the tangent
-    /// planes of the corners it comes from - the surface's own normals are what
-    /// say how it curves - and no existing vertex moves, so the split still
-    /// interpolates and the mesh still cannot crack.
-    ///
-    /// **No T-junctions.** An unselected face that borders a selected one takes
-    /// the new edge midpoints into its own corner list and becomes an n-gon,
-    /// rather than being left with a vertex hanging in the middle of one of its
-    /// edges.
-    ///
-    /// Positions only, like [`crate::subdiv::catmull_clark`], because like it
-    /// this belongs to the rest mesh before anything is bound or unwrapped: a
-    /// vertex that does not exist yet cannot have been given a weight or a
-    /// texel. `selected` is indexed by face; a shorter slice refines nothing
-    /// past its end.
-    ///
-    /// `ROUND` is derived rather than tuned: half the tangent-plane
-    /// correction reproduces a circular arc, on both the edge midpoints and the
-    /// face centroids. See its own docstring for the arithmetic.
-    #[must_use]
-    pub fn refine_curved(&self, selected: &[bool]) -> PolyMesh {
-        let chosen = |face: usize| selected.get(face).copied().unwrap_or(false);
-        if !(0..self.faces.len()).any(chosen) {
-            return self.clone();
-        }
-        // Measured on the mesh that arrives, once: the corners a new vertex is
-        // lifted from are all original ones, and none of them moves.
-        let normals = self.vertex_normals();
-        let lifted = |at: Vec3, corners: &[u32]| {
-            let pull: Vec3 = corners
-                .iter()
-                .map(|&corner| {
-                    let normal = normals[corner as usize];
-                    -(at - self.positions[corner as usize]).dot(normal) * normal
-                })
-                .sum();
-            at + pull * (ROUND / corners.len() as f32)
-        };
-
-        let mut refined = PolyMesh::new();
-        refined.positions.clone_from(&self.positions);
-
-        // One midpoint per edge of a selected face, shared with whatever is on
-        // the other side of it. Keyed on the ordered pair so the two faces
-        // meeting at an edge find the same vertex.
-        let mut midpoints: HashMap<(u32, u32), u32> = HashMap::new();
-        for (index, face) in self.faces.iter().enumerate() {
-            if !chosen(index) || face.len() < 3 {
-                continue;
-            }
-            for corner in 0..face.len() {
-                let (a, b) = (face[corner], face[(corner + 1) % face.len()]);
-                if let std::collections::hash_map::Entry::Vacant(slot) =
-                    midpoints.entry(edge_key(a, b))
-                {
-                    let at = (self.positions[a as usize] + self.positions[b as usize]) * 0.5;
-                    slot.insert(refined.push_vertex(lifted(at, &[a, b])));
-                }
-            }
-        }
-
-        for (index, face) in self.faces.iter().enumerate() {
-            if face.len() < 3 {
-                continue;
-            }
-            if chosen(index) {
-                let centre = refined.push_vertex(lifted(self.face_centroid(index), face));
-                for corner in 0..face.len() {
-                    let previous = (corner + face.len() - 1) % face.len();
-                    let next = (corner + 1) % face.len();
-                    let ahead = midpoints[&edge_key(face[corner], face[next])];
-                    let behind = midpoints[&edge_key(face[previous], face[corner])];
-                    refined.push_face([behind, face[corner], ahead, centre]);
-                }
-            } else {
-                // Absorb any midpoint a neighbour put on one of our edges.
-                let mut corners = Vec::with_capacity(face.len() + 2);
-                for corner in 0..face.len() {
-                    let next = (corner + 1) % face.len();
-                    corners.push(face[corner]);
-                    if let Some(&between) = midpoints.get(&edge_key(face[corner], face[next])) {
-                        corners.push(between);
-                    }
-                }
-                refined.push_face(corners);
-            }
-        }
-        refined
     }
 
     /// How deeply each vertex sits in a cavity: `0` on flat or convex surface,
@@ -1421,119 +1286,6 @@ mod tests {
 
     fn peak_crease(mesh: &PolyMesh) -> f32 {
         mesh.crease().iter().copied().fold(0.0f32, f32::max)
-    }
-
-    #[test]
-    fn refining_adds_vertices_without_moving_any() {
-        let cube = cube();
-        let before = cube.positions.clone();
-        let refined = cube.refine_curved(&vec![true; cube.face_count()]);
-
-        assert_eq!(
-            &refined.positions[..before.len()],
-            &before[..],
-            "refinement moved a vertex that already existed"
-        );
-        // Each quad becomes four, and every new vertex is a midpoint or centre.
-        assert_eq!(refined.face_count(), cube.face_count() * 4);
-        assert!(refined.is_closed_manifold(), "refinement tore the surface");
-    }
-
-    #[test]
-    fn a_curved_refinement_puts_its_new_vertices_on_the_curve() {
-        // The whole of #158 in one measurement. A plain split leaves every new
-        // vertex on the chord, so the surface keeps exactly the curvature the
-        // coarse mesh had and each facet gains three vertices that share one
-        // normal — which is what made the head read as flat planes meeting at
-        // an edge, and made it read WORSE the more it was refined.
-        //
-        // Measured against a quarter-circle strip of known radius, as the mean
-        // radial error of the vertices the split adds:
-        //
-        // ```text
-        //   cells   facet     plain     curved
-        //     4     22.5°    0.0136     0.0037
-        //     6     15.0°    0.0062     0.0011
-        //     8     11.25°   0.0035     0.0005
-        // ```
-        //
-        // Four cells is the head's own facet, and the curved split takes it
-        // inside what six plain ones reach. The gap widens as the facets
-        // shrink, which is the interpolating scheme converging on the arc while
-        // the linear one converges on the polygon it was handed.
-        for (cells, ceiling) in [(4usize, 0.0040f32), (6, 0.0012), (8, 0.0006)] {
-            let strip = arc(cells, 0.5, false);
-            let all = vec![true; strip.face_count()];
-            let error = |refined: &PolyMesh| {
-                let added = &refined.positions[strip.positions.len()..];
-                added
-                    .iter()
-                    .map(|p| p.y.hypot(p.z) / 0.5 - 1.0)
-                    .sum::<f32>()
-                    / added.len() as f32
-            };
-            let curved = strip.refine_curved(&all);
-            assert!(
-                error(&curved).abs() < ceiling,
-                "{cells} cells: the curved split sits {:.4} off the arc, against {ceiling}",
-                error(&curved).abs()
-            );
-            // **Never past the arc**, which is the failure mode `ROUND` is
-            // chosen under: a lift that overshoots puts a bulge in the middle
-            // of every facet, and that is the faceting back with its phase
-            // inverted. Every added vertex is inside the circle or on it.
-            let over = curved.positions[strip.positions.len()..]
-                .iter()
-                .map(|p| p.y.hypot(p.z) / 0.5 - 1.0)
-                .fold(f32::MIN, f32::max);
-            assert!(
-                over <= 1e-6,
-                "{cells} cells: a new vertex stands {over:.5} past the arc"
-            );
-            // And it still interpolates: the coarse mesh's own vertices are
-            // where they were, which is what keeps a partly-refined mesh from
-            // cracking along the boundary.
-            assert_eq!(
-                &curved.positions[..strip.positions.len()],
-                &strip.positions[..],
-                "the curved split moved a vertex that already existed"
-            );
-        }
-    }
-
-    #[test]
-    fn refining_part_of_a_mesh_leaves_no_hanging_vertices() {
-        // A vertex sitting in the middle of a neighbour's edge is a crack: the
-        // two sides interpolate differently and daylight shows between them the
-        // moment anything shades or deforms the surface. The neighbour has to
-        // take the new midpoint into its own corner list instead.
-        let cube = cube();
-        let mut selected = vec![false; cube.face_count()];
-        selected[0] = true;
-        let refined = cube.refine_curved(&selected);
-
-        assert!(
-            refined.is_closed_manifold(),
-            "a partly refined mesh is not watertight: {:?}",
-            refined.manifold_report()
-        );
-        // The four faces around the refined one each took one midpoint, so each
-        // is now a pentagon; the face opposite is untouched.
-        let pentagons = refined.faces.iter().filter(|face| face.len() == 5).count();
-        assert_eq!(pentagons, 4, "the neighbours did not absorb the midpoints");
-        assert_eq!(
-            refined.faces.iter().filter(|face| face.len() == 4).count(),
-            4 + 1,
-            "expected the four new quads and the one untouched face"
-        );
-    }
-
-    #[test]
-    fn refining_nothing_changes_nothing() {
-        let cube = cube();
-        let refined = cube.refine_curved(&vec![false; cube.face_count()]);
-        assert_eq!(refined.positions, cube.positions);
-        assert_eq!(refined.faces, cube.faces);
     }
 
     #[test]

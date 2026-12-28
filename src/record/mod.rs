@@ -50,21 +50,25 @@
 
 mod code;
 mod lock;
+mod old;
 mod renew;
 
 use serde::{Deserialize, Serialize};
 
+use crate::anim::Flier;
 use crate::dress::OutfitParams;
 use crate::face::{EyeParams, FaceParams};
 use crate::hair::{HairRecord, ScalpStyle};
-use crate::plan::{Archetype, Category, Composites, Rolls};
+use crate::plan::{Archetype, Category, Composites, Rolls, WingedFamily};
+use crate::rig::Rig;
 use crate::skeleton::Skeleton;
 use crate::texture::SkinParams;
+use crate::wing::Kinship;
 
-#[cfg(test)]
-pub(crate) use code::decode;
+use code::Look;
 pub use code::{SHARE_CODE_VERSION, ShareCodeError};
 pub use lock::LockSet;
+use old::Old;
 
 /// The lexicon this crate's avatar records belong to.
 pub const AVATAR_NSID: &str = "network.symbios.avatar.avatar";
@@ -518,11 +522,6 @@ impl<'de> Deserialize<'de> for AvatarRecord {
 impl AvatarRecord {
     /// A named avatar with the given body.
     ///
-    /// **A winged body wears its family's eyes** (#423): an owl's gold, a bat's
-    /// and a glider's dark brown, the plan's own iris a third of the way along its ramp,
-    /// where every other body keeps the person's blue it always had - a
-    /// winged record's eyes were painted only by a roll, and an unrolled bird
-    /// looked out of a person's. Persons and beasts are untouched.
     #[must_use]
     pub fn new(name: impl Into<String>, archetype: Archetype) -> Self {
         let mut record = Self {
@@ -530,14 +529,6 @@ impl AvatarRecord {
             archetype,
             ..Self::default()
         };
-        if matches!(record.archetype, Archetype::Winged(_)) {
-            paint_iris(
-                &mut record.eyes,
-                &record.archetype,
-                WINGED_EYE_SHADE,
-                WINGED_EYE_FADE,
-            );
-        }
         record.sanitize();
         record
     }
@@ -636,6 +627,34 @@ impl AvatarRecord {
     #[must_use]
     pub fn skeleton(&self) -> Skeleton {
         self.archetype.skeleton(&self.composites)
+    }
+
+    /// How this body flies, or `None` for one that does not: a bird, a bat and a
+    /// glider, a four-legged animal with wings on its back, and the dragon that
+    /// swims through the air without any. Nothing is built for the answer, and
+    /// the built body's rig gives the same one ([`crate::Rig::flier`]).
+    #[must_use]
+    pub fn flier(&self) -> Option<Flier> {
+        match &self.archetype {
+            Archetype::Animal(params) => params.animal().flier(&self.extras),
+            _ => None,
+        }
+    }
+
+    /// How many beats a second it flies at, from its bones alone: what
+    /// [`crate::anim::Flown::rate`] says of the built body told to flap. `None`
+    /// for one that does not fly, or does not beat.
+    #[must_use]
+    pub fn wingbeat(&self) -> Option<f32> {
+        let by = self.flier()?;
+        let rig = Rig::from_skeleton(&self.skeleton()).ok()?;
+        let kinship = match by {
+            Flier::Bird => Some(Kinship::pure(WingedFamily::Bird)),
+            Flier::Bat => Some(Kinship::pure(WingedFamily::Bat)),
+            Flier::Glider => Some(Kinship::pure(WingedFamily::Glider)),
+            _ => None,
+        };
+        crate::anim::winged::borne::wingbeat_of(&rig, by, kinship)
     }
 
     /// Draws new values for every unlocked category.
@@ -748,10 +767,12 @@ impl AvatarRecord {
                 Category::Extras if anatomy.human_trunk() => {
                     self.extras = crate::extras::kin::roll(&rolls, self.hair.scalp.roots);
                 }
-                // One born with horns or wings has those.
+                // One born with horns or wings has those, and one that flies by birth
+                // rolls none: a bird would not show them.
                 Category::Extras => {
                     if let Archetype::Animal(params) = &self.archetype {
-                        self.extras = if params.kind().is_adorned() {
+                        let kind = params.kind();
+                        self.extras = if kind.is_adorned() || kind.family.flies() {
                             Vec::new()
                         } else {
                             crate::extras::kin::fable(&rolls)
@@ -817,13 +838,20 @@ impl AvatarRecord {
     ///
     /// Returns [`ShareCodeError`] if the code is malformed or unsupported.
     pub fn apply_share_code(&mut self, share_code: &str) -> Result<(), ShareCodeError> {
-        let (archetype, composites, skin) = code::decode(share_code)?;
-        self.archetype = archetype;
+        let look = code::decode(share_code)?;
+        self.take_look(look);
+        Ok(())
+    }
+
+    /// Makes this record's body the one a share code was read as.
+    fn take_look(&mut self, (look, composites, skin): (Look, Composites, SkinParams)) {
         self.composites = composites;
         self.skin = skin;
-        self.renew();
+        match look {
+            Look::Own(archetype) => self.archetype = archetype,
+            Look::Old(old) => self.become_new(&old),
+        }
         self.sanitize();
-        Ok(())
     }
 
     /// Builds an avatar from a share code alone.
@@ -835,12 +863,12 @@ impl AvatarRecord {
         name: impl Into<String>,
         share_code: &str,
     ) -> Result<Self, ShareCodeError> {
-        let (archetype, composites, skin) = code::decode(share_code)?;
-        let mut record = Self::new(name, archetype);
-        record.composites = composites;
-        record.skin = skin;
-        record.renew();
-        record.sanitize();
+        let look = code::decode(share_code)?;
+        let mut record = Self::new(name, Archetype::default());
+        if let (Look::Old(Old::Flier(old)), ..) = &look {
+            record.eyes = given_eyes(old);
+        }
+        record.take_look(look);
         Ok(record)
     }
 
@@ -1033,30 +1061,26 @@ fn reroll_eyes(eyes: &mut EyeParams, rolls: &Rolls, plan: &Archetype, melanin: O
         _ => shade,
     };
     let fade = rolls.range("eyes.fade", 0.10, 0.35);
-    paint_iris(eyes, plan, shade, fade);
+    // Through the plan's own palette (#368): a person's ramp, or an animal's.
+    paint_iris(eyes, plan.iris(shade), fade);
 }
 
 /// Paints an iris of `shade` on `plan`'s ramp, its rim darkened by `fade`: the
 /// colour half of [`reroll_eyes`], which [`AvatarRecord::new`] gives a winged
 /// body too (#423).
-fn paint_iris(eyes: &mut EyeParams, plan: &Archetype, shade: f32, fade: f32) {
-    // Through the plan's own palette (#368): a person's ramp, or a beast's
-    // family's eyes.
-    let centre = plan.iris(shade);
+fn paint_iris(eyes: &mut EyeParams, centre: [f32; 3], fade: f32) {
     eyes.inner = centre;
     eyes.outer = centre.map(|channel| channel * (1.0 - fade));
     eyes.ring = eyes.outer.map(|channel| channel * 0.41);
 }
 
-/// Where on its plan's ramp an unrolled winged body's iris stands (#423):
-/// about a roll's mean (`eyes.shade` draws the square of a uniform, a third on
-/// average), an owl's gold on the bird's ramp and a dark brown on a bat's and a
-/// glider's. Provenance: **chosen by render**.
-const WINGED_EYE_SHADE: f32 = 0.33;
-
-/// How much darker an unrolled winged body's iris is at its rim: the middle
-/// of what a roll draws (`eyes.fade`, 0.10 to 0.35).
-const WINGED_EYE_FADE: f32 = 0.22;
+/// The eyes an old winged body was given until a creator or a roll painted them.
+fn given_eyes(old: &old::Flier) -> EyeParams {
+    let mut eyes = EyeParams::default();
+    paint_iris(&mut eyes, old.given_iris(), 0.22);
+    eyes.sanitize();
+    eyes
+}
 
 /// Draws a fresh head of hair.
 ///
@@ -2451,42 +2475,29 @@ mod tests {
     }
 
     #[test]
-    fn a_coat_s_picked_colours_are_the_colouring_s_and_nothing_else_s() {
+    fn an_animal_s_own_colours_are_the_colouring_s_and_nothing_else_s() {
         // #401, the way an iris's colour goes with what it was rolled by: a roll of
-        // anything else leaves them where they were, and so does a new family; a
-        // roll of the colouring takes them, unless it is locked.
-        let picked = crate::CoatColours {
-            dark: Some([0.1, 0.2, 0.3]),
-            mane: Some([0.4, 0.5, 0.6]),
-            tail: Some([0.7, 0.8, 0.9]),
-            ..crate::CoatColours::default()
-        };
-        let colours = |record: &AvatarRecord| match &record.archetype {
-            Archetype::Quadruped(params) => params.coat.colours,
+        // anything else leaves them and the coat where they were; a roll of the
+        // colouring takes them, unless it is locked.
+        let mut params = crate::animal::named("wolf");
+        params.coat = "black wolf".into();
+        params.colours.dark = Some([0.1, 0.2, 0.3]);
+        params.colours.iris = Some([0.4, 0.5, 0.6]);
+        let dressed = |record: &AvatarRecord| match &record.archetype {
+            Archetype::Animal(params) => (params.coat.clone(), params.colours),
             _ => panic!("a beast"),
         };
-        let mut record = AvatarRecord::new("Picks", Archetype::Quadruped(Default::default()));
-        record.reroll(5);
-        let Archetype::Quadruped(params) = &mut record.archetype else {
-            panic!("a beast");
-        };
-        params.coat.colours = picked;
-        let coat = params.coat;
+        let mut record = AvatarRecord::new("Picks", Archetype::Animal(params));
+        let picked = dressed(&record);
         record.locks = LockSet::NONE.with(Category::Colouring);
         for seed in 6..12 {
             record.reroll(seed);
-            assert_eq!(colours(&record), picked, "seed {seed}");
+            assert_eq!(dressed(&record), picked, "seed {seed}");
         }
-        let Archetype::Quadruped(params) = &mut record.archetype else {
-            panic!("a beast");
-        };
-        assert_eq!(params.coat, coat, "the whole coat held");
-        params.set_kind(crate::Family::Horse, Some(crate::Family::Cat), 0.4);
-        assert_eq!(colours(&record), picked, "and through a new family");
         record.locks = LockSet::NONE;
         record.reroll(40);
         assert!(
-            colours(&record).is_empty(),
+            dressed(&record).1.is_empty(),
             "a roll of the colouring takes them"
         );
     }
@@ -2608,27 +2619,19 @@ mod tests {
     }
 
     #[test]
-    fn a_winged_record_is_an_older_build_s_honest_stand_in() {
-        // #420: a build from before the winged plan reads its `$type` as one
-        // it does not know. Read here by a name this build does not know
-        // either - the arm 0.19.7 takes - it is the stand-in, it builds the
-        // person every unknown body builds, it survives the re-roll and the
-        // rewrite an older client puts it through, and written back under its
-        // own name it is the winged body it was. (The same was read with the
-        // published 0.19.7 itself: docs/winged-anatomy.md, "The wire".)
-        let params = crate::WingedParams {
-            family: crate::WingedFamily::Bat,
-            hybrid: Some(crate::WingedFamily::Glider),
-            blend: 0.4,
-            tail_length: -0.7,
-            ..Default::default()
-        };
-        let mut record = AvatarRecord::new("Fox", Archetype::Winged(params));
+    fn an_animal_s_record_is_an_older_build_s_honest_stand_in() {
+        // #420: a build from before the animals reads their `$type` as one it does
+        // not know. Read here by a name this build does not know either, it is the
+        // stand-in, it builds the person every unknown body builds, it survives the
+        // re-roll and the rewrite an older client puts it through, and written back
+        // under its own name it is the animal it was.
+        let mut record =
+            AvatarRecord::new("Fox", Archetype::Animal(crate::animal::named("fruit bat")));
         record.reroll(9);
         let written = serde_json::to_value(&record).expect("writes");
-        assert_eq!(written["archetype"]["$type"], crate::plan::WINGED_TYPE);
+        let own = written["archetype"]["$type"].clone();
         let mut renamed = written.clone();
-        renamed["archetype"]["$type"] = "network.symbios.avatar.defs#older".into();
+        renamed["archetype"]["$type"] = "network.symbios.avatar.defs#newer".into();
         let mut older: AvatarRecord =
             serde_json::from_value(renamed).expect("an older build reads it");
         assert!(!older.archetype.is_understood());
@@ -2637,11 +2640,7 @@ mod tests {
         older.sanitize();
         older.reroll(10);
         let mut back = serde_json::to_value(&older).expect("rewrites");
-        assert_eq!(
-            back["archetype"].as_object().map(|o| o.len()),
-            written["archetype"].as_object().map(|o| o.len())
-        );
-        back["archetype"]["$type"] = crate::plan::WINGED_TYPE.into();
+        back["archetype"]["$type"] = own;
         assert_eq!(back["archetype"], written["archetype"]);
         let read: AvatarRecord = serde_json::from_value(back).expect("this build reads it back");
         assert_eq!(read.archetype, record.archetype);
@@ -2979,10 +2978,7 @@ mod tests {
         // trunk's, so a beast keeps whatever it carried rather than drawing
         // ones nothing will build - and every other draw stays where it was,
         // because the streams are named.
-        let mut beast = AvatarRecord::new(
-            "Beast",
-            Archetype::Quadruped(crate::plan::QuadrupedParams::default()),
-        );
+        let mut beast = AvatarRecord::new("Beast", Archetype::Animal(crate::animal::named("wolf")));
         let untouched = beast.clone();
         beast.reroll(11);
         assert_eq!(beast.face, untouched.face, "a beast drew a face");
@@ -3041,7 +3037,7 @@ mod tests {
         // never draws (a beast's frame axis) aside.
         for archetype in [
             Archetype::default(),
-            Archetype::Quadruped(crate::plan::QuadrupedParams::default()),
+            Archetype::Animal(crate::animal::named("wolf")),
         ] {
             for seed in 0..60i64 {
                 let fresh = AvatarRecord::rolled("Fresh", archetype.clone(), seed);
@@ -3063,176 +3059,57 @@ mod tests {
         }
     }
 
-    /// A rolled beast with what generation 9's two coins draw taken off it, and its
-    /// stamp.
-    fn untouched_by_the_coins(seed: i64) -> AvatarRecord {
-        let mut record = AvatarRecord::rolled(
-            "Golden",
-            Archetype::Quadruped(crate::plan::QuadrupedParams::default()),
-            seed,
-        );
-        record.generator = 0;
-        let Archetype::Quadruped(params) = &mut record.archetype else {
-            panic!("archetype changed");
-        };
-        params.ornaments = crate::plan::Ornaments::default();
-        params.coat.colours = crate::plan::CoatColours::default();
-        record
-    }
-
-    /// A record's text with each number read to the nearest 50 thousandths, which a
-    /// last bit of libm cannot tip over an edge: `Rolls::shape` reads `ln` and `cos`,
-    /// and the fingerprint below has to hold on CI's glibc as well as on this one.
-    fn coarse(value: &serde_json::Value, out: &mut String) {
-        use serde_json::Value;
-        match value {
-            Value::Number(number) => {
-                let bucket = number.as_f64().map_or(0, |n| (n / 50.0).floor() as i64);
-                out.push_str(&bucket.to_string());
-            }
-            Value::Array(items) => items.iter().for_each(|item| coarse(item, out)),
-            Value::Object(map) => map.iter().for_each(|(key, item)| {
-                out.push_str(key);
-                coarse(item, out);
-            }),
-            other => out.push_str(&other.to_string()),
-        }
-        out.push(',');
-    }
-
     #[test]
-    fn the_coins_of_generation_9_move_nothing_else_on_any_seed() {
-        // The fingerprint is of generation 12's tree (#571), whose whole record
-        // gave generation 8's, taken before the coins: a coin that shares a
-        // stream, or a draw that touches anything else on the seeds it lands on,
-        // moves it. Read off what a beast is made of; the face, the hair and the
-        // clothes in its record are a person's and dress nothing.
-        let mut text = String::new();
-        for seed in 0..400 {
-            let mut record = serde_json::to_value(untouched_by_the_coins(seed)).expect("writes");
-            let parts = record.as_object_mut().expect("a record is a map");
-            parts.retain(|key, _| {
-                ["archetype", "composites", "skin", "eyes"].contains(&key.as_str())
-            });
-            if let Some(eyes) = parts.get_mut("eyes").and_then(|eyes| eyes.as_object_mut()) {
-                // A person's axis, which no beast draws.
-                eyes.remove("tilt");
-            }
-            coarse(&record, &mut text);
-        }
-        let mut hash = 0xcbf2_9ce4_8422_2325u64;
-        for byte in text.bytes() {
-            hash ^= u64::from(byte);
-            hash = hash.wrapping_mul(0x0000_0100_0000_01b3);
-        }
-        assert_eq!(hash, 0x6339_a877_941a_b667, "over {} bytes", text.len());
-    }
-
-    #[test]
-    fn a_roll_that_draws_nothing_says_nothing_of_either() {
-        let mut bare = 0;
-        for seed in 0..120 {
-            let record = AvatarRecord::rolled(
-                "Bare",
-                Archetype::Quadruped(crate::plan::QuadrupedParams::default()),
-                seed,
-            );
-            let Archetype::Quadruped(params) = &record.archetype else {
-                panic!("archetype changed");
-            };
-            if !params.ornaments.is_empty() || !params.coat.colours.is_empty() {
-                continue;
-            }
-            bare += 1;
-            let text = serde_json::to_string(&record).expect("writes");
-            for key in ["\"ornaments\"", "\"horn\"", "\"colours\""] {
-                assert!(!text.contains(key), "seed {seed} writes {key}: {text}");
-            }
-            assert_eq!(
-                record.share_code(),
-                {
-                    let mut stripped = untouched_by_the_coins(seed);
-                    stripped.generator = record.generator;
-                    stripped.share_code()
-                },
-                "seed {seed}"
-            );
-        }
-        assert!(bare > 80, "{bare} rolls of 120 drew nothing");
-    }
-
-    #[test]
-    fn a_person_rolls_neither_and_a_saved_beast_keeps_its_stamp_and_its_look() {
-        // What a person is drawn on is not touched: the streams are a beast's own.
-        let person = AvatarRecord::rolled("Person", Archetype::default(), 7);
-        let text = serde_json::to_string(&person).expect("writes");
-        assert!(
-            !text.contains("\"ornaments\"") && !text.contains("\"coat\":"),
-            "{text}"
-        );
-        // A stored beast rolled by generation 8 keeps its stamp when it is read as an
-        // animal of a species, and nothing draws anything for it until somebody asks
-        // for a re-roll.
-        let mut saved = AvatarRecord::rolled(
-            "Saved",
-            Archetype::Quadruped(crate::plan::QuadrupedParams::default()),
-            (0..)
-                .find(|&seed| !crate::plan::Ornaments::rolled(&Rolls::new(seed), 0.0).is_empty())
-                .expect("in reach"),
-        );
-        let Archetype::Quadruped(params) = &mut saved.archetype else {
-            panic!("archetype changed");
-        };
-        params.ornaments = crate::plan::Ornaments::default();
-        saved.generator = 8;
-        let text = serde_json::to_string(&saved).expect("writes");
-        let mut read: AvatarRecord = serde_json::from_str(&text).expect("reads");
+    fn a_saved_beast_keeps_its_stamp_and_gains_nothing_by_being_read() {
+        // One rolled by an earlier generation is an animal of a species now, and
+        // nothing draws anything for it until somebody asks for a re-roll.
+        let text = r#"{
+            "name": "Saved", "seed": "31", "generator": 8,
+            "archetype": { "$type": "network.symbios.avatar.defs#quadruped", "family": "horse" }
+        }"#;
+        let mut read: AvatarRecord = serde_json::from_str(text).expect("reads");
         read.sanitize();
         assert!(matches!(read.archetype, Archetype::Animal(_)));
         assert!(read.extras.is_empty());
-        assert_eq!((read.seed, read.generator), (saved.seed, 8));
+        assert_eq!((read.seed, read.generator), (31, 8));
     }
 
     #[test]
     fn a_seed_reproduces_the_same_animal() {
-        // `a_seed_reproduces_the_same_person`'s table for the other plan, from
-        // generation 8 (#366), the first in which a seed names a family: if
-        // this fails, every stored quadruped seed now names a different
-        // animal, and GENERATOR_VERSION has to move with it.
+        // `a_seed_reproduces_the_same_person`'s table for an animal, which a roll
+        // keeps among its kind: if this fails, every stored seed of one now names a
+        // different animal, and GENERATOR_VERSION has to move with it.
         assert_eq!(
             GENERATOR_VERSION, 13,
             "bump the table below with the version"
         );
-        let rolled = |seed: i64| {
-            let mut record = AvatarRecord::new(
-                "Golden",
-                Archetype::Quadruped(crate::plan::QuadrupedParams::default()),
-            );
+        let rolled = |name: &str, seed: i64| {
+            let mut record =
+                AvatarRecord::new("Golden", Archetype::Animal(crate::animal::named(name)));
             record.reroll(seed);
-            let Archetype::Quadruped(params) = record.archetype else {
+            let Archetype::Animal(params) = record.archetype else {
                 panic!("archetype changed");
             };
-            (
-                params.family.name(),
-                params.hybrid.map(crate::plan::Family::name),
-                (params.height * 1000.0).round() as i32,
-                (params.muzzle_length * 1000.0).round() as i32,
-            )
+            let size = (params.traits.size * 1000.0).round() as i32;
+            format!("{} in {}, {size}", params.species, params.dressed().name)
         };
-        // One of each family and a cross. Seed 2's muzzle is its wildcard
-        // (`Rolls::shape`): a cat with a dog's length of face, which the table
-        // keeps as the reminder that a family is a centre and not a fence.
-        assert_eq!(rolled(1), ("dog", None, 750, -69));
-        assert_eq!(rolled(2), ("cat", None, 368, 340));
-        assert_eq!(rolled(6), ("horse", None, 1410, 814));
-        assert_eq!(rolled(22), ("dog", Some("cat"), 809, 951));
+        let table = [
+            ("wolf", 1, "rhinoceros in brown rhinoceros, -72"),
+            ("wolf", 2, "hedgehog in brown hedgehog, 226"),
+            ("raven", 1, "penguin in king penguin, -72"),
+            ("raven", 6, "duck in mallard, -3"),
+            ("sugar glider", 3, "sugar glider in honey glider, 81"),
+        ];
+        assert_eq!(
+            table.map(|(name, seed, _)| rolled(name, seed)),
+            table.map(|(_, _, golden)| golden)
+        );
     }
 
     #[test]
-    fn quadruped_records_work_the_same_way() {
-        use crate::plan::QuadrupedParams;
+    fn an_animal_s_record_works_the_same_way() {
         let mut record =
-            AvatarRecord::new("Hound", Archetype::Quadruped(QuadrupedParams::default()));
+            AvatarRecord::new("Hound", Archetype::Animal(crate::animal::named("wolf")));
         record.reroll(21);
         assert!(record.fits_budget());
         let back = AvatarRecord::from_share_code("Copy", &record.share_code()).expect("decodes");

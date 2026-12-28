@@ -15,7 +15,8 @@
 
 use thiserror::Error;
 
-use crate::plan::{Archetype, Composites, PlanDecodeError};
+use super::old::Old;
+use crate::plan::{ANIMAL_TAG, Archetype, Composites, PlanDecodeError};
 use crate::texture::SkinParams;
 
 /// Format version, bumped when the byte layout changes.
@@ -149,20 +150,8 @@ pub const SHARE_CODE_VERSION: u8 = 16;
 /// shown.
 const ANIMALS_VERSION: u8 = 15;
 
-/// The version a winged code that carries its surfaces is written at.
-const SURFACES_VERSION: u8 = 14;
-
-/// The last version whose winged code carries no surfaces (#423).
-const PRE_SURFACES_VERSION: u8 = 13;
-
-/// The version every code that carries no mane stiffness is written at.
-const PRE_STIFFNESS_VERSION: u8 = 10;
-
-/// The version every code that carries no picked colours is written at, at most.
-const PRE_COLOURS_VERSION: u8 = 11;
-
-/// The last version whose winged payload carries no head (#422).
-const PRE_BEAKS_VERSION: u8 = 12;
+/// The version a person's code is written at.
+const PEOPLES_VERSION: u8 = 10;
 
 /// The oldest format whose codes still decode.
 const OLDEST_VERSION: u8 = 3;
@@ -273,68 +262,27 @@ pub fn encode(archetype: &Archetype, composites: &Composites, skin: &SkinParams)
         payload.push(checksum(&payload));
         return group(&base32_encode(&payload));
     }
-    // Only a beast whose colours or ornaments a reader of version 11 would lose,
-    // and after that, whose stiffness a reader of version 10 would get wrong. The
-    // layout of version 12 carries the stiffness whatever it is.
-    let colours = match archetype {
-        Archetype::Quadruped(params)
-            if !params.coat.colours.is_empty() || params.ornaments.needs_bytes() =>
-        {
-            Some((params.coat.colours, params.ornaments))
-        }
-        _ => None,
-    };
-    let stiffness = match archetype {
-        Archetype::Quadruped(params)
-            if colours.is_some() || params.fur.stiffness_needs_a_byte() =>
-        {
-            Some(params.fur.stiffness_byte())
-        }
-        _ => None,
-    };
-    // And only a winged body whose surfaces are not its family's own (#423),
-    // and after that, whose head is not an owl's (#422). The layout of version
-    // 14 carries the head whatever it is.
-    let surfaces = match archetype {
-        Archetype::Winged(params) if params.surfaces_need_bytes() => Some(params),
-        _ => None,
-    };
-    let head = match archetype {
-        Archetype::Winged(params) if surfaces.is_some() || params.head_needs_bytes() => {
-            Some(params)
-        }
-        _ => None,
-    };
-    let version = match (&colours, stiffness, head, surfaces) {
-        (_, _, _, Some(_)) => SURFACES_VERSION,
-        (_, _, Some(_), None) => PRE_SURFACES_VERSION,
-        (Some(_), _, None, None) => PRE_BEAKS_VERSION,
-        (None, Some(_), None, None) => PRE_COLOURS_VERSION,
-        (None, None, None, None) => PRE_STIFFNESS_VERSION,
-    };
-    let mut payload = vec![version];
+    // A person's, whose layout has not moved since version 10.
+    let mut payload = vec![PEOPLES_VERSION];
     archetype.encode(&mut payload);
     composites.encode(&mut payload);
     put_unit(&mut payload, skin.melanin);
     put_signed(&mut payload, skin.undertone);
     put_unit(&mut payload, skin.blush);
     put_unit(&mut payload, skin.freckles);
-    payload.extend(stiffness);
-    if let Some((colours, ornaments)) = colours {
-        colours.encode(&mut payload);
-        ornaments.encode(&mut payload);
-    }
-    if let Some(params) = head {
-        params.put_head(&mut payload);
-    }
-    if let Some(params) = surfaces {
-        params.put_surfaces(&mut payload);
-    }
     payload.push(checksum(&payload));
     group(&base32_encode(&payload))
 }
 
-/// Parses a share code back into an archetype.
+/// What a share code describes.
+pub(super) enum Look {
+    /// A body of this build.
+    Own(Archetype),
+    /// One of the plans animals had before their species.
+    Old(Old),
+}
+
+/// Parses a share code.
 ///
 /// Whitespace and hyphens are ignored and letters are case-insensitive.
 ///
@@ -342,7 +290,7 @@ pub fn encode(archetype: &Archetype, composites: &Composites, skin: &SkinParams)
 ///
 /// Returns [`ShareCodeError`] if the code contains an unknown character, is
 /// truncated, fails its checksum, or was written by a newer format.
-pub fn decode(code: &str) -> Result<(Archetype, Composites, SkinParams), ShareCodeError> {
+pub(super) fn decode(code: &str) -> Result<(Look, Composites, SkinParams), ShareCodeError> {
     let bytes = base32_decode(code)?;
     // Version, archetype tag, at least one axis, checksum.
     if bytes.len() < 4 {
@@ -367,30 +315,34 @@ pub fn decode(code: &str) -> Result<(Archetype, Composites, SkinParams), ShareCo
     // they arrived in: version 3's narrow spans, versions 4 and 5's envelope
     // spans with the retired slots still on the wire, versions 6 and 7's
     // payload ending at `extremitySize`, version 8's ending at `chestLift`,
-    // version 9's with the whole chest on it, and today's with the quadruped's
-    // families.
-    let mut archetype = if version <= NARROW_SPAN_VERSION {
-        Archetype::decode_legacy(&mut payload)?
-    } else if version <= RESERVED_SLOTS_VERSION {
-        Archetype::decode_reserved(&mut payload)?
-    } else if version <= PRE_CHEST_VERSION {
-        Archetype::decode_pre_chest(&mut payload)?
-    } else if version <= PRE_DISTRIBUTION_VERSION {
-        Archetype::decode_pre_distribution(&mut payload)?
-    } else if version <= PRE_FAMILIES_VERSION {
-        Archetype::decode_pre_families(&mut payload)?
+    // version 9's with the whole chest on it, and today's. What the animals'
+    // older plans wrote, `old` reads.
+    let mut look = if let Some(old) = Old::decode(version, &mut payload)? {
+        Look::Old(old)
     } else {
-        Archetype::decode(&mut payload)?
+        Look::Own(if version <= NARROW_SPAN_VERSION {
+            Archetype::decode_legacy(&mut payload)?
+        } else if version <= RESERVED_SLOTS_VERSION {
+            Archetype::decode_reserved(&mut payload)?
+        } else if version <= PRE_CHEST_VERSION {
+            Archetype::decode_pre_chest(&mut payload)?
+        } else if version <= PRE_DISTRIBUTION_VERSION {
+            Archetype::decode_pre_distribution(&mut payload)?
+        } else if version <= PRE_FAMILIES_VERSION {
+            Archetype::decode_pre_families(&mut payload)?
+        } else {
+            Archetype::decode(&mut payload)?
+        })
     };
-    if version < ANIMALS_VERSION && matches!(archetype, Archetype::Animal(_)) {
-        return Err(PlanDecodeError::UnknownArchetype(archetype.tag()).into());
-    }
-    if let Archetype::Animal(params) = &mut archetype {
+    if let Look::Own(Archetype::Animal(params)) = &mut look {
+        if version < ANIMALS_VERSION {
+            return Err(PlanDecodeError::UnknownArchetype(ANIMAL_TAG).into());
+        }
         if version > ANIMALS_VERSION {
             params.take_marks(&mut payload)?;
         }
         return if payload.is_empty() {
-            Ok((archetype, Composites::default(), SkinParams::default()))
+            Ok((look, Composites::default(), SkinParams::default()))
         } else {
             Err(ShareCodeError::Trailing(payload.len()))
         };
@@ -416,32 +368,15 @@ pub fn decode(code: &str) -> Result<(Archetype, Composites, SkinParams), ShareCo
         take_unit(&mut payload)?;
     }
     skin.sanitize();
-    // Only a beast's: nothing writes a person at 11, and a person's byte too many
-    // is the layout disagreement `Trailing` says it is.
-    if version > PRE_STIFFNESS_VERSION
-        && let Archetype::Quadruped(params) = &mut archetype
-    {
-        params.fur.take_stiffness(&mut payload)?;
-        if version > PRE_COLOURS_VERSION {
-            params.coat.colours = crate::plan::CoatColours::decode(&mut payload)?;
-            params.ornaments.decode_over(&mut payload)?;
-        }
-    }
-    // A winged body's head (#422), appended after everything else at 13: no
-    // older reader takes a code at 13, and no winged code below it has one.
-    if version > PRE_BEAKS_VERSION
-        && let Archetype::Winged(params) = &mut archetype
-    {
-        params.take_head(&mut payload)?;
-        // Its surfaces (#423), after the head at 14, for the head's reason.
-        if version > PRE_SURFACES_VERSION {
-            params.take_surfaces(&mut payload)?;
-        }
+    // Only an old body's: a person's byte too many is the layout disagreement
+    // `Trailing` says it is.
+    if let Look::Old(old) = &mut look {
+        old.decode_rest(version, &mut payload)?;
     }
     if !payload.is_empty() {
         return Err(ShareCodeError::Trailing(payload.len()));
     }
-    Ok((archetype, composites, skin))
+    Ok((look, composites, skin))
 }
 
 /// Position-weighted sum, enough to catch a mistyped or transposed character.
@@ -524,14 +459,17 @@ fn digit(ch: char) -> Result<u8, ShareCodeError> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::plan::{Family, HumanoidParams, QuadrupedParams};
+    use crate::plan::HumanoidParams;
+    use crate::record::old::Family;
     use crate::texture::SkinParams;
 
     /// The default person's code, as the tree before version 11 wrote it.
     const PERSON_V10: &str = "180XC-1M0G2-08104-0G208-1040G-20810-2N55C-R0WR0-XM";
 
-    /// The default beast's code, as the tree before version 11 wrote it.
-    const BEAST_V10: &str = "18148-0M0G2-08100-0ZW08-1040G-20810-40G00-81040-00080-00200-08000-00000-0000G-205AA-ASG1S-G1Y8";
+    /// Why a code is not read.
+    fn refusal(code: &str) -> ShareCodeError {
+        decode(code).err().expect("it is refused")
+    }
 
     #[test]
     fn a_look_round_trips() {
@@ -541,368 +479,12 @@ mod tests {
             ..Default::default()
         });
         let code = encode(&original, &Composites::default(), &SkinParams::default());
-        let (Archetype::Humanoid(back), _, _) = decode(&code).expect("decodes") else {
+        let (Look::Own(Archetype::Humanoid(back)), _, _) = decode(&code).expect("decodes") else {
             panic!("archetype changed");
         };
 
         assert!((back.height - 1.83).abs() < 0.002);
         assert!((back.shoulder_width + 0.25).abs() < 0.01);
-    }
-
-    #[test]
-    fn a_winged_body_round_trips_and_is_written_at_version_ten() {
-        // #420: tag 3, at the oldest version anything still writes, so the
-        // only change a reader sees is the tag; a 0.19.7 reader refuses it as
-        // an unknown tag, and so does this build at any version before 10.
-        let original = Archetype::Winged(crate::WingedParams {
-            size: 0.82,
-            wing_length: 0.6,
-            appeal: 1.2,
-            family: crate::WingedFamily::Bat,
-            hybrid: Some(crate::WingedFamily::Bird),
-            blend: 0.3,
-            ..Default::default()
-        });
-        let code = encode(&original, &Composites::default(), &SkinParams::default());
-        let bytes = base32_decode(&code).expect("decodes");
-        assert_eq!(bytes[0], PRE_STIFFNESS_VERSION);
-        assert_eq!(bytes[1], 3);
-        let (Archetype::Winged(back), _, _) = decode(&code).expect("decodes") else {
-            panic!("archetype changed");
-        };
-        assert_eq!(back.family, crate::WingedFamily::Bat);
-        assert_eq!(back.hybrid, Some(crate::WingedFamily::Bird));
-        assert!((back.size - 0.82).abs() < 0.001);
-        for version in [3u8, 5, 7, 8, 9] {
-            let mut old = bytes.clone();
-            old[0] = version;
-            let last = old.len() - 1;
-            old[last] = checksum(&old[..last]);
-            assert_eq!(
-                decode(&base32_encode(&old)).map(|_| ()),
-                Err(ShareCodeError::Payload(PlanDecodeError::UnknownArchetype(
-                    3
-                ))),
-                "version {version}"
-            );
-        }
-    }
-
-    #[test]
-    fn a_winged_head_rides_at_thirteen_and_an_owl_s_does_not() {
-        // #422: the head's three spans after the complexion, written only when
-        // the head is not an owl's, so the code above stays a 0.20 one.
-        let asked = crate::WingedParams {
-            beak_length: 1.0,
-            beak_hook: -0.9,
-            facial_disc: -1.0,
-            ..Default::default()
-        };
-        let code = encode(
-            &Archetype::Winged(asked),
-            &Composites::default(),
-            &SkinParams::default(),
-        );
-        let bytes = base32_decode(&code).expect("decodes");
-        assert_eq!(bytes[0], PRE_SURFACES_VERSION);
-        let (Archetype::Winged(back), _, _) = decode(&code).expect("decodes") else {
-            panic!("archetype changed");
-        };
-        assert!((back.beak_length - 1.0).abs() < 0.03, "{back:?}");
-        assert!((back.beak_hook + 0.9).abs() < 0.03, "{back:?}");
-        assert!((back.facial_disc + 1.0).abs() < 0.03, "{back:?}");
-        // Cut off before the head, it is short of what 13 promises.
-        let mut short = bytes[..bytes.len() - 4].to_vec();
-        short.push(checksum(&short));
-        assert!(decode(&base32_encode(&short)).is_err());
-    }
-
-    #[test]
-    fn an_owl_s_head_is_chosen_on_its_bytes() {
-        // #429: a head whose three bytes are the owl's writes 10, the owl's
-        // code, and reads back as the owl's head exactly. Chosen on the
-        // floats, `beakLength` 0.004 wrote a 13 and read back as 0.012 on
-        // every axis, the two it had left at nought included.
-        let code = |head: [f32; 3]| {
-            let mut params = crate::WingedParams::default();
-            [params.beak_length, params.beak_hook, params.facial_disc] = head;
-            encode(
-                &Archetype::Winged(params),
-                &Composites::default(),
-                &SkinParams::default(),
-            )
-        };
-        let owl = code([0.0; 3]);
-        for near in [[0.004, 0.0, 0.0], [0.0, 0.02, 0.0], [0.011, 0.023, 0.001]] {
-            assert_eq!(code(near), owl, "{near:?} is the owl's in bytes");
-            let (Archetype::Winged(back), _, _) = decode(&code(near)).expect("decodes") else {
-                panic!("archetype changed");
-            };
-            assert_eq!(
-                [back.beak_length, back.beak_hook, back.facial_disc],
-                [0.0; 3],
-                "{near:?}"
-            );
-        }
-        // A step off the owl's byte is a head, and rides at 13.
-        let bytes = base32_decode(&code([-0.001, 0.0, 0.0])).expect("decodes");
-        assert_eq!(bytes[0], PRE_SURFACES_VERSION);
-        // Every head read back from a code writes that code again.
-        let steps = [
-            -3.0, -1.3, -0.5, -0.03, -0.001, 0.0, 0.004, 0.012, 0.03, 0.7, 1.9, 3.0,
-        ];
-        for length in steps {
-            for hook in steps {
-                for disc in [-3.0, -1.0, 0.0, 0.012, 1.5] {
-                    let first = code([length, hook, disc]);
-                    let (archetype, composites, skin) = decode(&first).expect("decodes");
-                    assert_eq!(
-                        encode(&archetype, &composites, &skin),
-                        first,
-                        "{:?}",
-                        [length, hook, disc]
-                    );
-                }
-            }
-        }
-        // And a 13 an older build wrote for a head the owl's in bytes reads
-        // as that byte's head, a hair off the owl's, and writes the owl's 10.
-        let mut old = base32_decode(&owl).expect("decodes");
-        old.pop();
-        old[0] = PRE_SURFACES_VERSION;
-        old.extend([128, 128, 128]);
-        old.push(checksum(&old));
-        let (archetype, composites, skin) = decode(&base32_encode(&old)).expect("decodes");
-        let Archetype::Winged(read) = &archetype else {
-            panic!("archetype changed");
-        };
-        assert!((read.beak_length - 0.012).abs() < 0.001, "{read:?}");
-        assert_eq!(encode(&archetype, &composites, &skin), owl);
-    }
-
-    #[test]
-    fn an_owl_s_plumage_is_chosen_on_its_bytes() {
-        // #438: a plumage whose bytes are the default owl's writes the owl's
-        // code, 10, and reads back as the owl's plumage exactly. Chosen on
-        // the floats, `head[0]` 0.441 against the owl's 0.44 wrote a 14
-        // carrying the owl's own bytes, which a 0.21 reader refuses.
-        use crate::Plumage;
-        let code = |plumage: Plumage| {
-            encode(
-                &Archetype::Winged(crate::WingedParams {
-                    plumage,
-                    ..Default::default()
-                }),
-                &Composites::default(),
-                &SkinParams::default(),
-            )
-        };
-        let owl = code(Plumage::OWL);
-        assert_eq!(version_of(&owl), PRE_STIFFNESS_VERSION);
-        // Half a byte is 0.00196: each of these rounds to the owl's byte,
-        // above it and below it.
-        let near = [
-            Plumage {
-                head: [0.441, 0.33, 0.22],
-                ..Plumage::OWL
-            },
-            Plumage {
-                head: [0.439, 0.33, 0.22],
-                ..Plumage::OWL
-            },
-            Plumage {
-                ruff: [0.28, 0.20, 0.131],
-                gloss: 0.001,
-                ..Plumage::OWL
-            },
-        ];
-        for plumage in near {
-            assert_eq!(code(plumage), owl, "{plumage:?} is the owl's in bytes");
-            let (Archetype::Winged(back), _, _) = decode(&code(plumage)).expect("decodes") else {
-                panic!("archetype changed");
-            };
-            assert_eq!(back.plumage, Plumage::OWL, "{plumage:?}");
-        }
-        // A byte off the owl's, either way, is a plumage and rides at 14, and
-        // so do another pattern, a gloss and a marks seed of its own.
-        let off = [
-            Plumage {
-                head: [0.443, 0.33, 0.22],
-                ..Plumage::OWL
-            },
-            Plumage {
-                head: [0.437, 0.33, 0.22],
-                ..Plumage::OWL
-            },
-            Plumage {
-                pattern: crate::PlumagePattern::Plain,
-                ..Plumage::OWL
-            },
-            Plumage {
-                gloss: 0.003,
-                ..Plumage::OWL
-            },
-            Plumage {
-                marks: 1,
-                ..Plumage::OWL
-            },
-        ];
-        for plumage in off {
-            assert_eq!(version_of(&code(plumage)), SURFACES_VERSION, "{plumage:?}");
-        }
-        // Every plumage read back from a code writes that code again.
-        let steps = [
-            0.0, 0.001, 0.2, 0.437, 0.439, 0.44, 0.441, 0.443, 0.7, 0.999, 1.0,
-        ];
-        for red in steps {
-            for gloss in [0.0, 0.001, 0.003, 0.5, 1.0] {
-                for marks in [0, 1, u16::MAX] {
-                    let first = code(Plumage {
-                        head: [red, 0.33, 0.22],
-                        gloss,
-                        marks,
-                        ..Plumage::OWL
-                    });
-                    let (archetype, composites, skin) = decode(&first).expect("decodes");
-                    assert_eq!(
-                        encode(&archetype, &composites, &skin),
-                        first,
-                        "{:?}",
-                        (red, gloss, marks)
-                    );
-                }
-            }
-        }
-        // And a 14 an older build wrote for a plumage the owl's in bytes
-        // reads as those bytes' plumage, a hair off the owl's, and writes the
-        // owl's 10.
-        let mut old = base32_decode(&owl).expect("decodes");
-        old.pop();
-        old[0] = SURFACES_VERSION;
-        crate::WingedParams::default().put_head(&mut old);
-        old.push(1);
-        Plumage::OWL.encode(&mut old);
-        old.push(checksum(&old));
-        let (archetype, composites, skin) = decode(&base32_encode(&old)).expect("decodes");
-        let Archetype::Winged(read) = &archetype else {
-            panic!("archetype changed");
-        };
-        assert_ne!(read.plumage, Plumage::OWL, "a byte's grid is not the owl's");
-        assert!((read.plumage.head[0] - 0.44).abs() < 0.002, "{read:?}");
-        assert_eq!(encode(&archetype, &composites, &skin), owl);
-        // A stored coat still rides, with no plumage beside it.
-        let coated = crate::WingedParams {
-            family: crate::WingedFamily::Bat,
-            coat: Some(crate::WingedFamily::Bat.default_coat()),
-            plumage: near[0],
-            ..Default::default()
-        };
-        let coated = encode(
-            &Archetype::Winged(coated),
-            &Composites::default(),
-            &SkinParams::default(),
-        );
-        assert_eq!(version_of(&coated), SURFACES_VERSION);
-        let (Archetype::Winged(back), _, _) = decode(&coated).expect("decodes") else {
-            panic!("archetype changed");
-        };
-        assert_eq!(back.plumage, Plumage::OWL);
-        assert!(back.coat.is_some());
-    }
-
-    #[test]
-    fn quadrupeds_round_trip_too() {
-        let original = Archetype::Quadruped(QuadrupedParams {
-            height: 0.9,
-            tail_length: 1.0,
-            leg_length: -0.5,
-            ..Default::default()
-        });
-        let code = encode(&original, &Composites::default(), &SkinParams::default());
-        let (Archetype::Quadruped(back), _, _) = decode(&code).expect("decodes") else {
-            panic!("archetype changed");
-        };
-        assert!((back.height - 0.9).abs() < 0.002);
-        assert!((back.tail_length - 1.0).abs() < 0.01);
-        assert!((back.leg_length + 0.5).abs() < 0.01);
-    }
-
-    #[test]
-    fn a_quadruped_s_family_and_cross_survive_a_code() {
-        let original = QuadrupedParams {
-            family: Family::Horse,
-            hybrid: Some(Family::Cat),
-            blend: 0.4,
-            muzzle_length: 0.8,
-            stance: 1.0,
-            neck_carriage: 0.5,
-            tail_carriage: -0.9,
-            chest_depth: 0.5,
-            muzzle_breadth: -0.6,
-            stop: 0.7,
-            eye_set: 0.9,
-            pupil: crate::plan::Pupil::Slit,
-            ear_size: 0.4,
-            ear_point: -0.3,
-            ear_carriage: -0.8,
-            nose: crate::plan::Nose::Soft,
-            feet: crate::plan::Feet::Hooves,
-            whiskers: 0.7,
-            ornaments: crate::plan::Ornaments {
-                horn: Some(crate::plan::Ornament::UNICORN),
-                ..Default::default()
-            },
-            ..Default::default()
-        };
-        let code = encode(
-            &Archetype::Quadruped(original),
-            &Composites::default(),
-            &SkinParams::default(),
-        );
-        let (Archetype::Quadruped(back), _, _) = decode(&code).expect("decodes") else {
-            panic!("archetype changed");
-        };
-        assert_eq!(back.family, Family::Horse);
-        assert_eq!(back.hybrid, Some(Family::Cat));
-        assert_eq!(
-            back.pupil,
-            crate::plan::Pupil::Slit,
-            "a part is a byte, kept whole"
-        );
-        assert_eq!(back.nose, crate::plan::Nose::Soft);
-        assert_eq!(back.feet, crate::plan::Feet::Hooves);
-        assert_eq!(back.ornaments.horn, Some(crate::plan::Ornament::UNICORN));
-        // A byte over each span: a signed axis's step is 6/255.
-        for (name, was, now) in [
-            ("blend", original.blend, back.blend),
-            ("muzzle", original.muzzle_length, back.muzzle_length),
-            ("stance", original.stance, back.stance),
-            ("neck", original.neck_carriage, back.neck_carriage),
-            ("tail", original.tail_carriage, back.tail_carriage),
-            ("chest", original.chest_depth, back.chest_depth),
-            ("breadth", original.muzzle_breadth, back.muzzle_breadth),
-            ("stop", original.stop, back.stop),
-            ("eye set", original.eye_set, back.eye_set),
-            ("ear size", original.ear_size, back.ear_size),
-            ("ear point", original.ear_point, back.ear_point),
-            ("ear carriage", original.ear_carriage, back.ear_carriage),
-            ("whiskers", original.whiskers, back.whiskers),
-        ] {
-            assert!((was - now).abs() < 0.013, "{name}: {was} came back {now}");
-        }
-        // And a body that is no cross says so.
-        let code = encode(
-            &Archetype::Quadruped(QuadrupedParams::default()),
-            &Composites::default(),
-            &SkinParams::default(),
-        );
-        let (Archetype::Quadruped(back), _, _) = decode(&code).expect("decodes") else {
-            panic!("archetype changed");
-        };
-        assert_eq!(
-            (back.family, back.hybrid, back.blend),
-            (Family::Dog, None, 0.0)
-        );
     }
 
     #[test]
@@ -929,7 +511,7 @@ mod tests {
         payload.push(checksum(&payload));
         let code = group(&base32_encode(&payload));
 
-        let (Archetype::Quadruped(back), _, skin) = decode(&code).expect("a v9 code decodes")
+        let (Look::Old(Old::Beast(back)), _, skin) = decode(&code).expect("a v9 code decodes")
         else {
             panic!("archetype changed");
         };
@@ -939,7 +521,10 @@ mod tests {
             (back.family, back.hybrid, back.blend),
             (Family::Dog, None, 0.0)
         );
-        assert_eq!(back.stance, 0.0, "an axis the code predates is its neutral");
+        assert_eq!(
+            back.muzzle_length, 0.0,
+            "an axis the code predates is its neutral"
+        );
         assert!((skin.freckles - 0.20).abs() < 0.01);
     }
 
@@ -949,7 +534,7 @@ mod tests {
     }
 
     #[test]
-    fn a_person_and_a_default_beast_stay_at_version_10_byte_for_byte() {
+    fn a_person_stays_at_version_10_byte_for_byte() {
         // Literal, minted by the tree before version 11 existed: a client that
         // knows only 10 reads these, and they must not move.
         let person = encode(
@@ -959,254 +544,30 @@ mod tests {
         );
         assert_eq!(person, PERSON_V10);
         assert_eq!(version_of(&person), 10);
-        let beast = Archetype::Quadruped(QuadrupedParams::default());
-        let code = encode(&beast, &Composites::default(), &SkinParams::default());
-        assert_eq!(code, BEAST_V10);
-        assert_eq!(version_of(&code), 10);
-        // A stiffness that lands on the default's byte says nothing either.
-        let mut near = QuadrupedParams::default();
-        near.fur.mane_stiffness = crate::plan::Fur::DEFAULT_MANE_STIFFNESS + 0.001;
-        let code = encode(
-            &Archetype::Quadruped(near),
-            &Composites::default(),
-            &SkinParams::default(),
-        );
-        assert_eq!(version_of(&code), 10);
     }
 
     #[test]
-    fn a_version_10_beast_reads_as_the_default_stiffness() {
-        let (Archetype::Quadruped(back), _, _) = decode(BEAST_V10).expect("a v10 code decodes")
-        else {
-            panic!("archetype changed");
-        };
-        assert_eq!(
-            back.fur.mane_stiffness,
-            crate::plan::Fur::DEFAULT_MANE_STIFFNESS
-        );
-    }
-
-    #[test]
-    fn a_stiff_mane_survives_a_code_at_version_11() {
-        for stiffness in [0.0, 0.25, 0.8, 1.0] {
-            let mut params = QuadrupedParams::default();
-            params.fur.mane = 0.8;
-            params.fur.mane_stiffness = stiffness;
-            let skin = SkinParams {
-                freckles: 0.2,
-                ..SkinParams::default()
-            };
-            let code = encode(&Archetype::Quadruped(params), &Composites::default(), &skin);
-            assert_eq!(version_of(&code), 11);
-            let (Archetype::Quadruped(back), _, back_skin) = decode(&code).expect("decodes") else {
-                panic!("archetype changed");
-            };
-            assert!(
-                (back.fur.mane_stiffness - stiffness).abs() <= 0.5 / 255.0 + 0.0005,
-                "{stiffness} came back {}",
-                back.fur.mane_stiffness
-            );
-            assert!((back.fur.mane - 0.8).abs() < 0.013);
-            assert!(
-                (back_skin.freckles - 0.2).abs() < 0.01,
-                "the complexion was read off the stiffness's byte"
-            );
+    fn an_older_body_s_code_cut_short_is_an_error_not_a_panic() {
+        // Every code an older engine wrote, ended after each of its bytes and
+        // summed anew: the sum is right, so it is the body's own reader that
+        // runs out. A coat, a set of horns or a plumage half read says so.
+        let mut cuts = 0;
+        for line in include_str!("../../tests/golden/older_bodies.jsonl").lines() {
+            let own: serde_json::Value = serde_json::from_str(line).expect("a line is JSON");
+            let code = own["code"].as_str().expect("a code");
+            let bytes = base32_decode(code).expect("a code");
+            assert!(matches!(decode(code), Ok((Look::Old(_), ..))));
+            // The one place it may stop is before a beast's ornaments, which the
+            // first writers of version 12 had none of.
+            let read = (1..bytes.len() - 1).filter(|&end| {
+                let mut short = bytes[..end].to_vec();
+                short.push(checksum(&short));
+                cuts += 1;
+                decode(&group(&base32_encode(&short))).is_ok()
+            });
+            assert!(read.count() <= 1, "{code} may stop in two places");
         }
-    }
-
-    /// A beast with `dark` and `tail` picked, at `stiffness`.
-    fn coloured(stiffness: f32) -> QuadrupedParams {
-        let mut params = QuadrupedParams::default();
-        params.fur.mane_stiffness = stiffness;
-        params.coat.colours.dark = Some([0.2, 0.4, 0.6]);
-        params.coat.colours.tail = Some([1.0, 0.0, 0.0]);
-        params.coat.sanitize();
-        params.fur.sanitize();
-        params
-    }
-
-    #[test]
-    fn picked_colours_survive_a_code_at_version_12() {
-        let default_stiffness = crate::plan::Fur::DEFAULT_MANE_STIFFNESS;
-        for stiffness in [default_stiffness, 0.8] {
-            let params = coloured(stiffness);
-            let skin = SkinParams {
-                melanin: 0.25,
-                ..SkinParams::default()
-            };
-            let code = encode(&Archetype::Quadruped(params), &Composites::default(), &skin);
-            assert_eq!(version_of(&code), 12);
-            let (Archetype::Quadruped(back), _, read_skin) = decode(&code).expect("decodes") else {
-                panic!("a quadruped");
-            };
-            assert!((read_skin.melanin - 0.25).abs() < 0.01);
-            assert!((back.fur.mane_stiffness - stiffness).abs() <= 0.5 / 255.0 + 0.0005);
-            assert!(back.coat.colours.light.is_none());
-            for (read, wrote) in [
-                (back.coat.colours.dark, params.coat.colours.dark),
-                (back.coat.colours.tail, params.coat.colours.tail),
-            ] {
-                let (read, wrote) = (read.expect("came back"), wrote.expect("written"));
-                for (read, wrote) in read.iter().zip(wrote) {
-                    assert!((read - wrote).abs() < 0.003, "{wrote} came back {read}");
-                }
-            }
-            // A code read and written again is the same code.
-            let again = encode(
-                &Archetype::Quadruped(back),
-                &Composites::default(),
-                &read_skin,
-            );
-            assert_eq!(again, code);
-        }
-    }
-
-    #[test]
-    fn codes_up_to_11_read_as_picking_nothing_and_go_on_being_written() {
-        // Literals: `BEAST_V10` is above, and this one was minted by the tree
-        // before version 12 existed, at a mane stiffness of 0.8.
-        const BEAST_V11: &str = "1C148-0M0G2-08100-0ZW08-1040G-20810-40G00-81040-00080-00200-08000-00000-0000G-205AA-ASG1S-G1K06";
-        for (code, version) in [(BEAST_V10, 10), (BEAST_V11, 11)] {
-            assert_eq!(version_of(code), version);
-            let (Archetype::Quadruped(back), composites, skin) = decode(code).expect("decodes")
-            else {
-                panic!("a quadruped");
-            };
-            assert!(back.coat.colours.is_empty());
-            let again = encode(&Archetype::Quadruped(back), &composites, &skin);
-            assert_eq!(
-                again, code,
-                "written back the same bytes at the same version"
-            );
-        }
-        // A person never reads a colour off the end of a code.
-        let (person, composites, skin) = decode(PERSON_V10).expect("decodes");
-        assert_eq!(encode(&person, &composites, &skin), PERSON_V10);
-    }
-
-    #[test]
-    fn a_unicorn_goes_on_writing_what_it_wrote() {
-        // Literals, minted by the tree before ornaments existed: `horn` was a byte.
-        const DOG: &str = "18148-0M0G2-08100-0ZW08-1040G-20810-40G00-81040-00080-08200-08000-00000-0000G-205AA-ASG1S-G05G";
-        const HORSE: &str = "181AM-1ANG2-J7PTG-2ZW09-ZAMQA-TQR0X-V7MR1-7F8X8-04160-08200-08000-00000-0000G-205AA-ASG1S-G0H8";
-        for code in [DOG, HORSE] {
-            assert_eq!(version_of(code), 10);
-            let (Archetype::Quadruped(back), composites, skin) = decode(code).expect("decodes")
-            else {
-                panic!("a quadruped");
-            };
-            assert_eq!(back.ornaments.horn, Some(crate::plan::Ornament::UNICORN));
-            let again = encode(&Archetype::Quadruped(back), &composites, &skin);
-            assert_eq!(again, code, "the same bytes at the same version");
-        }
-    }
-
-    /// A beast wearing every kind, none of them what the `horn` byte can say.
-    fn ornate() -> QuadrupedParams {
-        let mut params = QuadrupedParams::default();
-        for kind in crate::plan::OrnamentKind::ALL {
-            params.ornaments.wear(kind, true);
-        }
-        params.ornaments.horn.as_mut().expect("worn").curve = 0.25;
-        params.ornaments.tusks.as_mut().expect("worn").base = [0.1, 0.2, 0.3];
-        let antlers = params.ornaments.antlers.as_mut().expect("worn");
-        antlers.points = 7;
-        antlers.fork = 0.8;
-        params
-    }
-
-    #[test]
-    fn ornaments_survive_a_code_at_version_12_after_the_colours() {
-        let mut params = ornate();
-        params.coat.colours.tail = Some([1.0, 0.0, 0.0]);
-        let skin = SkinParams::default();
-        let code = encode(&Archetype::Quadruped(params), &Composites::default(), &skin);
-        assert_eq!(version_of(&code), 12);
-        let (Archetype::Quadruped(back), composites, skin) = decode(&code).expect("decodes") else {
-            panic!("a quadruped");
-        };
-        assert_eq!(back.coat.colours.tail.map(|tail| tail[0]), Some(1.0));
-        let tusks = back.ornaments.tusks.expect("came back");
-        assert!((tusks.base[1] - 0.2).abs() < 0.003);
-        let antlers = back.ornaments.antlers.expect("came back");
-        assert_eq!(antlers.points, 7);
-        assert!((antlers.fork - 0.8).abs() < 0.003);
-        assert!((back.ornaments.horn.expect("came back").curve - 0.25).abs() < 0.007);
-        assert_eq!(
-            encode(&Archetype::Quadruped(back), &composites, &skin),
-            code
-        );
-        // With no colours picked, the mask of none goes before it.
-        let code = encode(
-            &Archetype::Quadruped(ornate()),
-            &Composites::default(),
-            &SkinParams::default(),
-        );
-        assert_eq!(version_of(&code), 12);
-        let (Archetype::Quadruped(back), _, _) = decode(&code).expect("decodes") else {
-            panic!("a quadruped");
-        };
-        assert!(back.coat.colours.is_empty());
-        assert!(back.ornaments.antlers.is_some());
-        // A unicorn beside a tusk keeps its byte and spends none of its own on the horn.
-        let mut both = QuadrupedParams::default();
-        both.ornaments.horn = Some(crate::plan::Ornament::UNICORN);
-        both.ornaments.wear(crate::plan::OrnamentKind::Tusks, true);
-        let code = encode(
-            &Archetype::Quadruped(both),
-            &Composites::default(),
-            &SkinParams::default(),
-        );
-        let (Archetype::Quadruped(back), _, _) = decode(&code).expect("decodes") else {
-            panic!("a quadruped");
-        };
-        assert_eq!(back.ornaments.horn, Some(crate::plan::Ornament::UNICORN));
-        assert!(back.ornaments.tusks.is_some());
-    }
-
-    #[test]
-    fn a_code_cut_short_inside_its_ornaments_is_an_error_not_a_panic() {
-        let code = encode(
-            &Archetype::Quadruped(ornate()),
-            &Composites::default(),
-            &SkinParams::default(),
-        );
-        let bytes = base32_decode(&code).expect("a code");
-        let body = &bytes[..bytes.len() - 1];
-        let mask_of_none_ends = encode_length_without_ornaments();
-        for cut in mask_of_none_ends..body.len() {
-            let mut cut_short = body[..cut].to_vec();
-            cut_short.push(checksum(&cut_short));
-            let read = decode(&base32_encode(&cut_short));
-            if cut == mask_of_none_ends {
-                let (Archetype::Quadruped(back), _, _) = read.expect("ends at the colours") else {
-                    panic!("a quadruped");
-                };
-                assert!(back.ornaments.is_empty(), "wears nothing further");
-            } else {
-                assert!(read.is_err(), "cut at {cut} of {}", body.len());
-            }
-        }
-        // Bits no kind has yet read as nothing, and then the bytes after them, which
-        // only a newer layout would write, are the disagreement `Trailing` says.
-        let mut unknown = body[..mask_of_none_ends].to_vec();
-        unknown.push(0b1100_0000);
-        unknown.push(checksum(&unknown));
-        let (Archetype::Quadruped(back), _, _) = decode(&base32_encode(&unknown)).expect("reads")
-        else {
-            panic!("a quadruped");
-        };
-        assert!(back.ornaments.is_empty());
-    }
-
-    /// How long a default beast's code body runs at version 12, up to where its
-    /// ornaments start: the version byte, the payload, the stiffness and the mask of
-    /// no colours.
-    fn encode_length_without_ornaments() -> usize {
-        let mut payload = vec![SHARE_CODE_VERSION];
-        Archetype::Quadruped(QuadrupedParams::default()).encode(&mut payload);
-        Composites::default().encode(&mut payload);
-        payload.len() + 4 + 1 + 1
+        assert!(cuts > 3000, "{cuts} cuts");
     }
 
     #[test]
@@ -1232,20 +593,15 @@ mod tests {
         assert!(code.len() <= 56, "code is {} chars: {code}", code.len());
         assert!(code.contains('-'), "grouped for legibility: {code}");
 
-        // Version 10 reshaped the QUADRUPED's payload alone (#366, #178): two
-        // spans out, the family, its cross and seven spans in, and the head's
-        // axes and parts after them (#367). A beast's body is nearly all in
-        // its plan - a person's look is spread over the face, the hair and
-        // the outfit too - so its code runs longer than a person's under a
-        // ceiling of its own, still a string a person can read out: a hundred
-        // characters, hyphens and all, which holds the coat's six bytes
-        // (#368) and leaves the fur's (#369) room.
+        // An animal's says which species it is and in which coat by name, and
+        // has a byte or two a slider: longer, and a string still to be
+        // photographed and pasted.
         let beast = encode(
-            &Archetype::Quadruped(QuadrupedParams::default()),
+            &Archetype::Animal(crate::animal::named("sugar glider")),
             &Composites::default(),
             &SkinParams::default(),
         );
-        assert!(beast.len() <= 100, "code is {} chars: {beast}", beast.len());
+        assert!(beast.len() <= 120, "code is {} chars: {beast}", beast.len());
     }
 
     #[test]
@@ -1261,7 +617,14 @@ mod tests {
             .replace('-', " ")
             .replace('1', "l")
             .replace('0', "O");
-        assert_eq!(decode(&mangled), decode(&code));
+        let read = |code: &str| {
+            let (look, composites, skin) = decode(code).expect("decodes");
+            let Look::Own(body) = look else {
+                panic!("a person was written")
+            };
+            (body, composites, skin)
+        };
+        assert_eq!(read(&mangled), read(&code));
     }
 
     #[test]
@@ -1279,7 +642,7 @@ mod tests {
         wrong[last] = if wrong[last] == '0' { '1' } else { '0' };
         let wrong: String = wrong.into_iter().collect();
 
-        assert_eq!(decode(&wrong), Err(ShareCodeError::Checksum));
+        assert_eq!(refusal(&wrong), ShareCodeError::Checksum);
     }
 
     #[test]
@@ -1305,7 +668,7 @@ mod tests {
         payload.push(checksum(&payload));
         let code = group(&base32_encode(&payload));
 
-        let (Archetype::Humanoid(back), composites, skin) =
+        let (Look::Own(Archetype::Humanoid(back)), composites, skin) =
             decode(&code).expect("a v3 code decodes")
         else {
             panic!("archetype changed");
@@ -1351,7 +714,9 @@ mod tests {
         payload.push(checksum(&payload));
         let code = group(&base32_encode(&payload));
 
-        let (Archetype::Humanoid(back), _, skin) = decode(&code).expect("a v6 code decodes") else {
+        let (Look::Own(Archetype::Humanoid(back)), _, skin) =
+            decode(&code).expect("a v6 code decodes")
+        else {
             panic!("archetype changed");
         };
         assert!((back.height - 1.68).abs() < 0.002);
@@ -1394,7 +759,7 @@ mod tests {
         payload.push(checksum(&payload));
         let code = group(&base32_encode(&payload));
 
-        let (Archetype::Humanoid(back), composites, skin) =
+        let (Look::Own(Archetype::Humanoid(back)), composites, skin) =
             decode(&code).expect("a v4 code decodes")
         else {
             panic!("archetype changed");
@@ -1457,7 +822,7 @@ mod tests {
         payload.push(checksum(&payload));
         let code = group(&base32_encode(&payload));
 
-        let (Archetype::Humanoid(back), composites, skin) =
+        let (Look::Own(Archetype::Humanoid(back)), composites, skin) =
             decode(&code).expect("a v5 code decodes")
         else {
             panic!("archetype changed");
@@ -1489,7 +854,7 @@ mod tests {
             ..Default::default()
         });
         let code = encode(&original, &Composites::default(), &SkinParams::default());
-        let (Archetype::Humanoid(back), _, _) = decode(&code).expect("decodes") else {
+        let (Look::Own(Archetype::Humanoid(back)), _, _) = decode(&code).expect("decodes") else {
             panic!("archetype changed");
         };
         assert!((back.shoulder_width - 2.0).abs() < 0.03);
@@ -1498,16 +863,16 @@ mod tests {
 
     #[test]
     fn malformed_codes_are_reported_precisely() {
-        assert_eq!(decode(""), Err(ShareCodeError::TooShort));
-        assert_eq!(decode("!!!!!"), Err(ShareCodeError::BadCharacter('!')));
+        assert_eq!(refusal(""), ShareCodeError::TooShort);
+        assert_eq!(refusal("!!!!!"), ShareCodeError::BadCharacter('!'));
 
         // A payload whose version byte is from the future.
         let mut payload = vec![SHARE_CODE_VERSION + 1, 1, 0, 0];
         payload.push(checksum(&payload));
         let future = base32_encode(&payload);
         assert_eq!(
-            decode(&future),
-            Err(ShareCodeError::UnsupportedVersion(SHARE_CODE_VERSION + 1))
+            refusal(&future),
+            ShareCodeError::UnsupportedVersion(SHARE_CODE_VERSION + 1)
         );
 
         // A well-formed code of the current version with one byte too many

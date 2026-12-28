@@ -425,6 +425,24 @@ impl Idle {
     /// a body that has always been standing is in: an idle nobody walked into
     /// is untouched by any of this.
     pub fn arrive(&mut self, rig: &Rig, pose: &Pose, bearing: &[Limb]) {
+        self.arrive_riding(rig, pose, bearing, None);
+    }
+
+    /// [`Self::arrive`] of a body on four legs whose trunk rides `girdles`, the
+    /// ground under them: what they let it down is the ground's, which the idle
+    /// rides as well, and no part of the crouch it rises out of.
+    ///
+    /// Counted in, a stop on a hill let the trunk down by the hill a second time,
+    /// a horse's by a third of a metre on 25 degrees, and it was as slow to rise
+    /// out of that as out of a canter; a body pressed against a wall, walking and
+    /// stopping several times a second, went down by it at each stop.
+    pub(crate) fn arrive_riding(
+        &mut self,
+        rig: &Rig,
+        pose: &Pose,
+        bearing: &[Limb],
+        girdles: Option<super::quadruped::Girdles>,
+    ) {
         self.stance.clear();
         self.settling = 0.0;
         self.standing = None;
@@ -444,7 +462,12 @@ impl Idle {
         // horse 22 cm under its height, and left to the blend out of the gait it
         // stood up out of that in five frames, a hop on stopping.
         if rig.four_legged() {
-            self.settling = (-pose.translation.y).max(0.0);
+            let ridden = girdles.map_or(0.0, |girdles| {
+                let mut stood = Pose::rest(rig);
+                super::quadruped::ride_ground(rig, &mut stood, girdles);
+                stood.translation.y
+            });
+            self.settling = (ridden - pose.translation.y).max(0.0);
         }
         let posed = pose.forward(rig);
         for limb in rig.ground_contacts() {
@@ -745,6 +768,42 @@ impl Idle {
         if let Some(girdles) = girdles {
             super::quadruped::ride_ground(rig, pose, girdles);
         }
+        // **And what a foot left behind on a slope is short of its ground by, the
+        // trunk sinks for here**, and lets go of as that foot is unloaded. Up a slope
+        // it stands lower than one at home, and [`super::quadruped::sink_toward`]
+        // measures over the level. Left to the plant below, which leaves a stepping
+        // foot out from the frame it lifts, the trunk was held down for it and let
+        // go at once: a sugar glider that stopped up 20 degrees came up 20 mm in a
+        // 144th of a second. Measured as the plant measures it, on the leg solved.
+        // Coming in with the slope, so that nearly level ground is stood on as level.
+        let mut sloped = 0.0;
+        if let Some(girdles) = girdles {
+            sloped = girdles.steep();
+            let most = STOOP * super::quadruped::hip_height(rig).unwrap_or(1.0);
+            let short = self.stance.iter().filter_map(|footing| {
+                let foot = *rig.in_zone(Zone::Extremity(footing.limb)).first()?;
+                let mut goal = rig.joints[foot].position + footing.offset;
+                goal.y += ground(goal)?.position.y;
+                let mut drop = 0.0f32;
+                for _ in 0..FootingConfig::default().passes {
+                    let mut tried = pose.clone();
+                    tried.translation.y -= drop;
+                    solve_contact(rig, &mut tried, footing.limb, goal);
+                    let at = tried.forward_to(rig, &[foot]).positions[foot];
+                    drop += (at.y - goal.y).max(0.0);
+                }
+                let unloaded = if stepping == Some(footing.limb) {
+                    super::person::ease(self.shift_share().unwrap_or(0.0) / LET_GO)
+                } else {
+                    0.0
+                };
+                // All of it to half the most, and past that ever less.
+                let past = (drop - 0.5 * most).max(0.0);
+                let drop = drop.min(0.5 * most) + past / (1.0 + past / (0.5 * most));
+                Some(drop * sloped * (1.0 - unloaded))
+            });
+            pose.translation.y -= short.fold(0.0f32, f32::max);
+        }
         // **A recovering foot STEPS, it does not skim.** Sliding an unweighted
         // foot along the floor is better than dragging a weighted one, and it
         // is still a foot sliding on the floor — measured at 127 mm and rising
@@ -806,7 +865,21 @@ impl Idle {
         // alone. Planting a foot in mid-step would seat the sole it has just
         // lifted straight back onto the floor and undo the arc.
         if !grounded.is_empty() {
-            plant_feet_of(rig, pose, &grounded, &ground, &FootingConfig::default());
+            let config = FootingConfig::default();
+            // On a slope the trunk has sunk for the feet left behind as far as it
+            // will, above, and the plant sinks it for those at home alone.
+            if sloped > 0.0 && !self.stance.is_empty() {
+                let out = |limb: &Limb| self.stance.iter().any(|footing| footing.limb == *limb);
+                let home: Vec<Limb> = grounded.iter().copied().filter(|limb| !out(limb)).collect();
+                plant_feet_of(rig, pose, &home, &ground, &config);
+                let rest = FootingConfig {
+                    max_pelvis_drop: config.max_pelvis_drop * (1.0 - sloped),
+                    ..config
+                };
+                plant_feet_of(rig, pose, &grounded, &ground, &rest);
+            } else {
+                plant_feet_of(rig, pose, &grounded, &ground, &config);
+            }
         }
         let fidgeting = self.twitch(rig, pose);
         if four {
@@ -820,19 +893,19 @@ impl Idle {
             fidgeting,
             breath,
             glance: fidgeting.then(|| self.glance_at(rig)),
-            glance_share: self.turned_to_glance(),
+            glance_share: self.turned_to_glance(rig),
         }
     }
 
     /// How far the body has turned to the running fidget's glance: up over its
     /// start, held, and back down over its end. Nothing outside a fidget.
-    fn turned_to_glance(&self) -> f32 {
+    fn turned_to_glance(&self, rig: &Rig) -> f32 {
         let Stage::Running(left) = self.fidget else {
             return 0.0;
         };
         let time = self.config.fidget_time.max(f32::EPSILON);
         let done = (1.0 - left / time).clamp(0.0, 1.0);
-        let turn = (GLANCE_TURN / time).min(0.5);
+        let turn = (GLANCE_TURN * long_headed(rig) / time).min(0.5);
         let share = (done / turn).min((1.0 - done) / turn).min(1.0);
         share * share * (3.0 - 2.0 * share)
     }
@@ -1006,7 +1079,7 @@ impl Idle {
             fidgeting,
             breath,
             glance: fidgeting.then(|| self.glance_at(rig)),
-            glance_share: self.turned_to_glance(),
+            glance_share: self.turned_to_glance(rig),
         }
     }
 
@@ -1383,6 +1456,17 @@ const QUADRUPED_STEP: f32 = 0.4;
 /// of a stopping horse, whose trunk went down 68 mm for a foot in the air.
 const LIFTED: f32 = 0.5;
 
+/// How far through its step home a foot on a slope is when the trunk no longer sinks
+/// for what it is short of its ground by. Provenance: **chosen** with the hop of a
+/// stop on 25 degrees at 144 frames a second.
+const LET_GO: f32 = 0.3;
+
+/// The most a trunk sinks for that, as a share of the hip's height. A stride lets a
+/// foot at its end trail; reached for in full as the body stops, a dragon went down
+/// 140 mm in a tenth of a second for a foot about to leave the ground. Provenance:
+/// **chosen** with the same hop and with how deep a body pressed against a wall goes.
+const STOOP: f32 = 0.08;
+
 /// How high the pad of an animal's foot has come, in hip heights, when it bears
 /// nothing any more: a foot rolls up over its toes before it leaves.
 const LIGHT: f32 = 0.04;
@@ -1479,6 +1563,37 @@ const RISE_RATE: f32 = 0.15;
 /// How long a head takes to turn to a glance and to turn back, in seconds.
 /// Provenance: **chosen** (#382): a look round, not a start.
 const GLANCE_TURN: f32 = 0.45;
+
+/// How much longer than [`GLANCE_TURN`] a four-legged body takes to turn its head:
+/// one where that is short beside the height it stands at, more where it is long.
+///
+/// **A long head on short legs sweeps far with every degree** (#584): in the time a
+/// horse has, a hippopotamus's nose, over a metre from where its neck begins, swept
+/// round at two and a half metres a second, three hundredths of its height in a
+/// frame.
+fn long_headed(rig: &Rig) -> f32 {
+    if rig.way.is_none() || !rig.four_legged() {
+        return 1.0;
+    }
+    let Some(&neck) = rig.in_zone(Zone::Neck).first() else {
+        return 1.0;
+    };
+    let from = rig.joints[neck].position;
+    let reach = rig
+        .in_zone(Zone::Head)
+        .into_iter()
+        .filter(|&joint| !rig.joints[joint].marker)
+        .map(|joint| rig.joints[joint].position.distance(from))
+        .fold(0.0f32, f32::max);
+    (reach / (LONG_HEAD * stature(rig)).max(f32::EPSILON)).max(1.0)
+}
+
+/// How far a head reaches from the root of its neck, as a share of the body's height,
+/// before it turns more slowly for it.
+/// Provenance: **measured** (#584): the dogs, the cats, the horses, the deer and the
+/// cows reach 0.36 to 0.56 and the bears up to 0.58, a bison 0.61, a hippopotamus and
+/// a badger 1.03.
+const LONG_HEAD: f32 = 0.58;
 
 /// The gaze settings an idle's glance is meant to be spread with.
 ///
@@ -1738,7 +1853,7 @@ mod tests {
     fn beast() -> Rig {
         let record = crate::AvatarRecord::new(
             "Runner",
-            crate::Archetype::Quadruped(crate::plan::QuadrupedParams::default()),
+            crate::Archetype::Animal(crate::animal::named("wolf")),
         );
         crate::Avatar::build_with(
             &record,

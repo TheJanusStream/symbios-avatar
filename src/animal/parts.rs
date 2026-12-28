@@ -29,6 +29,10 @@ pub enum Foot {
     Cloven,
     /// A bird's: three toes before and one behind, scaled, with long claws.
     Talons,
+    /// An elephant's: a round pillar with nails.
+    Round,
+    /// A camel's: a broad soft pad with two toes.
+    Pad,
 }
 
 impl Foot {
@@ -36,6 +40,22 @@ impl Foot {
     #[must_use]
     pub fn hoofed(self) -> bool {
         matches!(self, Self::Hoof | Self::Cloven)
+    }
+
+    /// Whether a body that stands on it couches to rest: see
+    /// [`crate::Anatomy::couches`].
+    #[must_use]
+    pub fn couches(self) -> bool {
+        self == Self::Pad
+    }
+
+    /// Its shape.
+    fn cast(self) -> &'static Cast {
+        match self {
+            Self::Round => super::soles::round(),
+            Self::Pad => super::soles::pad(),
+            _ => &Hide::get().feet[self as usize],
+        }
     }
 }
 
@@ -61,12 +81,15 @@ pub enum Nose {
 pub enum Part {
     /// The skin of the body itself.
     Hide,
-    /// A foot: x is one on horn and claw, y where it is scaled.
+    /// A foot: x is one on horn and claw, y where it is scaled, z on nails, which
+    /// are light.
     Foot,
     /// An ear: x from the root to the tip, y across from -1 to 1, z one inside.
     Ear,
     /// The tail: x from the root to the tip, y how far up it faces.
     Tail,
+    /// A trunk: x and y as on a tail, z one inside its end.
+    Trunk,
 }
 
 /// A part of an animal as it stands: points held by joints, and the triangles
@@ -111,7 +134,7 @@ pub(super) fn held(joint: usize) -> [Influence; MAX_INFLUENCES] {
     shared([(joint, 1.0), (joint, 0.0)])
 }
 
-fn shared(two: [(usize, f32); 2]) -> [Influence; MAX_INFLUENCES] {
+pub(super) fn shared(two: [(usize, f32); 2]) -> [Influence; MAX_INFLUENCES] {
     let mut hold = [Influence::default(); MAX_INFLUENCES];
     for (own, (joint, weight)) in hold.iter_mut().zip(two) {
         *own = Influence {
@@ -122,13 +145,13 @@ fn shared(two: [(usize, f32); 2]) -> [Influence; MAX_INFLUENCES] {
     hold
 }
 
-fn ease(from: f32, to: f32, at: f32) -> f32 {
+pub(super) fn ease(from: f32, to: f32, at: f32) -> f32 {
     let t = ((at - from) / (to - from)).clamp(0.0, 1.0);
     t * t * (3.0 - 2.0 * t)
 }
 
 /// A place in shares of a box of the strip, as one on the whole sheet.
-fn on_strip([x, wide]: [f32; 2], at: Vec2) -> Vec2 {
+pub(super) fn on_strip([x, wide]: [f32; 2], at: Vec2) -> Vec2 {
     Vec2::new(x + at.x * wide, STRIP[0] + at.y * STRIP[1]) / SHEET
 }
 
@@ -138,8 +161,9 @@ pub(super) fn feet(page: &Page, kinds: [Foot; 2]) -> impl Iterator<Item = Piece>
     KNUCKLES.into_iter().enumerate().map(move |(slot, joint)| {
         let hind = slot % 2 == 0;
         let foot = kinds[slot % 2];
-        let cast = &Hide::get().feet[foot as usize];
+        let cast = foot.cast();
         let scaled = f32::from(u8::from(foot == Foot::Talons));
+        let nailed = f32::from(u8::from(foot == Foot::Round));
         let side = if slot < 2 { -1.0 } else { 1.0 };
         let [y, z, out] = if hind { page.hind[3] } else { page.fore[4] };
         let size = page.foot;
@@ -185,7 +209,7 @@ pub(super) fn feet(page: &Page, kinds: [Foot; 2]) -> impl Iterator<Item = Piece>
             at: cast
                 .horn
                 .iter()
-                .map(|&horn| Vec3::new(f32::from(u8::from(horn)), scaled, 0.0))
+                .map(|&horn| Vec3::new(f32::from(u8::from(horn)), scaled, nailed))
                 .collect(),
             holds: cast
                 .points
@@ -427,10 +451,20 @@ fn tail_on(page: &Page, at: f32) -> [f32; 3] {
     })
 }
 
-/// The tail, held by the joints along it.
-pub(super) fn tail(page: &Page) -> Piece {
+/// The part of the sheet's strip a tail has to itself.
+pub(super) const TAIL_BOX: [f32; 2] = [768.0, 256.0];
+
+/// How much broader and how much flatter a tail is `along` its length that is
+/// spread `paddle` to a paddle: a beaver's.
+fn spread(paddle: f32, along: f32) -> [f32; 2] {
+    let much = paddle * ease(0.10, 0.42, along);
+    [1.0 + 2.3 * much, 1.0 - 0.45 * much.min(1.0)]
+}
+
+/// The tail, held by the joints along it, its skin in the part `own` of the
+/// strip.
+pub(super) fn tail(page: &Page, own: [f32; 2], paddle: f32) -> Piece {
     let [rings, sides] = RINGS;
-    let own = [768.0, 256.0];
     let mut piece = Piece {
         part: Part::Tail,
         points: Vec::new(),
@@ -467,11 +501,12 @@ pub(super) fn tail(page: &Page) -> Piece {
             (TAILS[first], 1.0 - joint.fract()),
             (TAILS[first + 1], joint.fract()),
         ]);
+        let [broad, flat] = spread(paddle, along);
         // The tip is one point, which the hair on it cannot pull apart.
         let round = if ring + 1 == rings { 1 } else { sides };
         for side in 0..round {
             let turn = (side as f32 / sides as f32 - 0.25) * std::f32::consts::TAU;
-            let out = Vec3::X * turn.det_cos() + up * turn.det_sin();
+            let out = Vec3::X * (turn.det_cos() * broad) + up * (turn.det_sin() * flat);
             piece.points.push(middle + out * wide);
             let along = if ring == 0 { -0.05 } else { along };
             piece.at.push(Vec3::new(along, turn.det_sin(), 0.0));

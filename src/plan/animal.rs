@@ -1,4 +1,4 @@
-//! The four-legged animal of a species: a name, and how this one differs.
+//! The animal of a species, a beast or a bird: a name, and how this one differs.
 //!
 //! What an animal looks like is in [`crate::animal`]: a species is a page of
 //! measures and its coats. A record names one and says how this animal differs
@@ -17,7 +17,7 @@ use super::{
 use crate::Skeleton;
 use crate::animal::coat::Coat;
 use crate::animal::species::{self, Family, Species};
-use crate::animal::{Animal, HEADS, TAILS_MOST, Traits, bones, coats};
+use crate::animal::{Animal, HEADS, TAILS_MOST, Traits, coats};
 use crate::texture::shade::linear;
 
 /// The tag of an animal in a share code.
@@ -232,10 +232,16 @@ impl AnimalParams {
     ///
     /// The family is drawn first and the species inside it, each from a stream
     /// of its own, so a species more in one family leaves the others' seeds
-    /// alone.
+    /// alone. One in hair stays in hair, one that flies by birth
+    /// ([`Family::flies`]) stays among the birds, the bats and the gliders, and
+    /// one with scales keeps them: they are drawn out of three lists, so a family
+    /// more of the one kind moves no seed of another.
     pub fn reroll_kind(&mut self, rolls: &Rolls, among: Option<Family>) {
         let family = among.unwrap_or_else(|| {
-            let all = Family::all();
+            let sort = |own: Family| (own.flies(), own.is_scaled());
+            let like = sort(self.kind().family);
+            let mut all = Family::all();
+            all.retain(|&own| sort(own) == like);
             all[rolls.pick("animal.family", &vec![1.0; all.len()])]
         });
         let kin: Vec<&Species> = family.species().collect();
@@ -293,7 +299,7 @@ impl BodyPlan for AnimalParams {
     }
 
     fn anatomy(&self) -> Anatomy {
-        bones::anatomy(self.animal().foot.hoofed())
+        self.animal().anatomy()
     }
 
     fn composite_priors(&self) -> CompositePriors {
@@ -309,8 +315,7 @@ impl BodyPlan for AnimalParams {
     }
 
     fn skeleton(&self, _composites: &Composites) -> Skeleton {
-        let animal = self.animal().stood();
-        bones::skeleton(&animal.page, animal.tall, animal.foot.hoofed())
+        self.animal().skeleton()
     }
 
     fn reroll(&mut self, category: Category, rolls: &Rolls, _composites: &Composites) {
@@ -343,8 +348,8 @@ impl BodyPlan for AnimalParams {
             Category::Colouring => {
                 let own = self.kind().coats;
                 let coat = if rolls.chance("animal.stray", 1.0 / 16.0) {
-                    let all = &coats::ALL;
-                    &all[rolls.pick("animal.coat.any", &vec![1.0; all.len()])]
+                    let all = coats::fitting(self.kind());
+                    all[rolls.pick("animal.coat.any", &vec![1.0; all.len()])]
                 } else {
                     // Each half as common as the one before it.
                     let often: Vec<f32> = (0..own.len()).map(|i| 2.0 / (i + 2) as f32).collect();
@@ -532,14 +537,14 @@ mod tests {
 
     #[test]
     fn a_species_of_a_newer_build_comes_through_whole() {
-        let json = r#"{"$type":"network.symbios.avatar.defs#animal","species":"basilisk",
-            "coat":"verdigris","traits":{"young":400}}"#;
+        let json = r#"{"$type":"network.symbios.avatar.defs#animal","species":"moon calf",
+            "coat":"moss","traits":{"young":400}}"#;
         let mut archetype: Archetype = serde_json::from_str(json).expect("reads");
         archetype.sanitize();
         assert!(!archetype.is_understood());
         let written = serde_json::to_value(&archetype).expect("writes");
-        assert_eq!(written["species"], "basilisk");
-        assert_eq!(written["coat"], "verdigris");
+        assert_eq!(written["species"], "moon calf");
+        assert_eq!(written["coat"], "moss");
         assert!(Avatar::build_for_shape(&AvatarRecord::new("Later", archetype)).is_some());
     }
 
@@ -586,20 +591,86 @@ mod tests {
 
     #[test]
     fn rolls_reach_every_species_and_mostly_grown_animals() {
-        let all: Vec<AnimalParams> = (0..400).map(|seed| animal(&rolled(seed)).clone()).collect();
-        for species in &species::ALL {
+        let all: Vec<AnimalParams> = (0..4000)
+            .map(|seed| animal(&rolled(seed)).clone())
+            .collect();
+        for species in species::beasts() {
+            let there = all.iter().any(|own| own.species == species.name);
+            assert!(there, "no {}", species.name);
+        }
+        for family in species::beasts().map(|own| own.family) {
+            let often = all.iter().filter(|own| own.kind().family == family);
+            assert!(often.count() > 40, "{family:?} is rare");
+        }
+        // Neither one that flies by birth nor a dragon comes out of the draw of one
+        // in hair.
+        let hairy = |own: &AnimalParams| !own.kind().family.flies() && own.kind().scaled.is_none();
+        assert!(all.iter().all(hairy));
+        let crosses = all.iter().filter(|own| own.crossed().is_some()).count();
+        assert!((200..900).contains(&crosses), "{crosses} crosses");
+        let grown = all.iter().filter(|own| own.traits.young == 0.0).count();
+        assert!((2500..3500).contains(&grown), "{grown} grown");
+    }
+
+    #[test]
+    fn a_dragon_rolls_one_with_scales() {
+        let mut stray = 0;
+        let all: Vec<AnimalParams> = (0..400)
+            .map(|seed| {
+                let dragon = AnimalParams::of(species::named("dragon").expect("a dragon"));
+                animal(&AvatarRecord::rolled(
+                    "Roll",
+                    Archetype::Animal(dragon),
+                    seed,
+                ))
+                .clone()
+            })
+            .collect();
+        for species in species::scaled() {
             assert!(all.iter().any(|own| own.species == species.name));
         }
+        for own in &all {
+            assert!(own.kind().scaled.is_some(), "a {}", own.species);
+            let coat = own.dressed().name;
+            assert!(coats::fitting(own.kind()).iter().any(|a| a.name == coat));
+            stray += usize::from(own.kind().coats.iter().all(|a| a.name != coat));
+        }
+        assert!((8..60).contains(&stray), "{stray} in another's coat");
         let crosses = all.iter().filter(|own| own.crossed().is_some()).count();
         assert!((20..90).contains(&crosses), "{crosses} crosses");
-        let grown = all.iter().filter(|own| own.traits.young == 0.0).count();
-        assert!((250..350).contains(&grown), "{grown} grown");
+    }
+
+    #[test]
+    fn one_that_flies_rolls_another_in_a_coat_that_fits_it() {
+        let mut stray = 0;
+        let all: Vec<AnimalParams> = (0..400)
+            .map(|seed| {
+                let bird = AnimalParams::of(species::named("raven").expect("a raven"));
+                let rolled = AvatarRecord::rolled("Roll", Archetype::Animal(bird), seed);
+                assert!(rolled.extras.is_empty(), "{seed}: {:?}", rolled.extras);
+                animal(&rolled).clone()
+            })
+            .collect();
+        for species in species::birds().chain(species::webbed()) {
+            assert!(all.iter().any(|own| own.species == species.name));
+        }
+        for own in &all {
+            assert!(own.kind().family.flies(), "a {}", own.species);
+            let coat = own.dressed().name;
+            assert!(coats::fitting(own.kind()).iter().any(|a| a.name == coat));
+            stray += usize::from(own.kind().coats.iter().all(|a| a.name != coat));
+        }
+        assert!((8..60).contains(&stray), "{stray} in another's coat");
+        let crosses = all.iter().filter(|own| own.crossed().is_some()).count();
+        assert!((20..90).contains(&crosses), "{crosses} crosses");
     }
 
     #[test]
     fn every_corner_of_the_sliders_builds_a_whole_animal() {
+        // A bird's sliders are asked in its own tests.
+        let beasts: Vec<_> = species::beasts().collect();
         for seed in 0..48u32 {
-            let mut params = AnimalParams::of(&species::ALL[seed as usize % species::ALL.len()]);
+            let mut params = AnimalParams::of(beasts[seed as usize % beasts.len()]);
             params.traits.young = (seed % 3) as f32 * 0.5;
             // Each slider at one end or the other, every pair in all four ways.
             for (i, slider) in params.traits.sliders().into_iter().enumerate() {

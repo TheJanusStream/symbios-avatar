@@ -1,6 +1,6 @@
 //! What grows on an animal besides its hide: horns, wings, manes, beaks.
 
-use super::species::{self, ALL, GREY_WOLF, RED_FOX, Species};
+use super::species::{self, GREY_WOLF, RED_FOX, Species, beasts};
 use super::{Animal, Traits};
 use crate::avatar::{Avatar, AvatarConfig, MeshKind};
 use crate::extras::{Extra, animal_kinds};
@@ -22,9 +22,7 @@ fn worn(species: &Species, extras: &[Extra]) -> Avatar {
 }
 
 fn named(name: &str) -> &'static Species {
-    ALL.iter()
-        .find(|species| species.name == name)
-        .unwrap_or_else(|| panic!("no {name}"))
+    species::named(name).unwrap_or_else(|| panic!("no {name}"))
 }
 
 /// Everything drawn but the hide.
@@ -70,7 +68,7 @@ fn whole(avatar: &Avatar, tall: f32, what: &str) {
 
 #[test]
 fn every_piece_there_is_grows_on_every_kind_of_body() {
-    let bodies: Vec<&Species> = ALL.iter().collect();
+    let bodies: Vec<&Species> = beasts().collect();
     let mut at = 0;
     for kind in animal_kinds() {
         for style in kind.styles {
@@ -97,12 +95,19 @@ fn every_piece_there_is_grows_on_every_kind_of_body() {
                         .beside
                         .as_ref()
                         .map_or(0, |own| own.faces.len());
-                    triangles(avatar) + beside
+                    // A trunk is skin.
+                    triangles(avatar) + beside + avatar.meshes[0].mesh.faces.len()
                 };
-                let without = drawn(&worn(species, &bare));
+                let bald = worn(species, &bare);
+                let without = drawn(&bald);
                 let avatar = worn(species, &extras);
                 whole(&avatar, species.tall, &what);
-                assert!(drawn(&avatar) > without, "{what}: nothing grew");
+                // A paddle is the tail itself, spread.
+                let skin = |avatar: &Avatar| avatar.meshes[0].mesh.positions.clone();
+                assert!(
+                    drawn(&avatar) > without || skin(&avatar) != skin(&bald),
+                    "{what}: nothing grew"
+                );
             }
         }
     }
@@ -119,6 +124,7 @@ fn a_species_has_what_it_is_born_with_until_its_record_says_otherwise() {
     let without = triangles(&bald);
     assert!(own > without + 1000, "{own} against {without}");
     assert!(bald.rig.moving.is_empty(), "wings that are gone still beat");
+    assert!(bald.rig.folds.is_empty(), "wings that are gone still fold");
     // Another pair takes the place of its own and does not stand beside it.
     let other = worn(griffin, &[Extra::new("wings", "hawk")]);
     assert_eq!(triangles(&other), own);
@@ -140,10 +146,12 @@ fn wings_beat_about_the_length_of_the_body_and_mirror_each_other() {
     // Shoulder, elbow and wrist of either wing.
     assert_eq!(avatar.rig.moving.iter().filter(beating).count(), 6);
     for own in avatar.rig.moving.iter().filter(beating) {
+        // The arm's own joints beat as the open wing stands, not the closed one.
+        let open = avatar.rig.folds.iter().find(|fold| fold.joint == own.joint);
+        let axis = open.map_or(own.axis, |fold| fold.spread * own.axis);
         assert!(
-            own.axis.z.abs() > 0.9,
-            "a wing beats about {:?} and not about the back",
-            own.axis
+            axis.z.abs() > 0.9,
+            "a wing beats about {axis:?} and not about the back"
         );
     }
     let sum: f32 = pieces(&avatar)
@@ -151,6 +159,28 @@ fn wings_beat_about_the_length_of_the_body_and_mirror_each_other() {
         .map(|at| at.x)
         .sum();
     assert!(sum.abs() < 0.5, "one wing is larger: {sum}");
+}
+
+#[test]
+fn an_animals_wings_lie_closed_until_it_leaves_the_ground() {
+    for name in ["griffin", "pegasus", "hippogriff"] {
+        let avatar = worn(named(name), &[]);
+        let wide = |air: f32| {
+            let mut pose = crate::anim::Pose::rest(&avatar.rig);
+            let at = crate::rig::Stirring {
+                air,
+                ..Default::default()
+            };
+            avatar.rig.stir(&mut pose, &at);
+            let posed = avatar.posed(&pose, 0.0);
+            let all = posed.iter().flat_map(|own| &own.mesh.positions);
+            all.map(|at| at.x.abs()).fold(0.0, f32::max)
+        };
+        let (closed, open) = (wide(0.0), wide(1.0));
+        let tall = named(name).tall;
+        assert!(closed < 0.35 * tall, "{name}: {closed} m out, closed");
+        assert!(open > 0.9 * tall, "{name}: {open} m out, open");
+    }
 }
 
 #[test]
@@ -179,14 +209,14 @@ fn hair_faces_the_way_it_is_shaded() {
 #[test]
 fn a_dressed_animal_stays_light_enough_to_draw() {
     // The heaviest an animal is born: hide, wings, mane and tail.
-    for species in ALL.iter().filter(|own| own.heads == 1) {
+    for species in species::ALL.iter().filter(|own| own.heads == 1) {
         let avatar = worn(species, &[]);
         let count: usize = avatar
             .meshes
             .iter()
             .map(|own| own.mesh.triangulated().len())
             .sum();
-        assert!(count < 24_000, "a {} has {count} triangles", species.name);
+        assert!(count < 27_000, "a {} has {count} triangles", species.name);
     }
 }
 

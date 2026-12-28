@@ -150,4 +150,5 @@ pub use spring::{SpringConfig, Springs};
 pub use swim::{Swim, Swum};
 pub use transition::{Entry, Family, Frames};
 pub use turn::Turn;
+pub use winged::borne::{Flier, Flies, FlightSize, Strokes};
 pub use winged::flight::{Flight, FlightMode, Flown};

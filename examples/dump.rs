@@ -8,8 +8,8 @@
 //! *demo skeleton* is a test case for the mesher, so only its cage and its
 //! subdivided surface are audited. A *record* is an avatar, so it goes through
 //! [`symbios_avatar::Avatar`] — the same call a renderer makes — and what is
-//! reported is what a consumer actually receives. A beast's cage is audited as
-//! well; a person has none, their body being the measured figure's.
+//! reported is what a consumer actually receives. It has no cage: a person's body
+//! is the measured figure's and an animal's its page's.
 //!
 //! ```text
 //! cargo run --example dump                 # demo skeletons and default records
@@ -21,8 +21,8 @@
 use std::path::PathBuf;
 
 use symbios_avatar::{
-    Archetype, Avatar, AvatarRecord, Blink, CageConfig, FootingConfig, Gait, Ground, PolyMesh,
-    Pose, QuadrupedParams, Skeleton, Stride, Vec3, anim::gait, anim::plant_feet_of, build_body,
+    AnimalParams, Archetype, Avatar, AvatarRecord, Blink, CageConfig, FootingConfig, Gait, Ground,
+    PolyMesh, Pose, Skeleton, Stride, Vec3, anim::gait, anim::plant_feet_of, build_body,
     build_cage, demo,
 };
 
@@ -58,18 +58,13 @@ fn main() {
         for seed in 0..rolls {
             for (label, archetype) in [
                 ("roll_biped", Archetype::default()),
-                (
-                    "roll_beast",
-                    Archetype::Quadruped(QuadrupedParams::default()),
-                ),
+                ("roll_beast", animal("wolf")),
+                ("roll_bird", animal("raven")),
             ] {
                 let mut record = AvatarRecord::new(format!("{label} {seed}"), archetype);
                 record.reroll(seed);
                 let name = format!("{label}_{seed}");
                 println!("{name:<16} {}", record.share_code());
-                if matches!(record.archetype, Archetype::Quadruped(_)) {
-                    failures += mesh_report(&out, &name, &record.skeleton());
-                }
                 failures += avatar_report(&out, &name, &record);
             }
         }
@@ -90,17 +85,12 @@ fn main() {
 
         let records = [
             ("record_biped", AvatarRecord::default()),
-            (
-                "record_beast",
-                AvatarRecord::new("Beast", Archetype::Quadruped(QuadrupedParams::default())),
-            ),
+            ("record_beast", AvatarRecord::new("Beast", animal("wolf"))),
+            ("record_bird", AvatarRecord::new("Bird", animal("raven"))),
         ];
         for (name, record) in records {
             if !wanted.is_empty() && !wanted.iter().any(|w| *w == name) {
                 continue;
-            }
-            if matches!(record.archetype, Archetype::Quadruped(_)) {
-                failures += mesh_report(&out, name, &record.skeleton());
             }
             failures += avatar_report(&out, name, &record);
         }
@@ -328,4 +318,11 @@ fn write(dir: &std::path::Path, name: &str, stage: &str, mesh: &PolyMesh) {
     if let Err(error) = std::fs::write(&path, mesh.to_obj()) {
         eprintln!("cannot write {}: {error}", path.display());
     }
+}
+
+/// An animal of the species `name`, as it is.
+fn animal(name: &str) -> Archetype {
+    let species = symbios_avatar::animal::species::named(name)
+        .unwrap_or_else(|| panic!("no species is called {name}"));
+    Archetype::Animal(AnimalParams::of(species))
 }

@@ -230,6 +230,11 @@ pub fn animal_kinds() -> impl Iterator<Item = &'static Kind> {
         &crate::animal::mane::BRUSH,
         &crate::animal::beak::BEAK,
         &crate::animal::whiskers::WHISKERS,
+        &crate::animal::quills::QUILLS,
+        &crate::animal::trunk::TRUNK,
+        &crate::animal::tusks::TUSKS,
+        &crate::animal::tusks::NOSE_HORN,
+        &crate::animal::tusks::TAIL_END,
     ];
     kinds().filter(|kind| kind.fits_animals()).chain(own)
 }

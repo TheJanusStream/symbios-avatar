@@ -1,14 +1,11 @@
-//! Sixteen seeds of people and beasts, one line a fact, for comparing two trees line by
+//! Sixteen seeds of people and animals, one line a fact, for comparing two trees line by
 //! line: `scripts/compare-published.sh` runs it on HEAD and on the working tree. Every
-//! field of each built avatar by hash, its texture maps included, for a person and for a
-//! beast at several stiffnesses; records and codes; and in full, for reading, what an
-//! eye goes to first: a person's rig and meshes, a beast's rig and body, a beast's fur
-//! without a mane and with a limp one, and the hair it draws without one, every channel:
-//! the fur a beast keeps is not what it draws, which is shaded on its way there (#407).
-//! The legs a rig declares (#419) are read by the contacts they decide, as a tree from
-//! before them has none to compare.
+//! field of each built avatar by hash, its texture maps included; records and codes; and
+//! in full, for reading, what an eye goes to first: a person's rig and meshes, an
+//! animal's rig and body. The legs a rig declares (#419) are read by the contacts they
+//! decide, as a tree from before them has none to compare.
 use std::fmt::Write as _;
-use symbios_avatar::{Archetype, Avatar, AvatarRecord, MeshKind, QuadrupedParams, Rig, TextureMap};
+use symbios_avatar::{AnimalParams, Archetype, Avatar, AvatarRecord, Rig, TextureMap};
 
 /// FNV-1a over what is written to it, so that a whole mesh costs one line.
 struct Fnv(u64);
@@ -105,7 +102,6 @@ fn main() {
             "body {:?} {:?}",
             a.parts.body.positions, a.parts.body.faces
         );
-        let _ = writeln!(out, "fur {:?}", a.parts.fur);
         for m in &a.meshes {
             let _ = writeln!(
                 out,
@@ -126,76 +122,28 @@ fn main() {
             h = h.wrapping_mul(0x100000001b3);
         }
         let _ = writeln!(out, "albedo {h:x}");
-        let mut beast = AvatarRecord::new("B", Archetype::Quadruped(QuadrupedParams::default()));
-        beast.reroll(seed);
-        for stiff in [
-            None,
-            Some(0.0f32),
-            Some(0.2),
-            Some(0.4),
-            Some(0.73),
-            Some(1.0),
-        ] {
-            let mut r = beast.clone();
-            if let (Some(stiff), Archetype::Quadruped(p)) = (stiff, &mut r.archetype) {
-                p.fur.mane_stiffness = stiff;
-            }
-            let _ = writeln!(out, "beast {seed} {stiff:?} code {}", r.share_code());
+        for name in ["wolf", "raven", "fruit bat"] {
+            let mut r = AvatarRecord::new("B", animal(name));
+            r.reroll(seed);
+            let _ = writeln!(out, "{name} {seed} code {}", r.share_code());
             let _ = writeln!(
                 out,
-                "beast {seed} {stiff:?} json {}",
+                "{name} {seed} json {}",
                 serde_json::to_string(&r).unwrap()
             );
-            let _ = writeln!(out, "beast {seed} {stiff:?} stamp {:?}", r.generator);
+            let _ = writeln!(out, "{name} {seed} stamp {:?}", r.generator);
             let b = Avatar::build(&r).expect("builds");
-            whole(&mut out, &format!("beast {seed} {stiff:?}"), &b);
-            let _ = writeln!(out, "beast {seed} {stiff:?} rig {:?}", b.rig.joints);
-            let _ = writeln!(
-                out,
-                "beast {seed} {stiff:?} body {:?}",
-                b.parts.body.positions
-            );
+            whole(&mut out, &format!("{name} {seed}"), &b);
+            let _ = writeln!(out, "{name} {seed} rig {:?}", b.rig.joints);
+            let _ = writeln!(out, "{name} {seed} body {:?}", b.parts.body.positions);
         }
-        // Every zone but the mane, and a limp mane: geometry that must not move.
-        let mut limp = beast.clone();
-        if let Archetype::Quadruped(p) = &mut limp.archetype {
-            p.fur.mane = 0.0;
-            p.fur.ruff = 0.7;
-            p.fur.tail = 0.7;
-            p.fur.feathering = 0.7;
-            p.fur.tufts = 0.7;
-        }
-        let built = Avatar::build(&limp).expect("builds");
-        let drawn = built.meshes.iter().find(|m| m.kind == MeshKind::Hair);
-        let _ = writeln!(
-            out,
-            "nomane {seed} hair {:?}",
-            drawn.map(|m| (
-                &m.mesh.positions,
-                &m.mesh.faces,
-                &m.mesh.uvs,
-                &m.mesh.normals,
-                &m.mesh.colours,
-                &m.mesh.skin
-            ))
-        );
-        let f = built.parts.fur;
-        let _ = writeln!(
-            out,
-            "nomane {seed} {:?}",
-            f.map(|f| (f.mesh.positions, f.mesh.uvs, f.mesh.normals, f.mesh.faces))
-        );
-        let mut zero = beast.clone();
-        if let Archetype::Quadruped(p) = &mut zero.archetype {
-            p.fur.mane = 0.8;
-            p.fur.mane_stiffness = 0.0;
-        }
-        let f = Avatar::build(&zero).expect("builds").parts.fur;
-        let _ = writeln!(
-            out,
-            "limp {seed} {:?}",
-            f.map(|f| (f.mesh.positions, f.mesh.uvs, f.mesh.normals, f.mesh.faces))
-        );
     }
     std::fs::write(path, out).unwrap();
+}
+
+/// An animal of the species `name`, as it is.
+fn animal(name: &str) -> Archetype {
+    let species = symbios_avatar::animal::species::named(name)
+        .unwrap_or_else(|| panic!("no species is called {name}"));
+    Archetype::Animal(AnimalParams::of(species))
 }

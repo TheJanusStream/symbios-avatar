@@ -380,9 +380,7 @@ impl Cut {
 /// corgi with each slider at either end. Those count for less: they are seldom
 /// seen, and a neck twice as long is flattened by twice as much.
 fn worn_by() -> Vec<(Page, bool, f32)> {
-    let mut all: Vec<(Page, bool, f32)> = species::ALL
-        .iter()
-        .chain(&species::DRAFTS)
+    let mut all: Vec<(Page, bool, f32)> = species::beasts()
         .map(|kind| (*kind.page, kind.foot.hoofed(), 1.0))
         .collect();
     type Slide = fn(&mut Traits, f32);
@@ -570,9 +568,7 @@ fn try_on(out: &str, names: &[String], head: bool) {
             continue;
         }
         let start = std::time::Instant::now();
-        let hoofed = species::ALL
-            .iter()
-            .chain(&species::DRAFTS)
+        let hoofed = species::beasts()
             .any(|kind| std::ptr::eq(kind.page, page) && kind.foot.hoofed());
         let fitted = Fitted::of(page, hoofed);
         println!("{name}: {:.0} ms", start.elapsed().as_secs_f32() * 1e3);
