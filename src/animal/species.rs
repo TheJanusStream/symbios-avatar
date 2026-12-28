@@ -5,6 +5,7 @@ use super::coats;
 use super::kinds;
 use super::page::Page;
 use super::parts::{Foot, Nose};
+use crate::extras::{Extra, Slider};
 use crate::plan::Pupil;
 
 /// What kind of animal a species is. Two species cross only inside a family:
@@ -21,6 +22,10 @@ pub enum Family {
     Horses,
     /// The deer: the Cervidae.
     Deer,
+    /// Cattle, goats and sheep: the Bovidae.
+    Cattle,
+    /// The pigs: the Suidae.
+    Pigs,
 }
 
 impl Family {
@@ -45,6 +50,8 @@ impl Family {
             Self::Bears => "bears",
             Self::Horses => "horses",
             Self::Deer => "deer",
+            Self::Cattle => "cattle and goats",
+            Self::Pigs => "pigs",
         }
     }
 
@@ -69,6 +76,8 @@ pub struct Species {
     pub tall: f32,
     /// What it stands on.
     pub foot: Foot,
+    /// What its fore legs stand on, if that is something else.
+    pub fore: Option<Foot>,
     /// What its nose is.
     pub nose: Nose,
     /// Its iris at the pupil and at its edge, in sRGB.
@@ -81,8 +90,75 @@ pub struct Species {
     pub heads: u8,
     /// How many tails it has.
     pub tails: u8,
+    /// The horns, the wings or whatever else its kind is born with.
+    pub born: &'static [Born],
     /// What it may wear, the commonest first.
     pub coats: &'static [Coat],
+}
+
+impl Species {
+    /// Whether it is born with more than hair: horns, antlers, wings, a beak.
+    #[must_use]
+    pub fn is_adorned(&self) -> bool {
+        let hair = ["mane", "brush", "whiskers"];
+        self.born.iter().any(|own| !hair.contains(&own.kind))
+    }
+}
+
+/// A piece of [`crate::extras`] a species is born with.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Born {
+    /// What it is.
+    pub kind: &'static str,
+    /// Which one of its kind.
+    pub style: &'static str,
+    /// The sliders that do not rest where the design left them.
+    pub sliders: &'static [(Slider, f32)],
+    /// Its colour and the one it runs to, in sRGB, or the design's own.
+    pub colours: Option<[[f32; 3]; 2]>,
+}
+
+impl Born {
+    /// The piece as it was designed.
+    #[must_use]
+    pub const fn new(kind: &'static str, style: &'static str) -> Self {
+        Self {
+            kind,
+            style,
+            sliders: &[],
+            colours: None,
+        }
+    }
+
+    /// The piece as a record would have it.
+    #[must_use]
+    pub fn extra(&self) -> Extra {
+        let mut extra = Extra::new(self.kind, self.style);
+        for &(slider, value) in self.sliders {
+            *extra.at_mut(slider) = value;
+        }
+        extra.colour = self.colours.map(|[colour, _]| colour);
+        extra.tip = self.colours.map(|[_, tip]| tip);
+        extra
+    }
+
+    /// The piece on an animal this `young`, nought to one. Antlers and horns
+    /// grow with their wearer, and one that is too young has none yet; a foal's
+    /// mane and tail are short.
+    #[must_use]
+    pub fn grown(&self, young: f32) -> Option<Extra> {
+        let mut extra = self.extra();
+        let (until, slider, less) = match self.kind {
+            "antlers" => (0.5, Slider::Size, 1.4),
+            "horns" => (0.75, Slider::Size, 1.1),
+            "unicorn" => (1.0, Slider::Length, 0.8),
+            "mane" | "brush" => (1.0, Slider::Length, 0.7),
+            _ => return Some(extra),
+        };
+        let own = extra.at_mut(slider);
+        *own = (*own - less * young).max(-1.0);
+        (young <= until).then_some(extra)
+    }
 }
 
 /// The grey wolf.
@@ -93,6 +169,7 @@ pub const GREY_WOLF: Species = Species {
     page: &kinds::WOLF,
     tall: 0.80,
     foot: Foot::Paw,
+    fore: None,
     nose: Nose::Button,
     iris: [[0.66, 0.47, 0.18], [0.46, 0.29, 0.10]],
     pupil: Pupil::Round,
@@ -104,9 +181,13 @@ pub const GREY_WOLF: Species = Species {
         legs: 0.010,
         face: 0.016,
         ears: 0.010,
+        mane: 0.0,
+        plumes: 0.0,
+        scaled: 0.0,
     },
     heads: 1,
     tails: 1,
+    born: &[],
     coats: &[
         coats::GREY_WOLF,
         coats::BLACK_WOLF,
@@ -124,6 +205,7 @@ pub const RED_FOX: Species = Species {
     page: &kinds::FOX,
     tall: 0.38,
     foot: Foot::Paw,
+    fore: None,
     nose: Nose::Button,
     iris: [[0.66, 0.42, 0.12], [0.44, 0.24, 0.07]],
     pupil: Pupil::Slit,
@@ -135,9 +217,13 @@ pub const RED_FOX: Species = Species {
         legs: 0.012,
         face: 0.018,
         ears: 0.012,
+        mane: 0.0,
+        plumes: 0.0,
+        scaled: 0.0,
     },
     heads: 1,
     tails: 1,
+    born: &[],
     coats: &[
         coats::RED_FOX,
         coats::SILVER_FOX,
@@ -154,6 +240,7 @@ pub const RETRIEVER: Species = Species {
     page: &kinds::RETRIEVER,
     tall: 0.58,
     foot: Foot::Paw,
+    fore: None,
     nose: Nose::Button,
     iris: [[0.34, 0.20, 0.09], [0.22, 0.12, 0.05]],
     pupil: Pupil::Round,
@@ -165,9 +252,13 @@ pub const RETRIEVER: Species = Species {
         legs: 0.012,
         face: 0.009,
         ears: 0.020,
+        mane: 0.0,
+        plumes: 0.0,
+        scaled: 0.0,
     },
     heads: 1,
     tails: 1,
+    born: &[],
     coats: &[
         coats::GOLDEN,
         coats::CREAM,
@@ -187,6 +278,7 @@ pub const CORGI: Species = Species {
     page: &kinds::CORGI,
     tall: 0.30,
     foot: Foot::Paw,
+    fore: None,
     nose: Nose::Button,
     iris: [[0.32, 0.18, 0.08], [0.20, 0.11, 0.05]],
     pupil: Pupil::Round,
@@ -198,9 +290,13 @@ pub const CORGI: Species = Species {
         legs: 0.018,
         face: 0.018,
         ears: 0.018,
+        mane: 0.0,
+        plumes: 0.0,
+        scaled: 0.0,
     },
     heads: 1,
     tails: 1,
+    born: &[],
     coats: &[
         coats::RED_AND_WHITE,
         coats::TRICOLOUR,
@@ -216,6 +312,7 @@ pub const NINE_TAILS: Species = Species {
     tall: 0.62,
     iris: [[0.86, 0.60, 0.16], [0.72, 0.30, 0.06]],
     tails: 9,
+    born: &[],
     coats: &[
         coats::SPIRIT_FOX,
         coats::RED_FOX,
@@ -233,6 +330,7 @@ pub const THREE_HEADS: Species = Species {
     page: &kinds::HOUND,
     tall: 0.95,
     foot: Foot::Paw,
+    fore: None,
     nose: Nose::Button,
     iris: [[0.95, 0.52, 0.12], [0.78, 0.20, 0.04]],
     pupil: Pupil::Round,
@@ -244,9 +342,13 @@ pub const THREE_HEADS: Species = Species {
         legs: 0.006,
         face: 0.005,
         ears: 0.005,
+        mane: 0.0,
+        plumes: 0.0,
+        scaled: 0.0,
     },
     heads: 3,
     tails: 1,
+    born: &[],
     coats: &[
         coats::EMBER,
         coats::BLACK,
@@ -256,13 +358,40 @@ pub const THREE_HEADS: Species = Species {
 };
 
 /// Every species there is.
-pub static ALL: [Species; 6] = [
+pub static ALL: [Species; 33] = [
     GREY_WOLF,
     RED_FOX,
     RETRIEVER,
     CORGI,
     NINE_TAILS,
     THREE_HEADS,
+    LIONESS,
+    LION,
+    TIGER,
+    LEOPARD,
+    SNOW_LEOPARD,
+    HOUSE_CAT,
+    BROWN_BEAR,
+    POLAR_BEAR,
+    BLACK_BEAR,
+    PANDA,
+    HORSE,
+    PONY,
+    DONKEY,
+    ZEBRA,
+    RED_DEER,
+    FALLOW_DEER,
+    REINDEER,
+    COW,
+    HIGHLAND_COW,
+    GOAT,
+    SHEEP,
+    WILD_BOAR,
+    PIG,
+    UNICORN,
+    PEGASUS,
+    GRIFFIN,
+    HIPPOGRIFF,
 ];
 
 /// The species of a name.
@@ -271,6 +400,7 @@ pub fn named(name: &str) -> Option<&'static Species> {
     ALL.iter().find(|species| species.name == name)
 }
 
+/// The smooth coat of an animal that lives where it is warm.
 const SHORT: Hair = Hair {
     body: 0.010,
     ruff: 0.012,
@@ -279,85 +409,677 @@ const SHORT: Hair = Hair {
     legs: 0.005,
     face: 0.004,
     ears: 0.004,
+    mane: 0.0,
+    plumes: 0.0,
+    scaled: 0.0,
 };
 
-macro_rules! plain {
-    ($name:literal, $family:ident, $page:ident, $tall:literal, $foot:ident, $nose:ident, $iris:expr, $pupil:ident, $coat:ident) => {
-        Species {
-            name: $name,
-            family: Family::$family,
-            often: 1.0,
-            page: &kinds::$page,
-            tall: $tall,
-            foot: Foot::$foot,
-            nose: Nose::$nose,
-            iris: $iris,
-            pupil: Pupil::$pupil,
-            hair: SHORT,
-            heads: 1,
-            tails: 1,
-            coats: &[coats::$coat],
-        }
-    };
-}
+/// The lioness.
+pub const LIONESS: Species = Species {
+    name: "lioness",
+    family: Family::Cats,
+    often: 1.0,
+    page: &kinds::LIONESS,
+    tall: 1.02,
+    foot: Foot::Paw,
+    iris: [[0.80, 0.62, 0.28], [0.62, 0.44, 0.18]],
+    pupil: Pupil::Round,
+    hair: SHORT,
+    heads: 1,
+    tails: 1,
+    coats: &[coats::LION, coats::WHITE_LION],
 
-/// Species whose faces are still to be mended: nothing asks for them yet but
-/// the drawing tool.
-#[doc(hidden)]
-pub static DRAFTS: [Species; 5] = [
-    plain!(
-        "lioness",
-        Cats,
-        LIONESS,
-        1.05,
-        Paw,
-        Triangle,
-        [[0.80, 0.62, 0.28], [0.62, 0.44, 0.18]],
-        Round,
-        GREY_WOLF
-    ),
-    plain!(
-        "house cat",
-        Cats,
-        HOUSE_CAT,
-        0.26,
-        Paw,
-        Triangle,
-        [[0.62, 0.68, 0.30], [0.44, 0.54, 0.20]],
-        Slit,
-        GREY_WOLF
-    ),
-    plain!(
-        "bear",
-        Bears,
-        BROWN_BEAR,
-        1.05,
-        Paw,
-        Plate,
-        [[0.34, 0.22, 0.12], [0.24, 0.15, 0.09]],
-        Round,
-        GREY_WOLF
-    ),
-    plain!(
-        "horse",
-        Horses,
-        HORSE,
-        1.58,
-        Hoof,
-        Soft,
-        [[0.24, 0.15, 0.09], [0.18, 0.11, 0.07]],
-        Bar,
-        GREY_WOLF
-    ),
-    plain!(
-        "red deer",
-        Deer,
-        RED_DEER,
-        1.20,
-        Cloven,
-        Wet,
-        [[0.26, 0.17, 0.10], [0.18, 0.11, 0.07]],
-        Bar,
-        GREY_WOLF
-    ),
-];
+    fore: None,
+    nose: Nose::Triangle,
+    born: &[Born::new("whiskers", "fan"), Born::new("brush", "tuft")],
+};
+
+/// The lion.
+pub const LION: Species = Species {
+    name: "lion",
+    page: &kinds::LION,
+    tall: 1.15,
+    hair: Hair {
+        mane: 0.115,
+        ..SHORT
+    },
+    ..LIONESS
+};
+
+/// The tiger.
+pub const TIGER: Species = Species {
+    name: "tiger",
+    page: &kinds::TIGER,
+    tall: 1.02,
+    iris: [[0.78, 0.66, 0.30], [0.60, 0.46, 0.16]],
+    hair: Hair {
+        body: 0.014,
+        ruff: 0.022,
+        belly: 0.024,
+        tail: 0.016,
+        legs: 0.007,
+        face: 0.010,
+        ears: 0.006,
+        mane: 0.0,
+        plumes: 0.0,
+        scaled: 0.0,
+    },
+    coats: &[coats::TIGER, coats::WHITE_TIGER],
+    born: &[Born::new("whiskers", "fan")],
+    ..LIONESS
+};
+
+/// The leopard.
+pub const LEOPARD: Species = Species {
+    name: "leopard",
+    page: &kinds::LEOPARD,
+    tall: 0.70,
+    iris: [[0.70, 0.68, 0.36], [0.54, 0.50, 0.22]],
+    coats: &[coats::LEOPARD, coats::BLACK_PANTHER],
+    born: &[Born::new("whiskers", "fan")],
+    ..LIONESS
+};
+
+/// The snow leopard.
+pub const SNOW_LEOPARD: Species = Species {
+    name: "snow leopard",
+    page: &kinds::SNOW_LEOPARD,
+    tall: 0.62,
+    iris: [[0.66, 0.70, 0.62], [0.46, 0.52, 0.46]],
+    hair: Hair {
+        body: 0.026,
+        ruff: 0.034,
+        belly: 0.050,
+        tail: 0.050,
+        legs: 0.014,
+        face: 0.014,
+        ears: 0.012,
+        mane: 0.0,
+        plumes: 0.0,
+        scaled: 0.0,
+    },
+    coats: &[coats::SNOW_LEOPARD],
+    born: &[Born::new("whiskers", "fan")],
+    ..LIONESS
+};
+
+/// The house cat.
+pub const HOUSE_CAT: Species = Species {
+    name: "house cat",
+    family: Family::Cats,
+    often: 2.0,
+    page: &kinds::HOUSE_CAT,
+    tall: 0.27,
+    foot: Foot::Paw,
+    iris: [[0.62, 0.68, 0.30], [0.44, 0.54, 0.20]],
+    pupil: Pupil::Slit,
+    hair: Hair {
+        body: 0.024,
+        ruff: 0.027,
+        belly: 0.034,
+        tail: 0.038,
+        legs: 0.014,
+        face: 0.018,
+        ears: 0.010,
+        mane: 0.0,
+        plumes: 0.0,
+        scaled: 0.0,
+    },
+    heads: 1,
+    tails: 1,
+    coats: &[
+        coats::TABBY,
+        coats::TABBY_AND_WHITE,
+        coats::BLACK,
+        coats::GINGER,
+        coats::CALICO,
+        coats::TUXEDO,
+        coats::WHITE,
+        coats::SIAMESE,
+        coats::SLATE,
+        coats::SILVER_TABBY,
+    ],
+
+    fore: None,
+    nose: Nose::Triangle,
+    born: &[Born::new("whiskers", "fan")],
+};
+
+/// The brown bear.
+pub const BROWN_BEAR: Species = Species {
+    name: "brown bear",
+    family: Family::Bears,
+    often: 1.0,
+    page: &kinds::BROWN_BEAR,
+    tall: 1.15,
+    foot: Foot::Paw,
+    iris: [[0.34, 0.22, 0.12], [0.24, 0.15, 0.09]],
+    pupil: Pupil::Round,
+    hair: Hair {
+        body: 0.034,
+        ruff: 0.040,
+        belly: 0.046,
+        tail: 0.030,
+        legs: 0.017,
+        face: 0.016,
+        ears: 0.018,
+        mane: 0.0,
+        plumes: 0.0,
+        scaled: 0.0,
+    },
+    heads: 1,
+    tails: 1,
+    coats: &[
+        coats::BROWN_BEAR,
+        coats::GRIZZLY,
+        coats::BLACK_BEAR,
+        coats::POLAR_BEAR,
+    ],
+
+    fore: None,
+    nose: Nose::Plate,
+    born: &[],
+};
+
+/// The polar bear.
+pub const POLAR_BEAR: Species = Species {
+    name: "polar bear",
+    page: &kinds::POLAR_BEAR,
+    tall: 1.35,
+    iris: [[0.22, 0.14, 0.09], [0.15, 0.09, 0.06]],
+    hair: Hair {
+        body: 0.023,
+        ruff: 0.025,
+        belly: 0.046,
+        tail: 0.030,
+        legs: 0.018,
+        face: 0.010,
+        ears: 0.014,
+        mane: 0.0,
+        plumes: 0.0,
+        scaled: 0.0,
+    },
+    coats: &[coats::POLAR_BEAR],
+    ..BROWN_BEAR
+};
+
+/// The black bear.
+pub const BLACK_BEAR: Species = Species {
+    name: "black bear",
+    page: &kinds::BLACK_BEAR,
+    tall: 0.88,
+    hair: Hair {
+        body: 0.027,
+        ruff: 0.031,
+        belly: 0.038,
+        tail: 0.030,
+        legs: 0.022,
+        face: 0.010,
+        ears: 0.016,
+        mane: 0.0,
+        plumes: 0.0,
+        scaled: 0.0,
+    },
+    coats: &[coats::BLACK_BEAR, coats::CINNAMON],
+    ..BROWN_BEAR
+};
+
+/// The panda.
+pub const PANDA: Species = Species {
+    name: "panda",
+    page: &kinds::PANDA,
+    tall: 0.78,
+    iris: [[0.26, 0.17, 0.10], [0.17, 0.11, 0.07]],
+    hair: Hair {
+        body: 0.030,
+        ruff: 0.034,
+        belly: 0.040,
+        tail: 0.040,
+        legs: 0.018,
+        face: 0.022,
+        ears: 0.022,
+        mane: 0.0,
+        plumes: 0.0,
+        scaled: 0.0,
+    },
+    coats: &[coats::PANDA],
+    ..BROWN_BEAR
+};
+
+/// The horse. Its mane, its forelock and the long hair of its tail are parts of
+/// their own, which the slim tail of the page carries.
+pub const HORSE: Species = Species {
+    name: "horse",
+    family: Family::Horses,
+    often: 1.0,
+    page: &kinds::HORSE,
+    tall: 1.55,
+    foot: Foot::Hoof,
+    iris: [[0.24, 0.15, 0.09], [0.18, 0.11, 0.07]],
+    pupil: Pupil::Bar,
+    hair: Hair {
+        body: 0.005,
+        ruff: 0.005,
+        belly: 0.005,
+        tail: 0.012,
+        legs: 0.004,
+        face: 0.003,
+        ears: 0.004,
+        mane: 0.0,
+        plumes: 0.0,
+        scaled: 0.0,
+    },
+    heads: 1,
+    tails: 1,
+    coats: &[
+        coats::BAY,
+        coats::CHESTNUT,
+        coats::BLACK,
+        coats::DAPPLE_GREY,
+        coats::PALOMINO,
+        coats::PIEBALD,
+        coats::WHITE,
+    ],
+
+    fore: None,
+    nose: Nose::Soft,
+    born: &[Born::new("mane", "falling"), Born::new("brush", "flowing")],
+};
+
+/// The pony.
+pub const PONY: Species = Species {
+    name: "pony",
+    page: &kinds::PONY,
+    tall: 1.08,
+    hair: Hair {
+        body: 0.014,
+        ruff: 0.016,
+        belly: 0.020,
+        tail: 0.016,
+        legs: 0.012,
+        face: 0.006,
+        ears: 0.010,
+        mane: 0.0,
+        plumes: 0.0,
+        scaled: 0.0,
+    },
+    coats: &[
+        coats::SKEWBALD,
+        coats::CHESTNUT,
+        coats::BAY,
+        coats::BLACK,
+        coats::PALOMINO,
+        coats::PIEBALD,
+        coats::DAPPLE_GREY,
+    ],
+    ..HORSE
+};
+
+/// The donkey.
+pub const DONKEY: Species = Species {
+    name: "donkey",
+    page: &kinds::DONKEY,
+    tall: 1.10,
+    hair: Hair {
+        body: 0.014,
+        ruff: 0.016,
+        belly: 0.018,
+        tail: 0.012,
+        legs: 0.008,
+        face: 0.007,
+        ears: 0.012,
+        mane: 0.0,
+        plumes: 0.0,
+        scaled: 0.0,
+    },
+    coats: &[coats::DONKEY, coats::BROWN_DONKEY],
+    born: &[Born::new("mane", "standing"), Born::new("brush", "tuft")],
+    ..HORSE
+};
+
+/// The zebra.
+pub const ZEBRA: Species = Species {
+    name: "zebra",
+    page: &kinds::ZEBRA,
+    tall: 1.30,
+    hair: Hair {
+        body: 0.006,
+        ruff: 0.006,
+        belly: 0.006,
+        tail: 0.008,
+        legs: 0.004,
+        face: 0.003,
+        ears: 0.006,
+        mane: 0.0,
+        plumes: 0.0,
+        scaled: 0.0,
+    },
+    coats: &[coats::ZEBRA],
+    born: &[Born::new("mane", "standing"), Born::new("brush", "tuft")],
+    ..HORSE
+};
+
+/// The red deer.
+pub const RED_DEER: Species = Species {
+    name: "red deer",
+    family: Family::Deer,
+    often: 1.0,
+    page: &kinds::RED_DEER,
+    tall: 1.20,
+    foot: Foot::Cloven,
+    iris: [[0.26, 0.17, 0.10], [0.18, 0.11, 0.07]],
+    pupil: Pupil::Bar,
+    hair: Hair {
+        body: 0.010,
+        ruff: 0.022,
+        belly: 0.014,
+        tail: 0.018,
+        legs: 0.005,
+        face: 0.005,
+        ears: 0.010,
+        mane: 0.0,
+        plumes: 0.0,
+        scaled: 0.0,
+    },
+    heads: 1,
+    tails: 1,
+    coats: &[coats::RED_DEER, coats::WINTER_DEER],
+
+    fore: None,
+    nose: Nose::Wet,
+    born: &[Born::new("antlers", "stag")],
+};
+
+/// The fallow deer.
+pub const FALLOW_DEER: Species = Species {
+    name: "fallow deer",
+    page: &kinds::FALLOW_DEER,
+    tall: 0.90,
+    hair: Hair {
+        body: 0.010,
+        ruff: 0.012,
+        belly: 0.014,
+        tail: 0.026,
+        legs: 0.005,
+        face: 0.005,
+        ears: 0.010,
+        mane: 0.0,
+        plumes: 0.0,
+        scaled: 0.0,
+    },
+    coats: &[coats::FALLOW_DEER, coats::WINTER_DEER, coats::WHITE],
+    born: &[Born::new("antlers", "moose")],
+    ..RED_DEER
+};
+
+/// The reindeer.
+pub const REINDEER: Species = Species {
+    name: "reindeer",
+    page: &kinds::REINDEER,
+    tall: 1.12,
+    hair: Hair {
+        body: 0.024,
+        ruff: 0.040,
+        belly: 0.034,
+        tail: 0.034,
+        legs: 0.012,
+        face: 0.010,
+        ears: 0.014,
+        mane: 0.0,
+        plumes: 0.0,
+        scaled: 0.0,
+    },
+    coats: &[coats::REINDEER, coats::WHITE_REINDEER],
+    born: &[Born::new("antlers", "stag")],
+    ..RED_DEER
+};
+
+/// The cow.
+pub const COW: Species = Species {
+    name: "cow",
+    family: Family::Cattle,
+    often: 1.0,
+    page: &kinds::COW,
+    tall: 1.40,
+    foot: Foot::Cloven,
+    iris: [[0.22, 0.14, 0.09], [0.15, 0.09, 0.06]],
+    pupil: Pupil::Bar,
+    hair: Hair {
+        body: 0.006,
+        ruff: 0.007,
+        belly: 0.006,
+        tail: 0.006,
+        legs: 0.004,
+        face: 0.004,
+        ears: 0.010,
+        mane: 0.0,
+        plumes: 0.0,
+        scaled: 0.0,
+    },
+    heads: 1,
+    tails: 1,
+    coats: &[
+        coats::HOLSTEIN,
+        coats::BROWN_COW,
+        coats::SKEWBALD,
+        coats::BLACK,
+        coats::CREAM,
+    ],
+
+    fore: None,
+    nose: Nose::Wet,
+    born: &[Born::new("horns", "bull"), Born::new("brush", "tuft")],
+};
+
+/// The highland cow.
+pub const HIGHLAND_COW: Species = Species {
+    name: "highland cow",
+    page: &kinds::HIGHLAND_COW,
+    tall: 1.12,
+    hair: Hair {
+        body: 0.062,
+        ruff: 0.076,
+        belly: 0.085,
+        tail: 0.016,
+        legs: 0.030,
+        face: 0.050,
+        ears: 0.060,
+        mane: 0.0,
+        plumes: 0.0,
+        scaled: 0.0,
+    },
+    coats: &[
+        coats::HIGHLAND,
+        coats::BLACK,
+        coats::CREAM,
+        coats::BROWN_COW,
+    ],
+    born: &[Born::new("horns", "bull"), Born::new("brush", "tuft")],
+    ..COW
+};
+
+/// The goat.
+pub const GOAT: Species = Species {
+    name: "goat",
+    page: &kinds::GOAT,
+    tall: 0.72,
+    iris: [[0.76, 0.60, 0.28], [0.58, 0.42, 0.16]],
+    hair: Hair {
+        body: 0.020,
+        ruff: 0.022,
+        belly: 0.028,
+        tail: 0.026,
+        legs: 0.007,
+        face: 0.007,
+        ears: 0.008,
+        mane: 0.0,
+        plumes: 0.0,
+        scaled: 0.0,
+    },
+    coats: &[
+        coats::BEZOAR,
+        coats::WHITE,
+        coats::VALAIS,
+        coats::PATCHED,
+        coats::BLACK,
+    ],
+    nose: Nose::Soft,
+    born: &[Born::new("horns", "goat")],
+    ..COW
+};
+
+/// The sheep.
+pub const SHEEP: Species = Species {
+    name: "sheep",
+    page: &kinds::SHEEP,
+    tall: 0.70,
+    iris: [[0.62, 0.48, 0.24], [0.44, 0.31, 0.14]],
+    hair: Hair {
+        body: 0.040,
+        ruff: 0.042,
+        belly: 0.056,
+        tail: 0.044,
+        legs: 0.010,
+        face: 0.008,
+        ears: 0.006,
+        mane: 0.0,
+        plumes: 0.0,
+        scaled: 0.0,
+    },
+    coats: &[coats::WOOL, coats::BLACKFACE, coats::BLACK],
+    born: &[],
+    ..COW
+};
+
+/// The wild boar.
+pub const WILD_BOAR: Species = Species {
+    name: "wild boar",
+    family: Family::Pigs,
+    often: 1.0,
+    page: &kinds::WILD_BOAR,
+    tall: 0.85,
+    foot: Foot::Cloven,
+    iris: [[0.26, 0.16, 0.09], [0.18, 0.10, 0.06]],
+    pupil: Pupil::Round,
+    hair: Hair {
+        body: 0.034,
+        ruff: 0.050,
+        belly: 0.030,
+        tail: 0.026,
+        legs: 0.010,
+        face: 0.016,
+        ears: 0.018,
+        mane: 0.0,
+        plumes: 0.0,
+        scaled: 0.0,
+    },
+    heads: 1,
+    tails: 1,
+    coats: &[coats::WILD_BOAR, coats::PIGLET],
+
+    fore: None,
+    nose: Nose::Plate,
+    born: &[],
+};
+
+/// The house pig.
+pub const PIG: Species = Species {
+    name: "pig",
+    page: &kinds::PIG,
+    tall: 0.78,
+    iris: [[0.34, 0.24, 0.16], [0.24, 0.16, 0.10]],
+    // Bristles too short and too few to stand: painted alone.
+    hair: Hair {
+        body: 0.0015,
+        ruff: 0.0015,
+        belly: 0.0015,
+        tail: 0.0015,
+        legs: 0.0015,
+        face: 0.0015,
+        ears: 0.0015,
+        mane: 0.0,
+        plumes: 0.0,
+        scaled: 0.0,
+    },
+    coats: &[coats::PINK_PIG, coats::PIED_PIG, coats::SADDLEBACK],
+    ..WILD_BOAR
+};
+
+/// The unicorn.
+pub const UNICORN: Species = Species {
+    name: "unicorn",
+    often: 0.5,
+    tall: 1.45,
+    foot: Foot::Cloven,
+    iris: [[0.34, 0.48, 0.66], [0.20, 0.30, 0.48]],
+    born: &[
+        Born::new("unicorn", ""),
+        Born::new("mane", "falling"),
+        Born::new("brush", "flowing"),
+    ],
+    coats: &[coats::WHITE, coats::BLACK],
+    ..HORSE
+};
+
+/// The horse with wings.
+pub const PEGASUS: Species = Species {
+    name: "pegasus",
+    often: 0.5,
+    born: &[
+        Born::new("wings", "angel"),
+        Born::new("mane", "falling"),
+        Born::new("brush", "flowing"),
+    ],
+    coats: &[coats::WHITE, coats::PALOMINO, coats::DAPPLE_GREY],
+    ..HORSE
+};
+
+/// The griffin: an eagle before, a lion behind.
+pub const GRIFFIN: Species = Species {
+    name: "griffin",
+    often: 0.5,
+    page: &kinds::GRIFFIN,
+    tall: 1.10,
+    fore: Some(Foot::Talons),
+    nose: Nose::Button,
+    iris: [[0.95, 0.70, 0.18], [0.78, 0.46, 0.08]],
+    hair: Hair {
+        ruff: 0.020,
+        belly: 0.020,
+        plumes: 0.55,
+        scaled: 0.27,
+        ..SHORT
+    },
+    born: &[
+        Born::new("beak", "eagle"),
+        Born::new("wings", "hawk"),
+        Born::new("brush", "tuft"),
+    ],
+    coats: &[coats::GOLDEN_GRIFFIN, coats::WHITE_HEADED_GRIFFIN],
+    ..LIONESS
+};
+
+/// The hippogriff: an eagle before, a horse behind.
+pub const HIPPOGRIFF: Species = Species {
+    name: "hippogriff",
+    often: 0.5,
+    page: &kinds::HIPPOGRIFF,
+    tall: 1.50,
+    fore: Some(Foot::Talons),
+    nose: Nose::Button,
+    iris: [[0.95, 0.70, 0.18], [0.78, 0.46, 0.08]],
+    pupil: Pupil::Round,
+    hair: Hair {
+        ruff: 0.018,
+        plumes: 0.55,
+        scaled: 0.29,
+        ..SHORT
+    },
+    born: &[
+        Born::new("beak", "eagle"),
+        Born::new("wings", "hawk"),
+        Born::new("brush", "flowing"),
+    ],
+    coats: &[coats::DAPPLED_HIPPOGRIFF],
+    ..HORSE
+};

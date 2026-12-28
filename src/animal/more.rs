@@ -12,6 +12,7 @@ use super::bones::{CRANIUM, TAILS};
 use super::hide::{Corner, JAW, LIDS};
 use super::parts::Part;
 use super::skin::Skin;
+use crate::avatar::AvatarMesh;
 use crate::det::Rot;
 use crate::mesh::PolyMesh;
 use crate::rig::skin::Influence;
@@ -55,13 +56,15 @@ pub(super) type Copied = Vec<(usize, Quat, f32)>;
 
 /// Puts a body's further heads and tails on, `tall` at the withers. `eyes` is
 /// what the first head has in the eyes' draw; what the others have there is
-/// returned, and whether the first one's own stays.
+/// returned, and whether the first one's own stays. Each head gets the horns
+/// the first one has among what is `worn`.
 pub(super) fn put_on(
     rig: &mut Rig,
     skin: &mut Skin,
     [heads, tails]: [u8; 2],
     tall: f32,
     eyes: Option<&PolyMesh>,
+    worn: &mut [AvatarMesh],
 ) -> (Copied, PolyMesh, bool) {
     let mut copied = Copied::new();
     let mut beside = PolyMesh::new();
@@ -91,7 +94,18 @@ pub(super) fn put_on(
         let root = rig.joints[FIRST[0]].position;
         let share = f32::from(heads - 1) / f32::from(HEADS - 1);
         let wide = 24.0 + 44.0 * share;
-        let headed: Vec<usize> = FIRST.into_iter().chain(LIDS..JAW + EARS_AFTER).collect();
+        let mut headed: Vec<usize> = FIRST.into_iter().chain(LIDS..JAW + EARS_AFTER).collect();
+        for joint in JAW + EARS_AFTER..rig.joints.len() {
+            // What its horns and feelers hang on.
+            let on = rig.joints[joint].parent;
+            if on.is_some_and(|parent| headed.contains(&parent)) {
+                headed.push(joint);
+            }
+        }
+        let horns: Vec<PolyMesh> = worn
+            .iter()
+            .map(|own| held(&own.mesh, &headed, true))
+            .collect();
         let part = |_: Part, hold: &[Influence; 4]| {
             hold.iter()
                 .filter(|own| own.weight > 0.0 && headed.contains(&usize::from(own.joint)))
@@ -115,9 +129,15 @@ pub(super) fn put_on(
             if let Some(eyes) = eyes {
                 beside.append(&moved(eyes, &stand, &own));
             }
+            for (own_mesh, horns) in worn.iter_mut().zip(&horns) {
+                own_mesh.mesh.append(&moved(horns, &stand, &own));
+            }
         }
         if !stays {
             drop_first(skin, |own, hold| part(own, hold) > 0.6);
+            for own in worn {
+                own.mesh = held(&own.mesh, &headed, false);
+            }
         }
     }
     (copied, beside, stays)
@@ -307,7 +327,28 @@ fn drop_first(skin: &mut Skin, part: impl Fn(Part, &[Influence; 4]) -> bool) {
         .retain(|triangle| triangle.iter().all(|&corner| there[corner as usize]));
 }
 
-/// What the first head has in the eyes' draw, on another.
+/// What of a mesh the joints `by` hold, or what they do not.
+fn held(mesh: &PolyMesh, by: &[usize], wanted: bool) -> PolyMesh {
+    let mut mesh = mesh.clone();
+    let holds: Vec<bool> = mesh
+        .skin
+        .iter()
+        .map(|hold| {
+            let held = hold
+                .iter()
+                .filter(|own| by.contains(&usize::from(own.joint)))
+                .map(|own| own.weight)
+                .sum::<f32>();
+            held > 0.5
+        })
+        .collect();
+    mesh.faces
+        .retain(|face| face.iter().all(|&at| holds[at as usize]) == wanted);
+    mesh.compact();
+    mesh
+}
+
+/// What the first head has in the eyes' draw or on its brow, on another.
 fn moved(mesh: &PolyMesh, stand: &Stand, own: &[Option<u16>]) -> PolyMesh {
     let mut mesh = mesh.clone();
     for at in &mut mesh.positions {

@@ -1,5 +1,6 @@
 //! Where a piece sits: any place of the body, named once on the resting
-//! figure and found again on every person.
+//! figure and found again on every person, and on every animal
+//! ([`super::beast`]).
 
 use glam::Vec3;
 
@@ -61,6 +62,11 @@ pub(crate) struct Body<'a> {
     pub clothes: Option<&'a [f32]>,
     /// Whether this piece sits on the clothes. What grows sits on the skin.
     pub worn: bool,
+    /// Whether it is an animal: see [`super::beast`].
+    beast: bool,
+    /// Whether it is an animal stood upright, its nose up and its belly to the
+    /// front, for a piece made for somebody's back.
+    pub upright: bool,
 }
 
 impl<'a> Body<'a> {
@@ -74,6 +80,8 @@ impl<'a> Body<'a> {
             tone,
             clothes: None,
             worn: false,
+            beast: false,
+            upright: false,
         };
         let tall = shaped.points.iter().fold(0.0f32, |tall, at| tall.max(at.y));
         body.scale = tall / TALL;
@@ -82,10 +90,40 @@ impl<'a> Body<'a> {
         body
     }
 
+    /// An animal as the makers see a person: `template` has the places of its
+    /// skin, `scale` and `head` are what a maker takes for its size and its
+    /// head's.
+    pub fn beast(
+        shaped: &'a Shaped,
+        template: &'static Template,
+        rig: &'a mut Rig,
+        [scale, head]: [f32; 2],
+        tone: Vec3,
+        upright: bool,
+    ) -> Self {
+        Self {
+            shaped,
+            template,
+            rig,
+            scale,
+            head,
+            tone,
+            clothes: None,
+            worn: false,
+            beast: true,
+            upright,
+        }
+    }
+
     /// A joint's place at rest.
     #[must_use]
     pub fn joint(&self, joint: usize) -> Vec3 {
-        self.rig.joints[joint].position
+        let at = self.rig.joints[joint].position;
+        if self.upright {
+            super::beast::raised(at)
+        } else {
+            at
+        }
     }
 
     /// Hangs a new joint on the rig, and says which it is.
@@ -93,6 +131,16 @@ impl<'a> Body<'a> {
     /// It is no part of the limb it hangs on, or a leg would be taken to end
     /// in the wing on its ankle and be planted on that.
     pub fn attach(&mut self, parent: usize, at: Vec3, role: Role) -> Option<usize> {
+        let at = if self.upright {
+            super::beast::laid(at)
+        } else {
+            at
+        };
+        let parent = if self.beast {
+            super::beast::carrier(parent)
+        } else {
+            parent
+        };
         let joint = self.rig.attach(parent, at, role)?;
         let zone = &mut self.rig.joints[joint].zone;
         if matches!(

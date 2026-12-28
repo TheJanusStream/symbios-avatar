@@ -74,7 +74,7 @@ impl Fan {
 }
 
 fn steel(piece: &Piece, body: &mut Body, grown: &mut Grown) {
-    let open = open(piece);
+    let open = open(piece, body);
     let mut frame = Frame::new(piece, body, open);
     frame.at += frame.out * 0.022 * frame.scale;
     let size = body.scale * piece.grown(Slider::Size, 1.05, 0.30);
@@ -280,7 +280,7 @@ fn steel(piece: &Piece, body: &mut Body, grown: &mut Grown) {
 }
 
 fn light(piece: &Piece, body: &mut Body, grown: &mut Grown) {
-    let open = open(piece);
+    let open = open(piece, body);
     let frame = Frame::new(piece, body, open);
     let size = body.scale * piece.grown(Slider::Size, 1.05, 0.30);
     let long = size * piece.grown(Slider::Length, 1.0, 0.28);

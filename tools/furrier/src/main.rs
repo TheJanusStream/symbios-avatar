@@ -524,7 +524,7 @@ fn thinned(path: &str, most: [f32; 2]) {
     let word = |at: usize| usize::from(u16::from_le_bytes([bytes[2 * at], bytes[2 * at + 1]]));
     // As long as the cut is: what lies behind it is an earlier list.
     let mut end = 5 + word(0) * 8 + word(1) * 5 + word(2) * 3;
-    for _ in 0..3 {
+    for _ in 0..4 {
         end += 3 + word(end) * 4 + word(end + 1) * 3 + word(end + 2) * 3;
     }
     let mut out = bytes[..2 * end].to_vec();
@@ -533,6 +533,7 @@ fn thinned(path: &str, most: [f32; 2]) {
         thin_foot(Foot::Paw, most[1]),
         thin_foot(Foot::Hoof, most[1]),
         thin_foot(Foot::Cloven, most[1]),
+        thin_foot(Foot::Talons, most[1]),
     ];
     for list in lists {
         out.extend((list.len() as u16).to_le_bytes());

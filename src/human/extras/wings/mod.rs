@@ -21,7 +21,7 @@ use glam::{Vec2, Vec3};
 use super::make::mirrored;
 use super::seat::Body;
 use super::{Finish, Grown, Hold, Maker, Piece};
-use crate::det::DetMath;
+use crate::det::{DetMath, Rot};
 use crate::extras::{Kind, Slider, Style};
 use crate::mesh::{PolyMesh, VertexSkin};
 use crate::rig::{Influence, Moving, Role};
@@ -221,8 +221,11 @@ fn grow(piece: &Piece, body: &mut Body, grown: &mut Grown) {
 const CHEST: usize = 7;
 
 /// How open a wing stands: `0` folded, `0.5` as designed, `1` spread.
-fn open(piece: &Piece) -> f32 {
+fn open(piece: &Piece, body: &Body) -> f32 {
     let asked = piece.extra.spread;
+    if body.upright {
+        return (0.5 + 0.5 * asked).clamp(0.0, 1.08);
+    }
     // Folding ends at folded; spreading may go a little past flat.
     let step = if asked < 0.0 { 0.22 } else { 0.20 };
     (0.5 + step * asked).clamp(0.0, 1.08)
@@ -252,12 +255,35 @@ struct Frame {
     trail: f32,
     /// How far it leans back, by each metre up.
     lean: f32,
+    /// How far the whole wing is turned in its own plane, up toward the head,
+    /// in radians.
+    forward: f32,
     /// This person's height over the reference figure's.
     scale: f32,
 }
 
 impl Frame {
+    /// An animal's wing leaves the shoulder's side rather than the blade. What
+    /// sweeps a person's back raises an animal's, and folded it lies down along
+    /// the flank.
+    fn beast(piece: &Piece, body: &Body, open: f32) -> Self {
+        let seat = body.on_body(Vec3::new(0.10, 1.352 + 0.035 * piece.extra.place, -0.052));
+        Self {
+            at: seat.at + seat.out * 0.006 * body.scale,
+            out: seat.out,
+            sweep: as_open(open, [-1.20, 0.66, 0.30]),
+            cup: as_open(open, [0.0, 0.62, 0.45]) / body.scale,
+            trail: as_open(open, [0.0, 0.10, 0.10]) / body.scale,
+            lean: 0.0,
+            forward: 0.22 * piece.extra.lean,
+            scale: body.scale,
+        }
+    }
+
     fn new(piece: &Piece, body: &Body, open: f32) -> Self {
+        if body.upright {
+            return Self::beast(piece, body, open);
+        }
         let up = 1.352 + 0.035 * piece.extra.place;
         let seat = body.on_body(Vec3::new(0.052, up, -0.095));
         let sweep = as_open(open, [0.92, 0.72, 0.42]) - 0.16 * piece.extra.lean;
@@ -268,12 +294,18 @@ impl Frame {
             cup: as_open(open, [0.55, 0.62, 0.45]) / body.scale,
             trail: 0.10 / body.scale,
             lean: 0.16,
+            forward: 0.0,
             scale: body.scale,
         }
     }
 
     /// A point of the flat wing where it belongs.
     fn place(&self, flat: Vec3) -> Vec3 {
+        let flat = if self.forward == 0.0 {
+            flat
+        } else {
+            Rot::z(self.forward) * flat
+        };
         let turned = (self.cup * flat.x).clamp(-1.4, 1.4);
         // It never bends back past straight out.
         let (x, back) = if turned.abs() < 1.0e-3 {
@@ -414,7 +446,12 @@ impl Pair {
             .iter()
             .flat_map(|part| &part.2.positions)
             .fold(f32::MAX, |low, at| low.min(at.y));
-        let floor = 0.035 * frame.scale;
+        // An animal's trail behind it.
+        let floor = if body.upright {
+            f32::MIN
+        } else {
+            0.035 * frame.scale
+        };
         let fit = if low < floor {
             ((frame.at.y - floor) / (frame.at.y - low)).clamp(0.05, 1.0)
         } else {
@@ -478,10 +515,16 @@ impl Pair {
             let strokes = if stir.late {
                 vec![(root, Vec3::Y, 1.0, 0.0), (wrist, Vec3::Y, 0.35, 0.86)]
             } else {
+                // Down is another way for whoever goes on four feet.
+                let (about, far) = if body.upright {
+                    (Vec3::Y, 1.45)
+                } else {
+                    (facing, 1.0)
+                };
                 vec![
-                    (root, facing, 1.0, 0.5),
-                    (elbow, facing, 0.45, 0.36),
-                    (wrist, facing, 0.75, 0.26),
+                    (root, about, far, 0.5),
+                    (elbow, about, 0.45 * far, 0.36),
+                    (wrist, about, 0.75 * far, 0.26),
                 ]
             };
             for (joint, about, share, phase) in strokes {

@@ -167,7 +167,7 @@ fn trailing(mesh: &mut PolyMesh, shaped: &Shaped, unit: f32) {
 
 /// Winds every triangle toward the side its shading faces: a renderer turns
 /// the normals of what it sees from behind.
-fn faced(mesh: &mut PolyMesh) {
+pub(crate) fn faced(mesh: &mut PolyMesh) {
     for face in &mut mesh.faces {
         let [a, b, c] = [face[0], face[1], face[2]].map(|at| at as usize);
         let [p, q, r] = [a, b, c].map(|at| mesh.positions[at]);

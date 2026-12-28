@@ -241,7 +241,7 @@ impl Sail {
 }
 
 pub(super) fn grow(piece: &Piece, body: &mut Body, grown: &mut Grown) {
-    let open = open(piece);
+    let open = open(piece, body);
     let name = piece.style.name;
     let clear = matches!(name, "fairy" | "dragonfly");
     let mut frame = Frame::new(piece, body, open);

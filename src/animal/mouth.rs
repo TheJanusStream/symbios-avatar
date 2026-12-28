@@ -6,7 +6,7 @@ use glam::{Quat, Vec3};
 use super::hide::JAW;
 use super::page::{Page, SKULL};
 use super::parts::{Foot, OF_HEAD, held};
-use super::sculpt::{Sculpt, along, mouth_at, mouth_corner};
+use super::sculpt::{Sculpt, along, lips_at, mouth_at, mouth_corner};
 use crate::det::DetMath;
 use crate::mesh::PolyMesh;
 
@@ -98,7 +98,7 @@ fn teeth(row: &mut PolyMesh, page: &Page, sculpt: &Sculpt, foot: Foot, upper: bo
     // As long as the jaw is deep that has to hide them.
     let deep = (page.skull_at(tip)[3] / 0.110).clamp(0.45, 1.3);
     let put = |row: &mut PolyMesh, x: f32, z: f32, tall: f32, wide: f32, flat: f32| {
-        let gum = mouth_at(page, z.max(corner)) - way * if upper { 0.018 } else { 0.026 };
+        let gum = lips_at(page, x, z.max(corner)) - way * if upper { 0.018 } else { 0.026 };
         let run = head.up() * way;
         let tall = tall * deep;
         let (at, share) = behind_lips(
@@ -133,7 +133,13 @@ fn teeth(row: &mut PolyMesh, page: &Page, sculpt: &Sculpt, foot: Foot, upper: bo
     }
     // A lower fang stands before the upper one.
     let fang = tip - long * if upper { 0.02 } else { -0.05 };
-    put(row, within(page, fang).max(0.02), fang, 0.080, 0.013, 1.1);
+    // Beside a cat's nose, however thick the pads are before it.
+    let least = if page.muzzle[7] > 0.0 {
+        page.nose[0] * 1.15
+    } else {
+        0.02
+    };
+    put(row, within(page, fang).max(least), fang, 0.080, 0.013, 1.1);
     for k in 0..3 {
         let x = 0.009 + 0.017 * k as f32;
         put(

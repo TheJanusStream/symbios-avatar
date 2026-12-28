@@ -182,6 +182,16 @@ impl Kind {
         self.styles.iter().find(|style| style.name == name)
     }
 
+    /// Whether an animal can wear it. The others belong on a person's face, limbs
+    /// or clothes.
+    #[must_use]
+    pub fn fits_animals(&self) -> bool {
+        matches!(
+            self.name,
+            "horns" | "antlers" | "unicorn" | "crystals" | "antennae" | "halo" | "wings" | "spines"
+        )
+    }
+
     /// Whether a design is put on over the clothes, and so sits on a sleeve
     /// where there is one. Everything else grows out of the skin, and comes
     /// through whatever is worn there.
@@ -205,6 +215,23 @@ pub fn kinds() -> impl Iterator<Item = &'static Kind> {
         .iter()
         .map(|marker| &marker.kind);
     grown.chain(painted)
+}
+
+/// The style that says an animal has none of a kind it is born with: no design
+/// is called so, and a piece without a design is not drawn but still stands in
+/// for the animal's own.
+pub const NONE: &str = "none";
+
+/// Every kind of piece an animal can have, in the order an editor offers them:
+/// what of a person's fits one, and what only an animal has.
+pub fn animal_kinds() -> impl Iterator<Item = &'static Kind> {
+    let own = [
+        &crate::animal::mane::MANE,
+        &crate::animal::mane::BRUSH,
+        &crate::animal::beak::BEAK,
+        &crate::animal::whiskers::WHISKERS,
+    ];
+    kinds().filter(|kind| kind.fits_animals()).chain(own)
 }
 
 impl Extra {

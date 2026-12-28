@@ -41,7 +41,7 @@ use glam::Vec3;
 
 use super::gait::{Gait, RUN_DUTY, Stride};
 use super::winged::{self, ground::BirdGait};
-use super::{Lead, Pattern};
+use super::{Lead, Pattern, Way};
 use crate::plan::FootKind;
 use crate::rig::Rig;
 
@@ -147,6 +147,9 @@ pub struct Speed {
     /// How a bird goes at this speed (#424) - a walk that turns into a
     /// grounded run, or a hop - or none for any other body.
     bird: Option<BirdGait>,
+    /// Whose way of going the body has, which its gaits and their timing are
+    /// then read from ([`super::manner`]), or none for any other body.
+    way: Option<Way>,
 }
 
 impl Speed {
@@ -155,6 +158,7 @@ impl Speed {
         froude: 0.0,
         pattern: None,
         bird: None,
+        way: None,
     };
 
     /// From a ground speed in metres per second, on this body.
@@ -176,6 +180,7 @@ impl Speed {
                 .four_legged()
                 .then(|| pattern_at(rig, froude, Lead::Right)),
             bird: winged::ground::bird_gait(rig, froude, None),
+            way: rig.way,
         }
     }
 
@@ -190,6 +195,7 @@ impl Speed {
             froude: froude.max(0.0),
             pattern: None,
             bird: None,
+            way: None,
         }
     }
 
@@ -204,6 +210,9 @@ impl Speed {
         };
         Self {
             pattern: Some(match before {
+                Some(before) if self.way.is_some() => self
+                    .way
+                    .map_or(before, |way| way.manner.held(self.froude, before, lead)),
                 Some(before) if winged::bounds(rig) => {
                     Pattern::held_bounding(self.froude, before, lead)
                 }
@@ -245,6 +254,15 @@ impl Speed {
         self.resolved(rig).hops()
     }
 
+    /// This speed on `rig`, in `pattern`.
+    pub(crate) fn on(self, rig: &Rig, pattern: Pattern) -> Self {
+        Self {
+            pattern: Some(pattern),
+            way: rig.way,
+            ..self
+        }
+    }
+
     /// This speed in `pattern`, whatever the speed (#370): a gait asked for
     /// by name rather than by speed.
     #[must_use]
@@ -270,6 +288,7 @@ impl Speed {
         match self.pattern {
             None if rig.four_legged() => Self {
                 pattern: Some(pattern_at(rig, self.froude, Lead::Right)),
+                way: rig.way,
                 ..self
             },
             None if self.bird.is_none() => Self {
@@ -369,7 +388,10 @@ impl Speed {
             return 1.0;
         }
         if let Some(pattern) = self.pattern {
-            return pattern.duty(self.froude);
+            return match self.way {
+                Some(way) => way.duty(pattern, self.froude),
+                None => pattern.duty(self.froude),
+            };
         }
         // A bird's walk runs on without a step, and its hop is a run's
         // (#424).
@@ -429,6 +451,9 @@ impl Speed {
         if let Some(pattern) = self.resolved(rig).pattern {
             if self.froude <= 0.0 {
                 return 0.0;
+            }
+            if let Some(way) = rig.way {
+                return measure_of(rig) * way.stride(self.froude);
             }
             let cycle =
                 measure_of(rig) * QUADRUPED_STRIDE * self.froude.det_powf(QUADRUPED_STRIDE_POWER);
@@ -547,6 +572,7 @@ impl Speed {
                 ),
                 pattern: None,
                 bird: Some(bird),
+                way: None,
             };
         }
         // A standing gait keeps every contact down for the whole cycle, so
@@ -575,7 +601,10 @@ impl Speed {
                 }
                 _ => relative,
             };
-            let froude = relative.det_powf(1.0 / QUADRUPED_STRIDE_POWER);
+            let froude = match rig.way {
+                Some(way) => way.froude(stride.length / (duty * leg)),
+                None => relative.det_powf(1.0 / QUADRUPED_STRIDE_POWER),
+            };
             // The pattern whose footfalls these are, so a canter held below
             // its band or led on the left hands back what produced it; a gait
             // no pattern draws reads as the one its Froude number picks.
@@ -584,6 +613,7 @@ impl Speed {
                 froude,
                 pattern: Some(pattern),
                 bird: None,
+                way: rig.way,
             };
         }
         let step = stride.length / (duty * footfalls);
@@ -595,6 +625,7 @@ impl Speed {
             froude: relative.det_powf(2.0 / GRIEVE_BETA),
             pattern: None,
             bird: None,
+            way: None,
         }
     }
 }
@@ -603,7 +634,9 @@ impl Speed {
 /// beast's walk, trot, canter and gallop ([`Pattern::at`]), and a bat's and a
 /// glider's walk and bound (#424).
 fn pattern_at(rig: &Rig, froude: f32, lead: Lead) -> Pattern {
-    if winged::bounds(rig) {
+    if let Some(way) = rig.way {
+        way.manner.pattern(froude, lead)
+    } else if winged::bounds(rig) {
         Pattern::bounding_at(froude, lead)
     } else {
         Pattern::at(froude, rotary(rig), lead)

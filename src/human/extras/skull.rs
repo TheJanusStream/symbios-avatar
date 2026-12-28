@@ -60,7 +60,7 @@ impl Body<'_> {
     /// Raises the skin round a spot toward `out` where a piece grows from it:
     /// by `high` beside it, dying away `wide` metres from it.
     pub fn swell(&self, grown: &mut Grown, at: Vec3, out: Vec3, wide: f32, high: f32) {
-        for (point, place) in Template::get().places.iter().enumerate() {
+        for (point, place) in self.template.places.iter().enumerate() {
             let near = self.shaped.points[point].distance(at) / wide;
             if near < 1.0 && place.head && !place.inside && place.ear < 0.5 {
                 let share = 1.0 - near * near;

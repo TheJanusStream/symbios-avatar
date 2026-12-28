@@ -199,6 +199,7 @@ fn an_animal() -> AnimalParams {
             leather: Some([some; 3]),
             iris: Some([some; 3]),
         },
+        marks: 4711,
         heads: 2,
         tails: 3,
         ..AnimalParams::default()

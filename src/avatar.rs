@@ -459,7 +459,9 @@ impl Avatar {
             Archetype::Unknown { .. } => {
                 return crate::human::build(record, &HumanoidParams::default(), config);
             }
-            Archetype::Animal(params) => return params.animal().build(config),
+            Archetype::Animal(params) => {
+                return params.animal().build_with(&record.extras, config);
+            }
             Archetype::Quadruped(_) | Archetype::Winged(_) => {}
         }
         let skeleton = record.skeleton();
@@ -864,7 +866,7 @@ impl Avatar {
     /// consumer binds the same one to every hair material it builds.
     #[must_use]
     pub fn strand_mask(&self) -> &'static crate::hair::StrandMask {
-        if self.rig.build.is_some() {
+        if self.rig.build.is_some() || self.pelt.is_some() {
             crate::human::hair::strands::strands()
         } else {
             crate::hair::strand_mask()

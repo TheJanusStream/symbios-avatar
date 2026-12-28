@@ -10,6 +10,7 @@ use glam::Vec3;
 
 use super::face::Face;
 use super::hide::NEUTRAL;
+use super::marks::{self, Own};
 use super::parts::{Nose, Part};
 use super::sculpt::{HeadFrame, nose_at};
 use crate::det::DetMath;
@@ -76,6 +77,63 @@ pub enum Place {
     Stripes,
     /// Hair by hair among the others.
     Ticks,
+    /// Where a lion's mane is, on whoever has one.
+    Mane,
+    /// The head and the upper neck: an eagle's white one.
+    Hood,
+    /// Wherever it has feathers.
+    Plumes,
+    /// A bird's bare skin: the toes and the shank over them.
+    Scales,
+    /// The belly, the throat and the inside of the legs as short hair shows them:
+    /// [`Self::Under`] with a cleaner border, and not under the tail.
+    Below,
+    /// A tiger's stripes: long, sparse and pointed.
+    Slashes,
+    /// A zebra's: broad and all the way round.
+    Bands,
+    /// A leopard's broken rings, and full spots on its legs and its face.
+    Rosettes,
+    /// What is within those rings.
+    RosetteHearts,
+    /// A snow leopard's: larger, softer, further apart.
+    Clouds,
+    /// What is within those.
+    CloudHearts,
+    /// A fawn's small spots over the back and the flanks.
+    Dots,
+    /// Pale rounds, close to each other, as a grey horse has.
+    Dapples,
+    /// A few large patches with a clear edge, over this share of the body. Another
+    /// share lays them elsewhere.
+    Pied(f32),
+    /// Patches that lie elsewhere than [`Self::Patches`], for a third colour.
+    Blotches(f32),
+    /// A patch round each eye, drawn out and down.
+    Goggles,
+    /// A band over the shoulders and the whole forelegs.
+    Yoke,
+    /// The hind legs below this height.
+    Hindlegs(f32),
+    /// Round the root of the tail as far as this, and under the tail.
+    Rump(f32),
+    /// A line over the withers and down each shoulder, this half wide.
+    Cross(f32),
+    /// The line a mane stands on, from the withers to the brow, this half wide.
+    Crest(f32),
+    /// The neck.
+    Neck,
+    /// The face from this share of the head on to the nose.
+    Snout(f32),
+    /// A band low along the flank.
+    Flank,
+    /// A belt round the trunk, this far from the withers; one over the shoulders
+    /// takes the forelegs in.
+    Belt(f32),
+    /// A spot on the back of each ear.
+    EarSpots,
+    /// Lines along the body, as young boars have.
+    Lines,
 }
 
 /// One colour laid over what lies under it.
@@ -106,6 +164,16 @@ pub struct Hair {
     pub face: f32,
     /// On the ears.
     pub ears: f32,
+    /// A lion's mane: round the face, over the neck and down the chest. An
+    /// animal that has none has nought.
+    pub mane: f32,
+    /// How far back from the beak it has feathers and not hair, in shares of
+    /// the withers' height: to the end of the neck at 0.4, to the last ribs at
+    /// one. An animal that has none has nought.
+    pub plumes: f32,
+    /// How high its fore legs are bare and scaled, a bird's: in shares of the
+    /// withers' height.
+    pub scaled: f32,
 }
 
 /// A coat.
@@ -138,7 +206,7 @@ pub(super) fn step(from: f32, to: f32, at: f32) -> f32 {
 }
 
 /// A number between nought and one for a cell of a grid.
-fn cell(x: i32, y: i32, z: i32) -> f32 {
+pub(super) fn cell(x: i32, y: i32, z: i32) -> f32 {
     let mut h =
         (x.wrapping_mul(374_761_393) ^ y.wrapping_mul(668_265_263) ^ z.wrapping_mul(1_274_126_177))
             .cast_unsigned();
@@ -170,24 +238,32 @@ pub(super) struct Chart {
     globe: f32,
     /// The nose's middle, in shares of the head.
     nose: [f32; 2],
+    /// What the hair says of them: [`Hair::mane`], [`Hair::plumes`] and
+    /// [`Hair::scaled`].
+    mane: f32,
+    plumes: f32,
+    scaled: f32,
     kind: Nose,
+    own: Own,
 }
 
 /// What is known of a spot before any stroke is asked for.
 pub(super) struct Seen {
-    spot: Spot,
+    pub(super) spot: Spot,
     /// In shares of the head: across from the middle, up, along.
-    face: Vec3,
+    pub(super) face: Vec3,
     /// How much of the spot belongs to the head.
-    head: f32,
+    pub(super) head: f32,
     /// A slow wander, about nought.
-    wander: f32,
+    pub(super) wander: f32,
     /// How far from the middle of the nearer eye, in radii of its globe.
     eye: f32,
 }
 
 impl Chart {
-    pub(super) fn new(kind: Nose) -> Self {
+    /// The chart of an animal with this hair and nose, whose marks lie where
+    /// this number of its own puts them.
+    pub(super) fn new(hair: &Hair, kind: Nose, marks: u16) -> Self {
         let head = HeadFrame::of(&NEUTRAL);
         let [along, _, up, radius, _] = NEUTRAL.eye;
         Self {
@@ -196,7 +272,11 @@ impl Chart {
             eye: head.at(NEUTRAL.eye_out(), up, along),
             globe: radius * NEUTRAL.head[3],
             nose: nose_at(&NEUTRAL),
+            mane: hair.mane,
+            plumes: hair.plumes,
+            scaled: hair.scaled,
             kind,
+            own: Own::of(marks),
         }
     }
 
@@ -215,6 +295,59 @@ impl Chart {
             head,
             wander: noise(at * 14.0) - 0.5,
             eye: (one - self.eye).length() / self.globe,
+        }
+    }
+
+    /// How much of a spot lies under a lion's mane.
+    pub(super) fn mane(&self, seen: &Seen) -> f32 {
+        let Spot { part, at, .. } = seen.spot;
+        if self.mane <= 0.0 || part != Part::Hide {
+            return 0.0;
+        }
+        // It frames the face: from the brow behind the eyes and under the jaw.
+        let [up, along] = [seen.face.y, seen.face.z];
+        let rim = 0.20 + 0.10 * step(-0.02, -0.16, up) - 0.05 * step(0.05, 0.20, up);
+        let face = step(rim + 0.05, rim - 0.04, along + seen.wander * 0.04);
+        // Behind it ends over the shoulders, below at the elbows.
+        let back = at.z + (at.y - 0.8) * 0.30 + seen.wander * 0.10;
+        let trunk = step(-0.10, 0.06, back) * step(0.44, 0.58, at.y);
+        let leg = step(0.62, 0.52, at.y) * step(0.05, 0.08, at.x.abs());
+        trunk * (1.0 - leg) * (1.0 - seen.head * (1.0 - face))
+    }
+
+    /// Whether the animal has any feathers.
+    pub(super) fn feathered(&self) -> bool {
+        self.plumes > 0.0
+    }
+
+    /// How much of a spot has feathers.
+    pub(super) fn plumed(&self, seen: &Seen) -> f32 {
+        let Spot { part, on, at, out } = seen.spot;
+        if !self.feathered() || part != Part::Hide || on.x < -0.0004 {
+            return 0.0;
+        }
+        let end = 0.42 - self.plumes - 0.10 * (at.y - 0.8);
+        // A hind leg is behind it all, a fore leg feathered as far as it is
+        // not scaled.
+        let back = step(end - 0.03, end + 0.03, at.z + seen.wander * 0.10);
+        let bare = self.scales(seen);
+        // It has none on its lids and round the slit of its mouth.
+        let eye = step(1.08, 1.22, seen.eye);
+        let under = step(-0.98, -0.80, out.y).max(step(0.02, 0.10, at.z));
+        back * (1.0 - bare) * eye * under
+    }
+
+    /// How much of a spot is a bird's bare, scaled skin.
+    pub(super) fn scales(&self, seen: &Seen) -> f32 {
+        let Spot { part, on, at, .. } = seen.spot;
+        match part {
+            Part::Foot => on.y * (1.0 - on.x),
+            Part::Hide if self.scaled > 0.0 && at.z > -0.35 => step(
+                self.scaled + 0.004,
+                self.scaled - 0.004,
+                at.y + seen.wander * 0.02,
+            ),
+            _ => 0.0,
         }
     }
 
@@ -461,8 +594,8 @@ impl Chart {
                 }
             }
             Place::Patches(share) => {
-                let own = Vec3::new(at.x * 1.2 + 3.1, at.y * 1.1, at.z);
-                let lump = noise(own * 4.2) * 0.72 + noise(own * 9.0) * 0.28;
+                let at = Vec3::new(at.x * 1.2 + 3.1, at.y * 1.1, at.z);
+                let lump = self.own.noise(at * 4.2) * 0.72 + self.own.noise(at * 9.0) * 0.28;
                 step(0.70 - share * 0.5 - 0.025, 0.70 - share * 0.5 + 0.025, lump)
             }
             Place::Spots => {
@@ -473,14 +606,27 @@ impl Chart {
                     let c = floor + Vec3::new((k % 3) as f32, (k / 3 % 3) as f32, (k / 9) as f32)
                         - Vec3::ONE;
                     let (x, y, z) = (c.x as i32, c.y as i32, c.z as i32);
-                    let seed = c + Vec3::new(cell(x, y, z), cell(y, z, x), cell(z, x, y));
-                    let size = 0.30 + 0.24 * cell(x + 7, y, z);
+                    let chance = |x, y, z| self.own.cell(x, y, z);
+                    let seed = c + Vec3::new(chance(x, y, z), chance(y, z, x), chance(z, x, y));
+                    let size = 0.30 + 0.24 * chance(x + 7, y, z);
                     near = near.min((own - seed).length() - size);
                 }
                 step(0.06, -0.06, near + wander * 0.2)
             }
             Place::Stripes => self.stripes(seen),
             Place::Ticks => 1.0,
+            Place::Mane => self.mane(seen),
+            Place::Hood => {
+                let along = at.z + (at.y - 0.9) * 0.45 + wander * 0.06;
+                if ear {
+                    1.0
+                } else {
+                    head.max(body * step(0.20, 0.23, along))
+                }
+            }
+            Place::Plumes => self.plumed(seen),
+            Place::Scales => self.scales(seen),
+            _ => marks::much(place, seen, &self.own),
         }
     }
 
@@ -494,18 +640,24 @@ impl Chart {
             wander,
             ..
         } = *seen;
+        let turn = self.own.turn() * std::f32::consts::TAU;
         let wave = match part {
             Part::Tail => (on.x * 44.0).det_sin(),
             Part::Ear | Part::Foot => -1.0,
             Part::Hide if head > 0.5 => {
-                (face.x * 34.0 + wander).det_cos() * step(0.12, 0.2, face.y)
-                    + (face.y * 34.0 - face.z * 16.0).det_sin()
+                // Lines up the forehead, and from the eye back over the cheek.
+                (face.x * 62.0 + wander * 0.6).det_cos() * step(0.12, 0.2, face.y)
+                    + (face.y * 46.0 - face.z * 18.0).det_sin()
                         * step(0.13, 0.22, face.x)
                         * step(0.62, 0.45, face.z)
                         * 0.8
             }
-            Part::Hide if at.y < 0.46 => (at.y * 62.0 + wander * 2.0).det_sin(),
-            Part::Hide => (at.z * 58.0 + wander * 6.0 + (at.y * 6.0).det_sin() * 1.4).det_sin(),
+            Part::Hide if at.y < 0.46 => (at.y * 62.0 + wander * 2.0 + turn).det_sin(),
+            Part::Hide => {
+                // Where they begin and how they sway is each cat's own.
+                let sway = (at.y * 6.0 + turn).det_sin() * 1.4;
+                (at.z * 58.0 + wander * 6.0 + sway + turn).det_sin()
+            }
         };
         step(0.10, 0.75, wave)
     }
@@ -520,7 +672,7 @@ impl Chart {
             ..
         } = *seen;
         match part {
-            Part::Foot => return hair.legs * 0.35 * (1.0 - on.x),
+            Part::Foot => return hair.legs * 0.35 * (1.0 - on.x) * (1.0 - on.y),
             Part::Ear => {
                 let rim = step(0.95, 0.60, on.y.abs());
                 return hair.ears * step(1.0, 0.6, on.x) * rim * (1.0 - 0.4 * on.z);
@@ -548,7 +700,10 @@ impl Chart {
             * step(1.05, 2.3, eye)
             * (1.0 - self.nose(seen))
             * (1.0 - self.lips(seen));
-        mix(long, own, head * front) * bare
+        long = mix(long, own, head * front);
+        // Shorter at the brow than down the neck and the chest.
+        let mane = hair.mane * (0.62 + 0.38 * step(0.10, -0.25, face.z));
+        mix(long, mane, self.mane(seen)) * bare * (1.0 - self.scales(seen))
     }
 
     /// Which way the hair lies on the neutral animal, along its skin.
@@ -611,7 +766,7 @@ mod tests {
             Nose::Soft,
             Nose::Wet,
         ] {
-            let chart = Chart::new(kind);
+            let chart = Chart::new(&super::super::species::GREY_WOLF.hair, kind, 0);
             let count = |of: &dyn Fn(&Seen) -> f32| {
                 skin.iter()
                     .filter(|&&at| of(&seen(&chart, at)) > 0.5)

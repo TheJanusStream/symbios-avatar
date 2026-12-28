@@ -1072,13 +1072,12 @@ mod tests {
                     bare.family
                 );
                 let record = crate::AvatarRecord::new("Worn", Archetype::Quadruped(params));
-                let text = serde_json::to_string(&record).expect("writes");
-                let read: crate::AvatarRecord = serde_json::from_str(&text).expect("reads");
-                assert_eq!(read, record, "look {index} on the record");
-                let code = record.share_code();
-                let back = crate::AvatarRecord::from_share_code("Back", &code).expect("reads");
-                assert_eq!(back.share_code(), code, "look {index} on a code is stable");
-                let Archetype::Quadruped(back) = back.archetype else {
+                // As the body alone: a whole record reads it as an animal of a species.
+                let text = serde_json::to_string(&record.archetype).expect("writes");
+                let read: Archetype = serde_json::from_str(&text).expect("reads");
+                assert_eq!(read, record.archetype, "look {index} on the record");
+                let (back, ..) = crate::record::decode(&record.share_code()).expect("reads");
+                let Archetype::Quadruped(back) = back else {
                     panic!("a quadruped");
                 };
                 for kind in OrnamentKind::ALL {

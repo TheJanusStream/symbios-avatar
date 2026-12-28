@@ -362,6 +362,35 @@ with `examples/gaitaudit` and judge by the strips and the moving body.
 - **Kin.** Nothing asks a family: `quadruped::Kin` reads the upper arm against
   the forearm and cannon, so a cross moves between its parents.
 
+### 7.1 An animal's gait
+
+The species of `crate::animal` go by `anim/quadruped/animal.rs`, on the same
+clock, legs and ground as the beasts above. A rig says so itself (`Rig::way`),
+and every branch for them is on that: a body without one moves to the bit as it
+did.
+
+- **What sank them.** The trunk was let down until a leg taken as a straight
+  stick reached its foot at both ends of a stance that grew with the pace: 4 to
+  10 percent of the withers' height at a walk, 9 to 18 at a trot and a gallop.
+  Three things hold it up now, and each is what an animal does: the blade
+  swings with the arm, the foot rolls up over its toes before it leaves, and
+  the ground a foot covers stops growing (`Terms::ground`). A faster stride is
+  longer in the air.
+- **One row a family** (`anim/manner.rs`): when it changes gait, what it gallops
+  as, how it carries head, back, shoulders and tail. The motion reads the row
+  and never asks for a name.
+- **A body that has less room steps shorter.** `Way::room` is fitted when the
+  animal is built: legs near straight at rest, or the long end of a slider,
+  shorten the stride until the trunk need not sink for it.
+- **Judge a slide on the skin.** A foot rolls over the tips of its claws, not
+  over its toe joint, so a joint that moves is no slide. Follow the lowest
+  drawn vertex from one frame to the next.
+- **Traps paid for.** A roll that begins before six tenths of the stance slides
+  the pad while it still bears. What a leg asks of the trunk has to fade in and
+  out about its stance, or a change of pace drops the body for one frame. A
+  back that bends lifts the withers off the plan: hips and withers are put back
+  where the ride has them afterwards.
+
 ## Sources
 
 Biomechanics: [Trunk lean metabolic optimum (Proc B)](https://doi.org/10.1098/rspb.2025.2717);

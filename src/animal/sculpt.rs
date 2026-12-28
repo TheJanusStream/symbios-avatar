@@ -452,6 +452,10 @@ fn skull(form: &mut Form, page: &Page, hoofed: bool) {
     }
 }
 
+/// How far the bows of a cat's lips hang below the line, and how high they are
+/// where they end, in shares of how far their middle rises.
+const BOW: [f32; 2] = [0.6, -0.2];
+
 /// Where the nose's leather stands: up and along, in shares of the head.
 pub(super) fn nose_at(page: &Page) -> [f32; 2] {
     let [tip, middle, up, ..] = page.skull[SKULL - 1];
@@ -466,10 +470,26 @@ pub fn mouth_at(page: &Page, along: f32) -> f32 {
     let corner = mouth_corner(page);
     let back = ((tip - along) / (tip - corner)).clamp(0.0, 1.0);
     let [_, middle, _, down, _, _] = page.skull_at(along);
-    // In the middle it may rise to the nose, as a cat's does.
-    let front = ((along - tip) / page.snout()).clamp(0.0, 1.0);
-    let rise = page.muzzle[7] * front * front * (3.0 - 2.0 * front);
-    middle - down * (0.40 + 0.12 * back) + rise
+    // A cat's hangs under the cheek and comes up again to its corner.
+    let hang = page.muzzle[7] * (1.9 * back * (1.0 - back) - 1.5 * back * back);
+    middle - down * (0.40 + 0.12 * back) - hang
+}
+
+/// The same `across` from the middle of the head as well: before a cat's muzzle
+/// the line rises to the nose, and hangs in a bow under the pad on either side.
+#[must_use]
+pub fn lips_at(page: &Page, across: f32, along: f32) -> f32 {
+    let line = mouth_at(page, along);
+    let tip = page.skull[SKULL - 1][0];
+    let before = ((along - tip) / 0.06 + 1.0).clamp(0.0, 1.0);
+    if page.muzzle[7] == 0.0 || before == 0.0 {
+        return line;
+    }
+    // From the middle to where the muzzle turns to its side.
+    let share = (across.abs() / page.skull[SKULL - 2][4]).min(1.0);
+    let off = (2.0 * share - 1.0) * (2.0 * share - 1.0);
+    let end = if share < 0.5 { 1.0 } else { BOW[1] };
+    line + page.muzzle[7] * (off * (end + BOW[0]) - BOW[0]) * before
 }
 
 /// How far along the head the corner of the mouth lies.

@@ -50,6 +50,7 @@
 
 mod code;
 mod lock;
+mod renew;
 
 use serde::{Deserialize, Serialize};
 
@@ -60,6 +61,8 @@ use crate::plan::{Archetype, Category, Composites, Rolls};
 use crate::skeleton::Skeleton;
 use crate::texture::SkinParams;
 
+#[cfg(test)]
+pub(crate) use code::decode;
 pub use code::{SHARE_CODE_VERSION, ShareCodeError};
 pub use lock::LockSet;
 
@@ -359,8 +362,11 @@ mod seed_as_string {
 }
 
 /// One avatar: a parametric body plus the state its creator needs.
+///
+/// **An old four-legged body is read as the nearest animal of a species**
+/// (#581), off a record and off a share code alike: see `renew`.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
+#[serde(rename_all = "camelCase", remote = "Self")]
 pub struct AvatarRecord {
     /// Display name, as shown in a wardrobe.
     #[serde(default)]
@@ -492,6 +498,20 @@ impl Default for AvatarRecord {
             created_at: None,
             extra: std::collections::BTreeMap::new(),
         }
+    }
+}
+
+impl Serialize for AvatarRecord {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        Self::serialize(self, serializer)
+    }
+}
+
+impl<'de> Deserialize<'de> for AvatarRecord {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let mut record = Self::deserialize(deserializer)?;
+        record.renew();
+        Ok(record)
     }
 }
 
@@ -728,6 +748,16 @@ impl AvatarRecord {
                 Category::Extras if anatomy.human_trunk() => {
                     self.extras = crate::extras::kin::roll(&rolls, self.hair.scalp.roots);
                 }
+                // One born with horns or wings has those.
+                Category::Extras => {
+                    if let Archetype::Animal(params) = &self.archetype {
+                        self.extras = if params.kind().is_adorned() {
+                            Vec::new()
+                        } else {
+                            crate::extras::kin::fable(&rolls)
+                        };
+                    }
+                }
                 _ => {}
             }
         }
@@ -791,6 +821,7 @@ impl AvatarRecord {
         self.archetype = archetype;
         self.composites = composites;
         self.skin = skin;
+        self.renew();
         self.sanitize();
         Ok(())
     }
@@ -808,6 +839,7 @@ impl AvatarRecord {
         let mut record = Self::new(name, archetype);
         record.composites = composites;
         record.skin = skin;
+        record.renew();
         record.sanitize();
         Ok(record)
     }
@@ -3138,8 +3170,9 @@ mod tests {
             !text.contains("\"ornaments\"") && !text.contains("\"coat\":"),
             "{text}"
         );
-        // A stored beast rolled by generation 8 reads as it was saved: its stamp stays,
-        // and nothing draws anything for it until somebody asks for a re-roll.
+        // A stored beast rolled by generation 8 keeps its stamp when it is read as an
+        // animal of a species, and nothing draws anything for it until somebody asks
+        // for a re-roll.
         let mut saved = AvatarRecord::rolled(
             "Saved",
             Archetype::Quadruped(crate::plan::QuadrupedParams::default()),
@@ -3155,8 +3188,9 @@ mod tests {
         let text = serde_json::to_string(&saved).expect("writes");
         let mut read: AvatarRecord = serde_json::from_str(&text).expect("reads");
         read.sanitize();
-        assert_eq!(read, saved);
-        assert_eq!(read.generator, 8);
+        assert!(matches!(read.archetype, Archetype::Animal(_)));
+        assert!(read.extras.is_empty());
+        assert_eq!((read.seed, read.generator), (saved.seed, 8));
     }
 
     #[test]
@@ -3202,7 +3236,7 @@ mod tests {
         record.reroll(21);
         assert!(record.fits_budget());
         let back = AvatarRecord::from_share_code("Copy", &record.share_code()).expect("decodes");
-        assert!(matches!(back.archetype, Archetype::Quadruped(_)));
+        assert!(matches!(back.archetype, Archetype::Animal(_)));
     }
 
     #[test]

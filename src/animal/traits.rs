@@ -11,6 +11,7 @@ use super::build::Animal;
 use super::coat::Hair;
 use super::page::{NECK, Page, SKULL};
 use super::parts::EarSeat;
+use super::sculpt::HeadFrame;
 use crate::det::DetMath;
 
 /// The heights at the withers an animal may stand at, in metres: a small cat's
@@ -133,6 +134,8 @@ impl Animal {
     #[must_use]
     pub fn bent(mut self, by: &Traits) -> Self {
         let page = &mut self.page;
+        let stout = stoutness(page).map(|(own, height)| *own / height);
+        let hung = page.tail.map(|row| row[0]);
         muzzle(page, by.times(by.muzzle, 1.8, 0.50));
         dome(page, by.young);
         head(page, by.times(by.head, 1.8, 1.62));
@@ -148,9 +151,13 @@ impl Animal {
             *radius *= by.times(0.0, 1.0, 1.25);
         }
         let taller = legs(page, by.times(by.legs, 1.8, 0.74));
+        off_the_ground(page, stout);
         self.hair = hair(&self.hair, by.times(by.fur, 2.3, 1.12) / taller);
+        // A lion's mane comes with the years.
+        self.hair.mane *= 1.0 - by.young;
+        self.young = by.young;
         clear(page, self.hair.belly);
-        tail(page, by.times(by.tail, 1.9, 0.68), self.hair.tail);
+        tail(page, by.times(by.tail, 1.9, 0.68), self.hair.tail, &hung);
         self.tall = (self.tall * by.times(by.size, 1.7, 0.78) * taller).clamp(HEIGHTS.0, HEIGHTS.1);
         self
     }
@@ -175,10 +182,15 @@ impl Animal {
             legs: mix(self.hair.legs, other.hair.legs),
             face: mix(self.hair.face, other.hair.face),
             ears: mix(self.hair.ears, other.hair.ears),
+            mane: mix(self.hair.mane, other.hair.mane),
+            plumes: mix(self.hair.plumes, other.hair.plumes),
+            scaled: mix(self.hair.scaled, other.hair.scaled),
         };
         if share > 0.5 {
             self.pupil = other.pupil;
             self.foot = other.foot;
+            self.fore = other.fore;
+            self.born = other.born;
             self.nose = other.nose;
         }
         self
@@ -194,6 +206,8 @@ fn hair(own: &Hair, by: f32) -> Hair {
         legs: own.legs * by,
         face: own.face * by,
         ears: own.ears * by,
+        mane: own.mane * by,
+        ..*own
     }
 }
 
@@ -265,6 +279,30 @@ fn ears(page: &mut Page, by: f32, young: f32) {
     page.lobe[0] += (1.0 - page.lobe[0]) * 0.5 * young;
 }
 
+/// How thick the limbs are for the height they are at: wrist and knuckle of
+/// the foreleg, calf, hock and knuckle of the hind leg.
+fn stoutness(page: &mut Page) -> [(&mut f32, f32); 5] {
+    let [.., wrist, knuckle] = page.fore.map(|row| row[0]);
+    let [_, stifle, hock, toe, _] = page.hind.map(|row| row[0]);
+    let [_, a, b, ..] = &mut page.arm;
+    let [c, d, e, ..] = &mut page.leg;
+    let calf = stifle + (hock - stifle) * 0.30;
+    [(a, wrist), (b, knuckle), (c, calf), (d, hock), (e, toe)]
+}
+
+/// Keeps short stout legs from swelling into the ground: past a share of the
+/// height it is at, or past what the species itself has, a limb grows ever less.
+fn off_the_ground(page: &mut Page, species: [f32; 5]) {
+    const MOST: [f32; 5] = [0.58, 0.92, 0.42, 0.50, 0.92];
+    for ((own, height), (most, species)) in
+        stoutness(page).into_iter().zip(MOST.iter().zip(species))
+    {
+        let free = species.max(most * 0.72) * height;
+        let over = (*own - free).max(0.0);
+        *own -= over - over / (1.0 + over / (most * height - free).max(1e-4));
+    }
+}
+
 /// Keeps a belly and its hair off the ground, and ears that would hang into it.
 ///
 /// A trotting trunk goes a fifth of its height down for its legs to reach.
@@ -274,6 +312,21 @@ fn clear(page: &mut Page, belly: f32) {
     for row in &mut page.trunk {
         let least = (LOW + belly).max(TROTTING);
         row[2] = row[2].max(least).min(row[1] - 0.1);
+    }
+    // A head carried low comes up with the end of its neck before its chin
+    // would plough the ground.
+    let head = HeadFrame::of(page);
+    let chin = page
+        .skull
+        .iter()
+        .map(|&[along, middle, _, down, ..]| head.at(0.0, middle - down, along).y)
+        .fold(f32::MAX, f32::min);
+    let up = (LOW + 0.02 - chin).max(0.0);
+    if up > 0.0 {
+        for (i, row) in page.neck.iter_mut().enumerate() {
+            row[0] += up * i as f32 / (NECK - 1) as f32;
+        }
+        page.head[0] += up;
     }
     let seat = EarSeat::of(page);
     let [root, tip] = [0.0, 1.0].map(|t| seat.middle(t).y);
@@ -342,10 +395,11 @@ fn long(page: &mut Page, by: f32) {
 }
 
 /// Draws the tail out; one that would lie on the ground bends to run along
-/// above it, clear of it by its hair.
-fn tail(page: &mut Page, by: f32, hair: f32) {
+/// above it, clear of it by its hair. `hung` is how high its species carries it,
+/// before the legs took it down with them.
+fn tail(page: &mut Page, by: f32, hair: f32, hung: &[f32]) {
     let [root, back, _] = page.tail[0];
-    for row in &mut page.tail {
+    for (row, &hung) in page.tail.iter_mut().zip(hung) {
         row[2] *= by.det_powf(0.3);
         // How far the ground keeps a point up.
         let kept = |y: f32| {
@@ -353,7 +407,9 @@ fn tail(page: &mut Page, by: f32, hair: f32) {
             0.5 * ((off * off + 0.03).sqrt() - off)
         };
         let y = root + (row[0] - root) * by;
-        let up = (kept(y) - kept(row[0])).max(0.0);
+        // What the species' own is kept up by is in its height already, and
+        // counts the less the lower the tail comes.
+        let up = (kept(y) - kept(hung) * (y / hung).clamp(0.0, 1.0)).max(0.0);
         row[0] = y + up;
         row[1] = back + (row[1] - back) * by - up;
     }

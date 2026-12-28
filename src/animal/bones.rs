@@ -19,6 +19,8 @@ pub const TAILS: [usize; 5] = [2, 6, 10, 14, 18];
 /// The joints the feet turn about: right hind, right fore, left hind, left
 /// fore.
 pub const KNUCKLES: [usize; 4] = [15, 34, 16, 35];
+/// The joints over them, which hold the shanks: the hocks and the wrists.
+pub const SHANKS: [usize; 4] = [11, 31, 12, 32];
 
 /// Where the trunk's six joints stand between the hips and the withers.
 const RINGS: [f32; 6] = [0.0, 0.26, 0.44, 0.62, 0.80, 1.0];
@@ -188,6 +190,10 @@ mod tests {
             let above = wolf.joints[joint].parent.expect("a leg");
             assert_eq!(zone(above), Zone::LowerLimb(limb));
         }
+        assert_eq!(
+            KNUCKLES.map(|joint| wolf.joints[joint].parent.expect("a leg")),
+            SHANKS
+        );
         assert_eq!(zone(CRANIUM), Zone::Head);
         for (k, joint) in TAILS.into_iter().enumerate() {
             assert_eq!(zone(joint), Zone::Tail);

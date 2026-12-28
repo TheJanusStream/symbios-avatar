@@ -6,7 +6,7 @@
 
 use glam::{Quat, Vec2, Vec3};
 
-use super::bones::{CRANIUM, KNUCKLES, TAILS};
+use super::bones::{CRANIUM, KNUCKLES, SHANKS, TAILS};
 use super::hide::{Corner, Hide};
 use super::page::{Page, TAIL};
 use super::sculpt::HeadFrame;
@@ -27,13 +27,15 @@ pub enum Foot {
     Hoof,
     /// Two hooves, and two small ones behind.
     Cloven,
+    /// A bird's: three toes before and one behind, scaled, with long claws.
+    Talons,
 }
 
 impl Foot {
     /// Whether it is horn it stands on.
     #[must_use]
     pub fn hoofed(self) -> bool {
-        self != Self::Paw
+        matches!(self, Self::Hoof | Self::Cloven)
     }
 }
 
@@ -59,7 +61,7 @@ pub enum Nose {
 pub enum Part {
     /// The skin of the body itself.
     Hide,
-    /// A foot: x is one on horn and claw.
+    /// A foot: x is one on horn and claw, y where it is scaled.
     Foot,
     /// An ear: x from the root to the tip, y across from -1 to 1, z one inside.
     Ear,
@@ -130,11 +132,14 @@ fn on_strip([x, wide]: [f32; 2], at: Vec2) -> Vec2 {
     Vec2::new(x + at.x * wide, STRIP[0] + at.y * STRIP[1]) / SHEET
 }
 
-/// The four feet, in the order of [`KNUCKLES`].
-pub(super) fn feet(page: &Page, foot: Foot) -> impl Iterator<Item = Piece> + '_ {
-    let cast = &Hide::get().feet[foot as usize];
+/// The four feet, in the order of [`KNUCKLES`]: what the hind legs stand on,
+/// and what the fore ones do.
+pub(super) fn feet(page: &Page, kinds: [Foot; 2]) -> impl Iterator<Item = Piece> + '_ {
     KNUCKLES.into_iter().enumerate().map(move |(slot, joint)| {
         let hind = slot % 2 == 0;
+        let foot = kinds[slot % 2];
+        let cast = &Hide::get().feet[foot as usize];
+        let scaled = f32::from(u8::from(foot == Foot::Talons));
         let side = if slot < 2 { -1.0 } else { 1.0 };
         let [y, z, out] = if hind { page.hind[3] } else { page.fore[4] };
         let size = page.foot;
@@ -150,13 +155,22 @@ pub(super) fn feet(page: &Page, foot: Foot) -> impl Iterator<Item = Piece> + '_ 
         };
         // At the top it is no wider than the leg it stands in.
         let shank = if hind { page.leg[2] } else { page.arm[2] };
+        let slim = (shank * 1.12 / (size * 0.80)).min(1.0);
+        // Over a slim leg a hoof ends in a ball no taller than it is wide: a tall
+        // one turned out of the leg like the top of a boot when the foot bent.
+        let raised = |own: f32| {
+            if foot.hoofed() && own > KNUCKLE {
+                high + (own - KNUCKLE) * slim * 0.96
+            } else {
+                raised(own)
+            }
+        };
         let turned = |triangles: &[[u32; 3]]| {
             triangles
                 .iter()
                 .map(|&[a, b, c]| if side > 0.0 { [a, b, c] } else { [a, c, b] })
                 .collect()
         };
-        let slim = (shank * 1.12 / (size * 0.80)).min(1.0);
         let place = |p: &Vec3| {
             let wide = size * (1.0 + (slim - 1.0) * ease(0.75, KNUCKLE, p.y));
             Vec3::new(
@@ -171,9 +185,21 @@ pub(super) fn feet(page: &Page, foot: Foot) -> impl Iterator<Item = Piece> + '_ 
             at: cast
                 .horn
                 .iter()
-                .map(|&horn| Vec3::new(f32::from(u8::from(horn)), 0.0, 0.0))
+                .map(|&horn| Vec3::new(f32::from(u8::from(horn)), scaled, 0.0))
                 .collect(),
-            holds: vec![held(joint); cast.points.len()],
+            holds: cast
+                .points
+                .iter()
+                .map(|p| {
+                    if !foot.hoofed() {
+                        return held(joint);
+                    }
+                    // The skin over a hoof bends with the leg it runs into, and its
+                    // rim stays in the leg.
+                    let up = ease(KNUCKLE - 0.65, KNUCKLE + 0.25, p.y);
+                    shared([(joint, 1.0 - up), (SHANKS[slot], up)])
+                })
+                .collect(),
             corners: cast
                 .corners
                 .iter()

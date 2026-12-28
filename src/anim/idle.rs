@@ -301,6 +301,11 @@ struct Footing {
     /// decrementing the live value, so the curve is the shift's own smoothstep
     /// and not whatever a per-frame decay integrates to.
     from: Vec3,
+    /// How far an animal's foot had left the ground when the body stopped, from
+    /// nought to one: up on its toes at the end of its stance it is as good as
+    /// gone. It asks no more of the trunk than it bears, and is the first to
+    /// step home. Nought on every other body.
+    light: f32,
 }
 
 /// Below this a contact counts as home, in metres.
@@ -457,6 +462,10 @@ impl Idle {
                     limb,
                     offset,
                     from: offset,
+                    light: rig.way.map_or(0.0, |_| {
+                        let hip = super::quadruped::hip_height(rig).unwrap_or(1.0);
+                        super::person::ease((at.y - home.y) / (LIGHT * hip))
+                    }),
                 });
             }
         }
@@ -680,19 +689,35 @@ impl Idle {
         // of its own: the offsets decay as the stance closes and the sink follows
         // them to nothing, so a body rises as it brings its feet together. Which
         // is what a person does.
+        //
+        // **A foot on its way home asks less the further it has left the
+        // ground**, on an animal, which stands as high as it walks. Asked for
+        // in full to the end of its step, a horse that stopped with a fore in
+        // the air went down 68 mm for that foot and came up in six frames.
+        let lifting = rig.way.and(self.shift_share()).unwrap_or(0.0);
+        let bears = |footing: &Footing| {
+            let lifted = if stepping == Some(footing.limb) {
+                super::person::ease(lifting / LIFTED)
+            } else {
+                0.0
+            };
+            1.0 - lifted.max(footing.light)
+        };
         let sink = self
             .stance
             .iter()
             .filter_map(|footing| {
                 if four {
-                    super::quadruped::sink_toward(rig, footing.limb, footing.offset)
+                    let asked = super::quadruped::sink_toward(rig, footing.limb, footing.offset);
+                    asked.map(|asked| asked * bears(footing))
                 } else {
                     super::gait::sink_needed(rig, footing.limb, footing.offset)
                 }
             })
             .fold(0.0f32, f32::max);
         let sink = if four {
-            let rate = SETTLE_RATE * super::quadruped::hip_height(rig).unwrap_or(1.0);
+            let rate = rig.way.map_or(SETTLE_RATE, |_| RISE_RATE);
+            let rate = rate * super::quadruped::hip_height(rig).unwrap_or(1.0);
             self.settling = (self.settling - rate * dt.max(0.0)).max(0.0);
             sink.max(self.settling)
         } else {
@@ -828,7 +853,10 @@ impl Idle {
                     self.stance
                         .iter()
                         .fold(None::<&Footing>, |best, footing| match best {
-                            Some(best) if best.offset.length() >= footing.offset.length() => {
+                            Some(best)
+                                if (best.light, best.offset.length())
+                                    >= (footing.light, footing.offset.length()) =>
+                            {
                                 Some(best)
                             }
                             _ => Some(footing),
@@ -1350,6 +1378,15 @@ const SHOULDER_ROLL: f32 = 0.035;
 /// Provenance: **chosen** (#370), so four feet are home in under two seconds.
 const QUADRUPED_STEP: f32 = 0.4;
 
+/// How far through its step home an animal's foot has left the ground for good,
+/// and asks nothing of its trunk any more. Provenance: **chosen** with the jolt
+/// of a stopping horse, whose trunk went down 68 mm for a foot in the air.
+const LIFTED: f32 = 0.5;
+
+/// How high the pad of an animal's foot has come, in hip heights, when it bears
+/// nothing any more: a foot rolls up over its toes before it leaves.
+const LIGHT: f32 = 0.04;
+
 /// What share of a person's weight shift a beast's sways by (#370): four feet
 /// carry it, and its hips move over one of them by a little.
 /// Provenance: **chosen** (#370), a centimetre and a half on the default dog.
@@ -1433,6 +1470,11 @@ fn ground_centre(rig: &Rig) -> Vec3 {
 /// second, and a dog's hips under the 2.1% of a leg a frame that
 /// `a_stopped_beast_steps_its_feet_home_one_at_a_time_and_stands_level` allows.
 const SETTLE_RATE: f32 = 0.7;
+
+/// The same of an animal, which has a few hundredths to come up and not a fifth:
+/// at the other rate a lion was up in two frames, 13 mm in one of them.
+/// Provenance: **chosen** with the jolts of a stop and of a turn's end.
+const RISE_RATE: f32 = 0.15;
 
 /// How long a head takes to turn to a glance and to turn back, in seconds.
 /// Provenance: **chosen** (#382): a look round, not a start.

@@ -43,7 +43,7 @@ const TONE: f32 = 0.7502;
 
 /// What a linear colour is multiplied by before it is drawn through the image,
 /// so that it comes out as light as it was. Held by this module's test.
-pub(super) const LIFT: f32 = 1.882;
+pub(crate) const LIFT: f32 = 1.882;
 
 /// Where along the image it carries [`TONE`] and no hairs: for a curl, a cap, a
 /// wall, whatever has no run for a hair to follow.

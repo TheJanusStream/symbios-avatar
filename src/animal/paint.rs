@@ -8,8 +8,10 @@ use symbios_texture::normal::{BoundaryMode, height_to_normal};
 use super::Animal;
 use super::coat::{Chart, Coat, Hair, Ink, Place, Seen, Spot, step};
 use super::parts::{Nose, Part};
+use super::plumes::{Feather, Plumage, scales};
 use super::sizes::with_sizes;
 use super::skin::Skin;
+use crate::det::DetMath;
 use crate::texture::shade::srgb;
 
 /// How far past a triangle's edge its paint is carried, in texels.
@@ -139,6 +141,9 @@ struct Painted {
     reach: f32,
 }
 
+/// A bird's bare skin, where its coat says nothing of it.
+const SHANK: Vec3 = Vec3::new(0.50, 0.265, 0.042);
+
 /// The skin of a cat's nose.
 const ROSY: Vec3 = Vec3::new(0.27, 0.120, 0.100);
 
@@ -162,7 +167,14 @@ impl Painter<'_> {
         self.inks[ink as usize]
     }
 
-    fn at(&self, seen: &Seen, spot: &Spot, strand: impl Fn(f32) -> [f32; 2]) -> Painted {
+    /// What a spot is painted, under the `feather` lying there.
+    fn at(
+        &self,
+        seen: &Seen,
+        spot: &Spot,
+        feather: Option<&Feather>,
+        strand: impl Fn(f32) -> [f32; 2],
+    ) -> Painted {
         let horn = if spot.part == Part::Foot {
             spot.on.x
         } else {
@@ -171,8 +183,19 @@ impl Painter<'_> {
         let long = self.chart.length(self.hair, seen);
         let [fine, lock] = strand((long * self.fine * 0.8).clamp(3.0, 15.0));
         let mut colour = self.ink(Ink::Ground);
+        let bare = if feather.is_some() {
+            0.0
+        } else {
+            self.chart.scales(seen)
+        };
+        colour = colour.lerp(SHANK, bare);
+        // A feather is of one colour.
+        let asked = feather.map_or(seen, |feather| feather.seen);
         for stroke in self.coat.strokes {
-            let mut much = self.chart.much(stroke.place, seen);
+            let mut much = self.chart.much(stroke.place, asked);
+            if stroke.place != Place::Scales {
+                much *= 1.0 - bare;
+            }
             if stroke.place == Place::Ticks {
                 much = step(0.25, 0.9, fine * 0.6 + lock * 0.4);
             } else if much > 0.0 && much < 1.0 {
@@ -186,11 +209,36 @@ impl Painter<'_> {
         }
         // Long hair lies in locks with shade between them.
         let shag = step(0.004, 0.035, long);
-        let light = 1.0 + fine * (0.07 + 0.05 * shag) + lock * (0.03 + 0.11 * shag);
-        let mut colour = colour * light.max(0.35);
+        let mut colour = colour * light_of(fine, lock, shag);
         let mut height = fine * (0.25 + 0.25 * shag) + lock * (0.1 + 0.6 * shag);
         let mut rough = 0.84;
-        let reach = 0.5 + 0.20 * (1.0 - self.uneven) + (0.30 * fine + 0.28 * lock) * self.uneven;
+        // Short hair stands even: cut by its locks it would lie in clods.
+        let uneven = self.uneven * (0.30 + 0.70 * step(0.006, 0.026, long));
+        let mut reach = 0.5 + 0.20 * (1.0 - uneven) + (0.30 * fine + 0.28 * lock) * uneven;
+        if let Some(feather) = feather {
+            let Feather {
+                along, aside, own, ..
+            } = *feather;
+            let edge = aside.abs();
+            // Dark where the next one lies over it, light along its rim, and a
+            // shaft down its middle.
+            let rim = step(0.70, 0.96, edge.max((along - 0.72) / 0.28));
+            let shaft = step(0.13, 0.04, edge) * step(0.98, 0.80, along);
+            let barbs = fine * 0.05 + ((along * 34.0 - edge * 9.0) * 1.6).det_sin() * 0.030;
+            let light = (0.62 + 0.42 * step(0.10, 0.62, along)) * (0.90 + 0.20 * own) + 0.16 * rim
+                - 0.12 * shaft
+                + barbs;
+            colour = colour / light_of(fine, lock, shag) * light.max(0.3);
+            height = 1.5 * along * (1.0 - 0.30 * edge * edge) + 0.10 * shaft + 0.10 * fine;
+            rough = 0.70;
+            reach = 0.18 + 0.62 * along * (1.0 - 0.45 * edge * edge);
+        }
+        if bare > 0.0 {
+            let [light, high] = scales(spot);
+            colour = colour.lerp(colour * light, bare);
+            height += (0.8 * high - height) * bare;
+            rough += (0.55 - rough) * bare;
+        }
         if spot.part == Part::Ear && spot.on.z > 0.5 {
             // It is dark down in an ear.
             let deep = step(0.95, 0.20, spot.on.x) * step(0.95, 0.40, spot.on.y.abs());
@@ -199,7 +247,11 @@ impl Painter<'_> {
 
         // What bare skin there is.
         let leather = self.ink(Ink::Leather);
-        let lips = self.chart.lips(seen);
+        let mut lips = self.chart.lips(seen);
+        if self.rosy {
+            // A cat shows a line and no lip.
+            lips = step(0.35, 0.95, lips);
+        }
         let nose = self.chart.nose(seen);
         let dusk = self.chart.dusk(seen);
         colour = colour.lerp(leather * 1.6 + colour * 0.22, 0.75 * dusk);
@@ -214,7 +266,10 @@ impl Painter<'_> {
             } else {
                 0.0
             };
-            let skin = leather.lerp(ROSY, 0.75 * rosy * (1.0 - lips));
+            let mut skin = leather.lerp(ROSY, 0.75 * rosy * (1.0 - lips));
+            if self.rosy {
+                skin *= 1.0 - 0.60 * lips;
+            }
             colour = colour.lerp(skin * (1.0 + 0.10 * fine), bare);
             height *= 1.0 - 0.8 * bare;
             // Lips are drier than a nose: they would glint along their groove.
@@ -245,6 +300,12 @@ impl Painter<'_> {
     }
 }
 
+/// How light hair is where its fine strands and the locks they lie in are so
+/// high.
+fn light_of(fine: f32, lock: f32, shag: f32) -> f32 {
+    (1.0 + fine * (0.07 + 0.05 * shag) + lock * (0.03 + 0.11 * shag)).max(0.35)
+}
+
 /// Paints an animal's coat on a square sheet of `side` texels, with its
 /// smaller sizes; `neutral` is the neutral animal with its feet.
 pub(super) fn paint(animal: &Animal, neutral: &Skin, side: u32) -> TextureMap {
@@ -257,7 +318,7 @@ pub(super) fn paint(animal: &Animal, neutral: &Skin, side: u32) -> TextureMap {
         .collect();
     let owner = lay(&facets, size);
     let painter = Painter {
-        chart: Chart::new(animal.nose),
+        chart: Chart::new(hair, animal.nose, animal.marks),
         coat,
         hair,
         inks: coat.inks.map(Vec3::from),
@@ -276,6 +337,7 @@ pub(super) fn paint(animal: &Animal, neutral: &Skin, side: u32) -> TextureMap {
             })
         })
         .collect();
+    let plumage = Plumage::of(&painter.chart, neutral, &lies);
     let wide = (LOCK * side as f32 / WHOLE).clamp(NARROW, LOCK);
     let plain = Painted {
         colour: painter.ink(Ink::Ground),
@@ -309,7 +371,13 @@ pub(super) fn paint(animal: &Animal, neutral: &Skin, side: u32) -> TextureMap {
                 };
                 let seen = painter.chart.see(spot);
                 let way = facet.along(mixed(&|point| lies[point]));
-                painter.at(&seen, &spot, |long| strands(on, way, long, wide))
+                let feather = plumage
+                    .as_ref()
+                    .filter(|_| part == Part::Hide && spot.on.x > -0.0004)
+                    .and_then(|all| all.at(facet.points[0], &spot));
+                painter.at(&seen, &spot, feather.as_ref(), |long| {
+                    strands(on, way, long, wide)
+                })
             });
         let painted = painted.as_ref().unwrap_or(&plain);
         let rgb = srgb(painted.colour.clamp(Vec3::ZERO, Vec3::ONE)) * 255.0;

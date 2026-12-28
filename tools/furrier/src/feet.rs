@@ -1,4 +1,4 @@
-//! The feet: a paw, a hoof and a cloven hoof, each a piece of its own that a
+//! The feet: a paw, a hoof, a cloven hoof and a bird's talons, each a piece of its own that a
 //! leg stands in. Their lengths are in half widths of the foot; the floor is
 //! at nought and the knuckle stands over the middle, [`KNUCKLE`] high.
 
@@ -108,7 +108,63 @@ fn hoof(cloven: bool) -> form::Form {
     of
 }
 
+/// A bird's toes: how far to the side each points, in degrees from straight on,
+/// and how long it is.
+const TALONS: [(f32, f32); 4] = [(-44.0, 1.30), (0.0, 1.62), (44.0, 1.30), (180.0, 0.98)];
+
+/// The claw of a talon: from the toe's end over its bow down to the point.
+fn hook((turn, long): (f32, f32)) -> [Vec3; 3] {
+    let way = Vec3::new(turn.to_radians().sin(), 0.0, turn.to_radians().cos());
+    let at = |along: f32, y: f32| way * (long + along) + Vec3::Y * y;
+    [at(-0.06, 0.36), at(0.30, 0.42), at(0.60, 0.05)]
+}
+
+fn talons() -> form::Form {
+    let mut of = form::Form::new(Vec3::new(-1.7, -0.1, -1.9), Vec3::new(1.7, 2.5, 2.6), 0.036);
+    of.add(0, 0.0, |p| {
+        ball(p, [0.0, KNUCKLE - 0.02, 0.0], [0.74, 0.70, 0.74])
+    });
+    of.add(0, 0.25, |p| {
+        cone(
+            p,
+            Vec3::new(0.0, KNUCKLE - 0.2, 0.0),
+            Vec3::new(0.0, 0.62, 0.05),
+            0.56,
+            0.42,
+        )
+    });
+    for toe in TALONS {
+        let (turn, long) = toe;
+        let way = Vec3::new(turn.to_radians().sin(), 0.0, turn.to_radians().cos());
+        let at = move |share: f32, y: f32| way * (long * share) + Vec3::Y * y;
+        let bones = [at(0.05, 0.78), at(0.46, 0.60), at(0.74, 0.34), at(1.0, 0.27)];
+        of.add(0, 0.10, move |p| {
+            let thick = [0.30, 0.245, 0.22, 0.17];
+            (0..3)
+                .map(|k| cone(p, bones[k], bones[k + 1], thick[k], thick[k + 1]))
+                .fold(f32::MAX, f32::min)
+        });
+        // The pads under its joints.
+        for (share, r) in [(0.42, 0.21), (0.92, 0.18)] {
+            let pad = at(share, 0.20);
+            of.add(0, 0.08, move |p| ball(p, pad.to_array(), [r, r * 0.95, r]));
+        }
+        let [a, b, c] = hook(toe);
+        of.add(0, 0.03, move |p| {
+            cone(p, a, b, 0.145, 0.105).min(cone(p, b, c, 0.105, 0.022))
+        });
+    }
+    of.cut(0.08, |p| p.y - 0.02);
+    of
+}
+
 fn is_horn(kind: usize, p: Vec3) -> bool {
+    if kind == 3 {
+        return TALONS.into_iter().any(|toe| {
+            let [a, b, c] = hook(toe);
+            cone(p, a.lerp(b, 0.25), b, 0.13, 0.12).min(cone(p, b, c, 0.12, 0.04)) < 0.02
+        });
+    }
     if kind == 0 {
         return TOES.into_iter().any(|toe| {
             let [a, b] = claw(toe);
@@ -119,12 +175,13 @@ fn is_horn(kind: usize, p: Vec3) -> bool {
     p.y < 0.96 - (p.z - lean) * 0.35 || kind == 2 && p.z < -0.75
 }
 
-pub fn cut() -> [Foot; 3] {
-    [0, 1, 2].map(|kind| {
+pub fn cut() -> [Foot; 4] {
+    [0, 1, 2, 3].map(|kind| {
         let (of, target) = match kind {
             0 => (paw(), 520),
             1 => (hoof(false), 240),
-            _ => (hoof(true), 360),
+            2 => (hoof(true), 360),
+            _ => (talons(), 620),
         };
         let fine = of.mesh();
         // What stands inside the leg is never seen, and a sole seldom.

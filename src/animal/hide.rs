@@ -123,8 +123,9 @@ pub struct Hide {
     /// is its own. Every page is the same left and right, so whatever is found
     /// for a point holds for its image.
     pub(super) twins: Vec<u16>,
-    /// A paw, a hoof and a cloven hoof.
-    pub feet: [Cast; 3],
+    /// A paw, a hoof, a cloven hoof and talons, in the order of
+    /// [`super::parts::Foot`].
+    pub feet: [Cast; 4],
 }
 
 impl Hide {
@@ -169,7 +170,7 @@ impl Hide {
             around: Vec::new(),
             by_eye: Vec::new(),
             twins: Vec::new(),
-            feet: [(); 3].map(|()| Cast {
+            feet: [(); 4].map(|()| Cast {
                 points: Vec::new(),
                 horn: Vec::new(),
                 corners: Vec::new(),
@@ -201,7 +202,7 @@ impl Hide {
         let half: Vec<[u32; 3]> = (0..triangles)
             .map(|_| [(); 3].map(|()| u32::from(word())))
             .collect();
-        hide.feet = [(); 3].map(|()| cast(&mut word));
+        hide.feet = [(); 4].map(|()| cast(&mut word));
         // The coarse lists stand behind the cut: the furrier finds them in a
         // second run, and until then the layers are as fine as the skin.
         let mut coarse = |fine: &[[u32; 3]]| {

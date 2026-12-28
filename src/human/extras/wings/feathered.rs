@@ -198,7 +198,7 @@ impl Bone {
 
 pub(super) fn grow(piece: &Piece, body: &mut Body, grown: &mut Grown) {
     let look = look(piece);
-    let open = open(piece);
+    let open = open(piece, body);
     let frame = Frame::new(piece, body, open);
     let size = body.scale * piece.grown(Slider::Size, 1.08, 0.30);
     let reach = size * piece.grown(Slider::Length, look.long, 0.28);

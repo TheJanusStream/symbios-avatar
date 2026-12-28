@@ -20,6 +20,10 @@ use crate::texture::SkinParams;
 
 /// Format version, bumped when the byte layout changes.
 ///
+/// **16** - an animal's code ends with the two bytes of where its coat's marks
+/// lie. **Written only by a code that needs it**: an animal whose marks lie as
+/// its coat is shown goes on writing 15.
+///
 /// **15** - an animal of a species (tag 4, #581), and nothing else: two bytes
 /// for its species' name and two for its coat's, its heads and tails, a mask of
 /// the colours it chose with three bytes for each, its cross, and its sliders.
@@ -139,7 +143,11 @@ use crate::texture::SkinParams;
 /// a clean refusal rather than a body nobody asked for. Codes are for passing a
 /// look between people and re-encoding one was never a round trip; the record
 /// is the canonical avatar and reads unchanged.
-pub const SHARE_CODE_VERSION: u8 = 15;
+pub const SHARE_CODE_VERSION: u8 = 16;
+
+/// The version an animal's code is written at whose marks lie as its coat is
+/// shown.
+const ANIMALS_VERSION: u8 = 15;
 
 /// The version a winged code that carries its surfaces is written at.
 const SURFACES_VERSION: u8 = 14;
@@ -250,9 +258,18 @@ pub fn encode(archetype: &Archetype, composites: &Composites, skin: &SkinParams)
     use crate::plan::{put_signed, put_unit};
 
     // An animal has neither a person's composites nor a person's skin.
-    if matches!(archetype, Archetype::Animal(_)) {
-        let mut payload = vec![SHARE_CODE_VERSION];
+    if let Archetype::Animal(params) = archetype {
+        let marked = params.marks != 0;
+        let version = if marked {
+            SHARE_CODE_VERSION
+        } else {
+            ANIMALS_VERSION
+        };
+        let mut payload = vec![version];
         archetype.encode(&mut payload);
+        if marked {
+            payload.extend(params.marks.to_le_bytes());
+        }
         payload.push(checksum(&payload));
         return group(&base32_encode(&payload));
     }
@@ -365,9 +382,12 @@ pub fn decode(code: &str) -> Result<(Archetype, Composites, SkinParams), ShareCo
     } else {
         Archetype::decode(&mut payload)?
     };
-    if matches!(archetype, Archetype::Animal(_)) {
-        if version < SHARE_CODE_VERSION {
-            return Err(PlanDecodeError::UnknownArchetype(archetype.tag()).into());
+    if version < ANIMALS_VERSION && matches!(archetype, Archetype::Animal(_)) {
+        return Err(PlanDecodeError::UnknownArchetype(archetype.tag()).into());
+    }
+    if let Archetype::Animal(params) = &mut archetype {
+        if version > ANIMALS_VERSION {
+            params.take_marks(&mut payload)?;
         }
         return if payload.is_empty() {
             Ok((archetype, Composites::default(), SkinParams::default()))

@@ -8,6 +8,7 @@ use super::bones::skeleton;
 use super::coat::{Chart, Coat, Hair, Spot};
 use super::face::{Face, gaze};
 use super::hide::{Corner, Hide, JAW, LIDS, NEUTRAL};
+use super::mane;
 use super::more;
 use super::mouth::mouth;
 use super::page::{Page, TAIL};
@@ -15,10 +16,15 @@ use super::parts::{self, EarSeat, Foot, Nose, OF_HEAD, Part};
 use super::pelt::{self, Pelt};
 use super::sculpt::{HeadFrame, mouth_at};
 use super::skin::Skin;
-use super::species::Species;
+use super::species::{Born, Family, Species};
+use super::{beak, whiskers};
+use crate::anim::{Manner, way_of};
 use crate::avatar::{Avatar, AvatarConfig, AvatarMesh, Budget, MeshKind, Parts};
 use crate::det::Rot;
+use crate::extras::{Extra, Kind};
 use crate::face::eye::{EyeParams, Eyes, Iris};
+use crate::human::extras::Piece;
+use crate::human::extras::beast::{self, Beast};
 use crate::mesh::PolyMesh;
 use crate::plan::Pupil;
 use crate::rig::skin::{Influence, SkinWeights};
@@ -32,9 +38,10 @@ const EARS: [[usize; 2]; 2] = [[JAW + 2, JAW + 3], [JAW + 4, JAW + 5]];
 /// How far the lids of the hide swing shut, upper and lower, in radians.
 pub const SWING: [f32; 2] = [0.92, 0.46];
 
-/// The neutral animal with the feet of a kind: what every coat is painted on.
-pub(super) fn neutral(foot: Foot) -> Skin {
-    let pieces = parts::feet(&NEUTRAL, foot)
+/// The neutral animal with the feet of a kind, behind and before: what every
+/// coat is painted on.
+pub(super) fn neutral(feet: [Foot; 2]) -> Skin {
+    let pieces = parts::feet(&NEUTRAL, feet)
         .chain(parts::ears(&NEUTRAL, EARS))
         .chain([parts::tail(&NEUTRAL)]);
     Skin::of(&Hide::get().points, pieces)
@@ -43,12 +50,16 @@ pub(super) fn neutral(foot: Foot) -> Skin {
 /// One animal, every choice about it made.
 #[derive(Clone, Copy, Debug)]
 pub struct Animal {
+    /// What kind of animal it is, which it moves as.
+    pub family: Family,
     /// Its measures.
     pub page: Page,
     /// Its height at the withers, in metres.
     pub tall: f32,
     /// What it stands on.
     pub foot: Foot,
+    /// What its fore legs stand on, if that is something else.
+    pub fore: Option<Foot>,
     /// What its nose is.
     pub nose: Nose,
     /// Its iris at the pupil and at its edge, in sRGB.
@@ -59,17 +70,43 @@ pub struct Animal {
     pub hair: Hair,
     /// What it wears.
     pub coat: Coat,
+    /// Where its coat's marks lie: two of one coat with other numbers carry their
+    /// patches, spots and stripes elsewhere. Nought is the coat as it is shown.
+    pub marks: u16,
     /// How many heads it has, up to [`super::HEADS`].
     pub heads: u8,
     /// How many tails it has, up to [`super::TAILS_MOST`].
     pub tails: u8,
+    /// The horns, the wings or whatever else its kind is born with.
+    pub born: &'static [Born],
+    /// How young it is, nought to one: what it is born with grows with it.
+    pub young: f32,
 }
 
 impl Animal {
+    /// What its hind legs stand on, and what its fore ones do.
+    #[must_use]
+    pub fn feet(&self) -> [Foot; 2] {
+        [self.foot, self.fore.unwrap_or(self.foot)]
+    }
+
     /// Builds it.
     #[must_use]
     pub fn build(&self, config: &AvatarConfig) -> Option<Avatar> {
-        stand(&self.stood(), config)
+        self.build_with(&[], config)
+    }
+
+    /// Builds it with horns, wings and whatever else of [`crate::extras`] fits
+    /// an animal. A piece of a kind it is born with stands in for its own.
+    #[must_use]
+    pub fn build_with(&self, extras: &[Extra], config: &AvatarConfig) -> Option<Avatar> {
+        let own = self
+            .born
+            .iter()
+            .filter(|own| extras.iter().all(|extra| extra.kind != own.kind))
+            .filter_map(|own| own.grown(self.young));
+        let worn: Vec<Extra> = own.chain(extras.iter().cloned()).collect();
+        stand(&self.stood(), &worn, config)
     }
 
     /// The animal with its origin on the ground under the middle of its trunk,
@@ -88,16 +125,21 @@ impl Animal {
     #[must_use]
     pub fn of(species: &Species, coat: &Coat) -> Self {
         Self {
+            family: species.family,
             page: *species.page,
             tall: species.tall,
             foot: species.foot,
+            fore: species.fore,
             nose: species.nose,
-            iris: species.iris,
+            iris: coat.eyes().unwrap_or(species.iris),
             pupil: species.pupil,
             hair: species.hair,
             coat: *coat,
             heads: species.heads,
+            marks: 0,
             tails: species.tails,
+            born: species.born,
+            young: 0.0,
         }
     }
 }
@@ -108,7 +150,20 @@ pub fn build(species: &Species, coat: &Coat, config: &AvatarConfig) -> Option<Av
     Animal::of(species, coat).build(config)
 }
 
-fn stand(animal: &Animal, config: &AvatarConfig) -> Option<Avatar> {
+/// Whose way of going a family has.
+fn manner(family: Family) -> Manner {
+    match family {
+        Family::Dogs => Manner::Dog,
+        Family::Cats => Manner::Cat,
+        Family::Bears => Manner::Bear,
+        Family::Horses => Manner::Horse,
+        Family::Deer => Manner::Deer,
+        Family::Cattle => Manner::Cattle,
+        Family::Pigs => Manner::Pig,
+    }
+}
+
+fn stand(animal: &Animal, extras: &[Extra], config: &AvatarConfig) -> Option<Avatar> {
     let Animal {
         page, tall, foot, ..
     } = animal;
@@ -121,13 +176,14 @@ fn stand(animal: &Animal, config: &AvatarConfig) -> Option<Avatar> {
     hang(&mut rig, page, &head, tall)?;
 
     let fitted = Fitted::of(page, hoofed);
-    let pieces = parts::feet(page, *foot)
+    let feet = animal.feet();
+    let pieces = parts::feet(page, feet)
         .chain(parts::ears(page, EARS))
         .chain([parts::tail(page)]);
     let mut skin = Skin::of(&fitted.points, pieces);
     open(&mut skin, page, &Face::of(page));
-    let model = neutral(*foot);
-    let chart = Chart::new(animal.nose);
+    let model = neutral(feet);
+    let chart = Chart::new(&animal.hair, animal.nose, 0);
     let spot = |point: usize| {
         let (part, on) = model.at[point];
         Spot {
@@ -138,7 +194,16 @@ fn stand(animal: &Animal, config: &AvatarConfig) -> Option<Avatar> {
         }
     };
     let long: Vec<f32> = (0..model.points.len())
-        .map(|point| chart.length(&animal.hair, &chart.see(spot(point))))
+        .map(|point| {
+            let long = chart.length(&animal.hair, &chart.see(spot(point)));
+            // No hair grows into the ground the animal stands on.
+            let (above, down) = (skin.points[point].y, -skin.normals[point].y);
+            if down > 0.0 {
+                long.min(above.max(0.0) / down)
+            } else {
+                long
+            }
+        })
         .collect();
     for ((at, out), long) in skin.points.iter_mut().zip(&skin.normals).zip(&long) {
         // What is drawn is the fur's body, not the skin under it.
@@ -150,6 +215,7 @@ fn stand(animal: &Animal, config: &AvatarConfig) -> Option<Avatar> {
         .collect();
     let lies = pelt::carried(&model, &skin, &lies);
     let of = |corner: &Corner| usize::from(corner.point);
+    let finer = pelt::finer(&long, tall);
     let pelt = Pelt {
         long: skin
             .corners
@@ -160,7 +226,7 @@ fn stand(animal: &Animal, config: &AvatarConfig) -> Option<Avatar> {
         strand: skin
             .corners
             .iter()
-            .map(|own| strand(page, model.at[of(own)], own.uv) * tall)
+            .map(|own| strand(page, model.at[of(own)], own.uv) * tall * finer)
             .collect(),
         net: Vec::new(),
     };
@@ -170,18 +236,39 @@ fn stand(animal: &Animal, config: &AvatarConfig) -> Option<Avatar> {
         vertices: skin.holds.clone(),
     };
     rig.outline = Some(Outline::measure(&body, &weights));
+    rig.way = Some(way_of(&mut rig, manner(animal.family), &body, &weights));
     let surface = Surface::measure(&body, &rig);
     let zones = weights.zone_map(&body, &rig);
     let painted = super::paint::paint(animal, &model, config.atlas.max(1));
+    let beast = Beast {
+        points: &skin.points,
+        normals: &skin.normals,
+        tall,
+        head: page.head[3] * tall,
+        tone: crate::texture::shade::srgb(animal.coat.inks[0].into()),
+    };
+    let mut worn = beast::grow(extras, &beast, &mut rig);
+    if let Some(piece) = asked(extras, &beak::BEAK) {
+        beak::grow(&piece, page, tall, &mut worn);
+    }
+    rig.moving.extend_from_slice(&worn.moving);
+    let (more, finish) = worn.drawn();
+    let mut meshes = vec![AvatarMesh {
+        kind: MeshKind::Skin,
+        mesh: skin.drawn(),
+    }];
+    meshes.extend(more);
+    meshes.extend(hair(extras, &beast, animal, &mut rig));
+    let mut beside = mouth(page, *foot, tall);
+    if let Some(piece) = asked(extras, &whiskers::WHISKERS) {
+        beside.append(&whiskers::grow(&piece, page, hoofed, tall));
+    }
     let mut avatar = Avatar {
         rig,
-        meshes: vec![AvatarMesh {
-            kind: MeshKind::Skin,
-            mesh: skin.drawn(),
-        }],
+        meshes,
         skin: painted,
         cloth: None,
-        finish: None,
+        finish,
         budget: Budget::default(),
         far_hair: None,
         pelt: Some(pelt),
@@ -194,7 +281,7 @@ fn stand(animal: &Animal, config: &AvatarConfig) -> Option<Avatar> {
             eyes: Some(eyes),
             beast: None,
             adornments: None,
-            beside: Some(mouth(page, *foot, tall)),
+            beside: Some(beside),
             tint: Vec::new(),
             fur: None,
             feet: Vec::new(),
@@ -211,6 +298,34 @@ fn stand(animal: &Animal, config: &AvatarConfig) -> Option<Avatar> {
     Some(avatar)
 }
 
+/// What of `extras` is of a kind an animal has one of at most: the last.
+fn asked<'a>(extras: &'a [Extra], kind: &Kind) -> Option<Piece<'a>> {
+    let last = extras.iter().rev().find(|extra| extra.kind == kind.name);
+    last.and_then(|extra| Piece::of(extra, kind))
+}
+
+/// Its mane and the hair of its tail, if it has any.
+fn hair(extras: &[Extra], beast: &Beast, animal: &Animal, rig: &mut Rig) -> Option<AvatarMesh> {
+    let mut mesh = PolyMesh::new();
+    for kind in [&mane::MANE, &mane::BRUSH] {
+        let Some(piece) = asked(extras, kind) else {
+            continue;
+        };
+        let hide = beast.hide();
+        let bearer = mane::Bearer {
+            body: beast.body(&hide, rig),
+            page: &animal.page,
+            tall: animal.tall,
+            ink: animal.coat.inks[1].into(),
+        };
+        mesh.append(&mane::grow(&piece, &bearer));
+    }
+    (!mesh.is_empty()).then_some(AvatarMesh {
+        kind: MeshKind::Hair,
+        mesh,
+    })
+}
+
 /// Puts further heads and tails on an animal that is done but for them.
 fn several(avatar: &mut Avatar, skin: &mut Skin, animal: &Animal) {
     let many = [
@@ -219,7 +334,9 @@ fn several(avatar: &mut Avatar, skin: &mut Skin, animal: &Animal) {
     ];
     let eyes = avatar.eyes_at(0.0);
     let eyes = eyes.first().map(|drawn| &drawn.mesh);
-    let (copied, others, stays) = more::put_on(&mut avatar.rig, skin, many, animal.tall, eyes);
+    let worn = &mut avatar.meshes[1..];
+    let (copied, others, stays) =
+        more::put_on(&mut avatar.rig, skin, many, animal.tall, eyes, worn);
     avatar.meshes[0].mesh = skin.drawn();
     if let Some(pelt) = &mut avatar.pelt {
         for (corner, turn, size) in copied {
@@ -350,7 +467,7 @@ fn hang(rig: &mut Rig, page: &Page, head: &HeadFrame, tall: f32) -> Option<()> {
 mod tests {
     use super::*;
     use crate::anim::Pose;
-    use crate::animal::species::{ALL, DRAFTS};
+    use crate::animal::species::ALL;
     use crate::animal::{Sculpt, Traits};
 
     fn small() -> AvatarConfig {
@@ -394,7 +511,7 @@ mod tests {
 
     #[test]
     fn an_eyeball_shows_between_its_lids_and_nowhere_else() {
-        for species in ALL.iter().chain(&DRAFTS) {
+        for species in &ALL {
             for by in Traits::ends_of_the_face() {
                 let animal = Animal::of(species, &species.coats[0]).bent(&by);
                 let one = Animal {
@@ -440,7 +557,7 @@ mod tests {
 
     #[test]
     fn closed_lips_hide_the_teeth() {
-        for species in ALL.iter().chain(&DRAFTS) {
+        for species in &ALL {
             for by in Traits::ends_of_the_face() {
                 let animal = Animal::of(species, &species.coats[0]).bent(&by);
                 let inside = mouth(&animal.page, animal.foot, 1.0);

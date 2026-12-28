@@ -99,6 +99,10 @@ pub struct AnimalParams {
     /// Its own colours over the coat's.
     #[serde(skip_serializing_if = "OwnColours::is_empty")]
     pub colours: OwnColours,
+    /// Where its coat's marks lie: two of one coat with other numbers carry their
+    /// patches, spots and stripes elsewhere. Nought is the coat as it is shown.
+    #[serde(skip_serializing_if = "unmarked")]
+    pub marks: u16,
     /// How many heads it has; nought is as many as its species.
     #[serde(skip_serializing_if = "none")]
     pub heads: u8,
@@ -111,6 +115,11 @@ pub struct AnimalParams {
 #[allow(clippy::trivially_copy_pass_by_ref)]
 fn none(count: &u8) -> bool {
     *count == 0
+}
+
+#[allow(clippy::trivially_copy_pass_by_ref)]
+fn unmarked(marks: &u16) -> bool {
+    *marks == 0
 }
 
 impl Default for AnimalParams {
@@ -129,6 +138,7 @@ impl AnimalParams {
             traits: Traits::default(),
             coat: String::new(),
             colours: OwnColours::default(),
+            marks: 0,
             heads: 0,
             tails: 0,
         }
@@ -194,7 +204,10 @@ impl AnimalParams {
         animal = animal.bent(&self.traits);
         if let Some(iris) = self.colours.iris {
             animal.iris = [iris, iris.map(|channel| channel * 0.66)];
+        } else if let Some(iris) = coat.eyes() {
+            animal.iris = iris;
         }
+        animal.marks = self.marks;
         if self.heads > 0 {
             animal.heads = self.heads;
         }
@@ -202,6 +215,16 @@ impl AnimalParams {
             animal.tails = self.tails;
         }
         animal
+    }
+
+    /// Reads where its marks lie, which a share code says after the rest.
+    ///
+    /// # Errors
+    ///
+    /// [`PlanDecodeError`] when the code ends before both bytes.
+    pub(crate) fn take_marks(&mut self, bytes: &mut &[u8]) -> Result<(), PlanDecodeError> {
+        self.marks = u16::from_le_bytes([take_byte(bytes)?, take_byte(bytes)?]);
+        Ok(())
     }
 
     /// Draws which species it is and whether it is a cross, out of one family
@@ -282,7 +305,7 @@ impl BodyPlan for AnimalParams {
     }
 
     fn iris(&self, _shade: f32) -> [f32; 3] {
-        self.colours.iris.unwrap_or(self.kind().iris[0])
+        self.animal().iris[0]
     }
 
     fn skeleton(&self, _composites: &Composites) -> Skeleton {
@@ -329,6 +352,7 @@ impl BodyPlan for AnimalParams {
                 };
                 self.coat = coat.name.into();
                 self.colours = OwnColours::default();
+                self.marks = rolls.range("animal.marks", 1.0, 65536.0) as u16;
             }
             Category::Frame | Category::Outfit | Category::Extras => {}
         }
@@ -508,14 +532,14 @@ mod tests {
 
     #[test]
     fn a_species_of_a_newer_build_comes_through_whole() {
-        let json = r#"{"$type":"network.symbios.avatar.defs#animal","species":"griffin",
-            "coat":"gold","traits":{"young":400}}"#;
+        let json = r#"{"$type":"network.symbios.avatar.defs#animal","species":"basilisk",
+            "coat":"verdigris","traits":{"young":400}}"#;
         let mut archetype: Archetype = serde_json::from_str(json).expect("reads");
         archetype.sanitize();
         assert!(!archetype.is_understood());
         let written = serde_json::to_value(&archetype).expect("writes");
-        assert_eq!(written["species"], "griffin");
-        assert_eq!(written["coat"], "gold");
+        assert_eq!(written["species"], "basilisk");
+        assert_eq!(written["coat"], "verdigris");
         assert!(Avatar::build_for_shape(&AvatarRecord::new("Later", archetype)).is_some());
     }
 
@@ -583,6 +607,7 @@ mod tests {
                 *slider = if end == 0 { -1.0 } else { 1.0 };
             }
             let what = format!("{} {:?}", params.species, params.traits);
+            let tall = params.animal().tall;
             let record = AvatarRecord::new("Corner", Archetype::Animal(params));
             let avatar = Avatar::build_for_shape(&record).unwrap_or_else(|| panic!("{what}"));
             let mesh = &avatar.meshes[0].mesh;
@@ -591,10 +616,11 @@ mod tests {
                 .positions
                 .iter()
                 .map(|at| at.y)
-                .fold(f32::MAX, f32::min);
+                .fold(f32::MAX, f32::min)
+                / tall;
             assert!(
-                (-0.02..0.02).contains(&low),
-                "{what}: the lowest point is at {low}"
+                (-0.022..0.018).contains(&low),
+                "{what}: the lowest point is at {low} of its height"
             );
         }
     }

@@ -302,6 +302,15 @@ pub struct Rig {
         serde(default, skip_serializing_if = "Option::is_none")
     )]
     pub build: Option<Build>,
+    /// Whose way of going this animal has ([`crate::anim::Way`]). `None` on
+    /// every other body, which moves as it always did.
+    ///
+    /// Left out of a sent rig that has none.
+    #[cfg_attr(
+        feature = "serde-avatar",
+        serde(default, skip_serializing_if = "Option::is_none")
+    )]
+    pub way: Option<crate::anim::Way>,
 }
 
 /// A joint that does what another does, turned the way it stands beside it.
@@ -558,6 +567,7 @@ impl Rig {
             twins: Vec::new(),
             drapes: Vec::new(),
             build: None,
+            way: None,
         })
     }
 

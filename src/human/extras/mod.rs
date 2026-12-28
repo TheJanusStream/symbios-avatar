@@ -14,6 +14,7 @@ mod antlers;
 mod aura;
 #[cfg(test)]
 mod back_tests;
+pub(crate) mod beast;
 mod brow;
 mod cape;
 #[cfg(test)]
@@ -222,6 +223,8 @@ pub(crate) struct Grown {
     pub draped: [bool; 2],
     /// Joints that move by themselves.
     pub moving: Vec<Moving>,
+    /// Whether an animal wears them: see [`beast`].
+    beast: bool,
 }
 
 /// How many finishes one person's pieces may have, and the side of the sheet
@@ -262,11 +265,38 @@ impl Grown {
             mesh.set_normals(mesh.vertex_normals());
         }
         match hold {
+            Hold::Joint(joint) if self.beast => {
+                mesh.bind_rigidly(beast::carrier(*joint) as u16);
+            }
             Hold::Joint(joint) => mesh.bind_rigidly(*joint as u16),
             Hold::Skin(skin) => mesh.set_skin(vec![*skin; count]),
             Hold::Each(skins) => mesh.set_skin(skins.clone()),
         }
         mesh
+    }
+
+    /// How much there is so far of the solid, of the veiled and of what moves.
+    fn marks(&self) -> [usize; 3] {
+        [
+            self.solid.vertex_count(),
+            self.veil.vertex_count(),
+            self.moving.len(),
+        ]
+    }
+
+    /// Lays down with their animal what was built on it upright since `from`.
+    fn lay_down(&mut self, [solid, veil, moving]: [usize; 3]) {
+        for (mesh, from) in [(&mut self.solid, solid), (&mut self.veil, veil)] {
+            for at in &mut mesh.positions[from..] {
+                *at = beast::laid(*at);
+            }
+            for out in &mut mesh.normals[from..] {
+                *out = beast::laid(*out);
+            }
+        }
+        for own in &mut self.moving[moving..] {
+            own.axis = beast::laid(own.axis);
+        }
     }
 
     /// Where a finish lies on the sheet: a new swatch, or the nearest one when

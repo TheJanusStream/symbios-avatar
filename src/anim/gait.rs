@@ -160,11 +160,15 @@ impl Gait {
                 ..Self::wave(rig)
             };
         }
-        let first = pattern.offset(limbs[0]);
+        let lands = |limb: Limb| match rig.way {
+            Some(way) => way.manner.offset(pattern, limb),
+            None => pattern.offset(limb),
+        };
+        let first = lands(limbs[0]);
         Self {
             offsets: limbs
                 .iter()
-                .map(|&limb| (pattern.offset(limb) - first).rem_euclid(1.0))
+                .map(|&limb| (lands(limb) - first).rem_euclid(1.0))
                 .collect(),
             limbs,
             duty,
@@ -1779,7 +1783,8 @@ where
             // And on four legs the stride walks forward under the hip
             // (#370): see [`stride_lead`].
             let lead = stride_lead(rig, limb, gait, stride);
-            let stride = &super::quadruped::limb_stride(limb, gait, stride);
+            let stride =
+                &super::quadruped::limb_stride(limb, gait, stride, rig.way.map(|way| way.manner));
             let doubt = if gait.duty >= 1.0 {
                 0.0
             } else {
@@ -1826,6 +1831,14 @@ where
                     ) + widen,
                     lead,
                 )
+            };
+            // An animal's foot has rolled over its toes as it leaves.
+            let offset = if rig.way.is_some() {
+                let up = ground(home + offset).map_or(Vec3::Y, |there| there.normal);
+                let up = up.normalize_or(Vec3::Y);
+                offset + super::quadruped::animal::rolled(rig, limb, gait, stride, phase, up)
+            } else {
+                offset
             };
             Some((limb, phase, offset, home + offset, doubt))
         })
@@ -1961,9 +1974,10 @@ where
                     }
                     _ => None,
                 });
-            super::quadruped::depth_rising(rig, gait, stride, rise, Some(fores)).max(
-                super::quadruped::depth_leaving(rig, gait, cycle, leaving, girdles, settling),
-            )
+            let planned = super::quadruped::depth_rising(rig, gait, stride, rise, Some(fores));
+            planned.max(super::quadruped::depth_leaving(
+                rig, gait, cycle, leaving, girdles, settling, planned,
+            ))
         });
         // By as much as the ground is steep: on the level the whole body sinks
         // for the girdle that asks most, as it always has, and each girdle for
@@ -1971,6 +1985,14 @@ where
         let steep = girdles.steep();
         steps.crouch = hinds.max(fores) * (1.0 - steep) + hinds * steep;
         ridden = Some(girdles.shoulders_sunk((fores - steps.crouch) * steep));
+    } else if rig.way.is_some() && gait.duty < 1.0 {
+        let standing = goals
+            .iter()
+            .filter_map(|&(limb, phase, _, target, _)| match phase {
+                Phase::Stance(through) => Some((limb, target, through)),
+                Phase::Swing(_) => None,
+            });
+        steps.crouch = super::quadruped::animal::depth_held(rig, gait, stride, cycle, standing);
     } else if gait.limbs.len() == 4 && gait.duty < 1.0 {
         let standing = goals
             .iter()
@@ -2214,7 +2236,19 @@ impl Walk {
         } else if self.posture {
             swing_arms(rig, pose, gait, stride, self.cycle);
             lean_with(rig, pose, gait, stride, self.head_level);
-            super::quadruped::carry(rig, pose, gait, &mut steps, self.cycle, self.head_level);
+            if rig.way.is_some() {
+                super::quadruped::animal::carry(
+                    rig,
+                    pose,
+                    gait,
+                    stride,
+                    &mut steps,
+                    self.cycle,
+                    self.head_level,
+                );
+            } else {
+                super::quadruped::carry(rig, pose, gait, &mut steps, self.cycle, self.head_level);
+            }
             // A bird's head holds and thrusts, or bobs with its hop (#424).
             super::winged::ground::bob(rig, pose, gait, stride, self.cycle);
             // And a bat's and a glider's bound leaves the ground (#424).
@@ -2274,6 +2308,14 @@ impl Walk {
         // Which swinging legs are still the gait's own (see the re-aim below),
         // for the beast's fold at the end of this.
         let owned = super::quadruped::owned_swings(rig, pose, gait, steps, Self::SWING_KEPT);
+        // An animal's feet go where its step sent them, rolled as it had them,
+        // once: see [`super::quadruped::animal::tread`].
+        if let Some(config) = self.footing.filter(|_| rig.way.is_some()) {
+            walked.footing = Some(super::quadruped::animal::tread(
+                rig, pose, gait, stride, steps, self.cycle, &owned, &config, &ground,
+            ));
+            return walked;
+        }
         if let Some(config) = self.footing
             && !stance.is_empty()
         {

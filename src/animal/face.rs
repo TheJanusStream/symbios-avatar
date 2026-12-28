@@ -8,7 +8,7 @@
 use glam::{Quat, Vec2, Vec3};
 
 use super::page::Page;
-use super::sculpt::{HeadFrame, mouth_at, mouth_corner};
+use super::sculpt::{HeadFrame, lips_at, mouth_corner};
 use crate::det::{DetMath, Rot};
 
 /// How far from the middle of the eye the outer side of a lid lies, in radii
@@ -167,7 +167,7 @@ impl Face {
     /// shares of the head.
     #[must_use]
     pub fn from_line(&self, own: Vec3) -> f32 {
-        let off = own.y - mouth_at(&self.page, own.z.max(self.corner));
+        let off = own.y - lips_at(&self.page, own.x, own.z.max(self.corner));
         let back = (self.corner - own.z).max(0.0);
         (off * off + back * back).sqrt()
     }
@@ -176,7 +176,7 @@ impl Face {
     /// head.
     #[must_use]
     pub fn line(&self, along: f32) -> f32 {
-        mouth_at(&self.page, along.max(self.corner))
+        lips_at(&self.page, 0.0, along.max(self.corner))
     }
 
     /// How far along the head the lips' corner lies.
@@ -197,7 +197,7 @@ impl Face {
             } else {
                 own.z.max(self.corner)
             };
-            own.y = mouth_at(&self.page, own.z);
+            own.y = lips_at(&self.page, own.x, own.z);
             let off = |own: Vec3| skin(self.head.at(own.x, own.y, own.z));
             let here = off(own);
             // Along the head and across it, never off the line.
@@ -213,7 +213,7 @@ impl Face {
             own.z -= along * step;
         }
         own.z = own.z.max(self.corner);
-        own.y = mouth_at(&self.page, own.z);
+        own.y = lips_at(&self.page, own.x, own.z);
         let mut to = self.head.at(own.x, own.y, own.z);
         if middle {
             to.x = 0.0;

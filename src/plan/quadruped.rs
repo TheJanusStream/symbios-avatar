@@ -411,6 +411,40 @@ impl Anchor {
     }
 }
 
+/// The middle of an old roll and its spread, on every axis that has a slider on
+/// an animal of a species: what [`crate::record`] reads an old body against.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Middle {
+    pub body_length: (f32, f32),
+    pub leg_length: (f32, f32),
+    pub neck_length: (f32, f32),
+    pub head_size: (f32, f32),
+    pub tail_length: (f32, f32),
+    pub muzzle_length: (f32, f32),
+    pub ear_size: (f32, f32),
+    pub appeal: (f32, f32),
+    pub mass: (f32, f32),
+}
+
+impl QuadrupedParams {
+    /// The middle of the kind this body was rolled as.
+    pub(crate) fn middle(&self) -> Middle {
+        let anchor = Anchor::for_params(self);
+        let of = |draw: Draw| (draw.mean, draw.sigma);
+        Middle {
+            body_length: of(anchor.body_length),
+            leg_length: of(anchor.leg_length),
+            neck_length: of(anchor.neck_length),
+            head_size: of(anchor.head_size),
+            tail_length: of(anchor.tail_length),
+            muzzle_length: of(anchor.muzzle_length),
+            ear_size: of(anchor.ear_size),
+            appeal: of(anchor.appeal),
+            mass: of(anchor.mass),
+        }
+    }
+}
+
 impl Anchored for Anchor {
     type Kin = Family;
 

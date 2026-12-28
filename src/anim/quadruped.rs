@@ -50,6 +50,8 @@ use crate::det::{self, DetMath, Rot};
 use crate::plan::{HeadKind, Limb, Zone};
 use crate::rig::{Rig, Role};
 
+pub(super) mod animal;
+
 /// The duty a gait has all its flight at: a gallop's least (#370), where the
 /// back folds furthest and the neck reaches furthest.
 const FULL_FLIGHT: f32 = 0.27;
@@ -225,6 +227,9 @@ struct Kin {
     hoof: f32,
     /// How tall the withers stand, in metres.
     withers: f32,
+    /// Whose way of going an animal has: its own rows then stand in for what
+    /// every beast shares here.
+    manner: Option<super::Manner>,
 }
 
 impl Kin {
@@ -250,11 +255,13 @@ impl Kin {
             return Self {
                 hoof: 0.0,
                 withers: leg_of(rig),
+                manner: rig.way.map(|way| way.manner),
             };
         };
         Self {
             hoof: ((0.64 - upper / lower.max(f32::EPSILON)) / 0.2).clamp(0.0, 1.0),
             withers: top / 0.92,
+            manner: rig.way.map(|way| way.manner),
         }
     }
 
@@ -309,7 +316,12 @@ pub(super) fn centred(rig: &Rig, limb: Limb) -> Option<Vec3> {
 /// `stride` as `limb` takes it: a hind paw lifts lower than a fore, and each
 /// peels up early and reaches forward low. A person's is the stride to the bit,
 /// and so is a standing body's.
-pub(super) fn limb_stride(limb: Limb, gait: &Gait, stride: &Stride) -> Stride {
+pub(super) fn limb_stride(
+    limb: Limb,
+    gait: &Gait,
+    stride: &Stride,
+    manner: Option<super::Manner>,
+) -> Stride {
     if gait.limbs.len() != 4 || gait.duty >= 1.0 {
         return *stride;
     }
@@ -317,6 +329,10 @@ pub(super) fn limb_stride(limb: Limb, gait: &Gait, stride: &Stride) -> Stride {
         (1.0, FORE_HURRY)
     } else {
         (HIND_LIFT, HIND_HURRY)
+    };
+    let share = match manner {
+        Some(manner) => share * animal::lift(manner, gait),
+        None => share,
     };
     // A tuck raises the arc as it hurries it: the height is taken back off.
     Stride {
@@ -389,11 +405,11 @@ pub(super) fn stand(rig: &Rig, pose: &mut Pose, chain: [usize; 3], goal: Vec3, f
         .filter(|&blade| fore && rig.joints[blade].zone == Zone::UpperLimb(limb));
     let root_of = |swing: f32| match blade {
         Some(blade) => {
+            let share = animal::blade_share(rig);
             let girdle = rig.joints[blade]
                 .parent
                 .map_or(Quat::IDENTITY, |girdle| posed.rotations[girdle]);
-            posed.positions[blade]
-                + girdle * (Rot::x(BLADE_WITH_FOREARM * swing) * (rest(top) - rest(blade)))
+            posed.positions[blade] + girdle * (Rot::x(share * swing) * (rest(top) - rest(blade)))
         }
         None => posed.positions[top],
     };
@@ -409,7 +425,9 @@ pub(super) fn stand(rig: &Rig, pose: &mut Pose, chain: [usize; 3], goal: Vec3, f
         let wrist = goal - Rot::x(share * swing + fold) * hang;
         let span = wrist - root;
         let asked = span.length();
-        let asked = if fold == 0.0 {
+        let asked = if rig.way.is_some() {
+            animal::eased(asked, (upper + lower) * animal::folded_short(fold))
+        } else if fold == 0.0 {
             asked
         } else {
             within_reach(asked, upper + lower)
@@ -464,11 +482,16 @@ pub(super) fn stand(rig: &Rig, pose: &mut Pose, chain: [usize; 3], goal: Vec3, f
         if left.abs() > SWING_TORN {
             swing = short_of_tear(error);
         }
+    } else if rig.way.is_some() && at_low > 0.0 {
+        // Over nought at both ends is two roots or none, and never the far end:
+        // a leg a hand long, its foot folded up beside it, threw its wrist half
+        // way round for a frame.
+        swing = short_of_tear(error);
     } else {
         swing = if at_low <= 0.0 { low } else { high };
     }
     if let Some(blade) = blade {
-        pose.rotations[blade] = Rot::x(BLADE_WITH_FOREARM * swing);
+        pose.rotations[blade] = Rot::x(animal::blade_share(rig) * swing);
     }
     let carried = turned_at(rig, pose, elbow);
     pose.rotations[ankle] = carried.inverse() * Rot::x(share * swing + fold);
@@ -626,11 +649,15 @@ impl Ride {
                 table[2] + (table[3] - table[2]) * along(2).min(1.0)
             }
         };
+        let (pelvis, withers) = match kin.manner {
+            Some(manner) => animal::rides(manner, gait),
+            None => (anchored(RIDE_PELVIS), anchored(RIDE_WITHERS)),
+        };
         Self {
             hinds: [harmonic(false, 1.0), harmonic(false, 2.0)],
             fores: [harmonic(true, 1.0), harmonic(true, 2.0)],
-            pelvis: anchored(RIDE_PELVIS) * kin.withers * spring,
-            withers: anchored(RIDE_WITHERS) * kin.withers * spring,
+            pelvis: pelvis * kin.withers * spring,
+            withers: withers * kin.withers * spring,
         }
     }
 
@@ -762,12 +789,18 @@ const FOLD_REACH_MOST: f32 = 0.997;
 /// plunged .74 m in a fifth of a second.
 pub(super) fn sink_toward(rig: &Rig, limb: Limb, offset: Vec3) -> Option<f32> {
     let home = rig.joints[*rig.in_zone(Zone::Extremity(limb)).first()?].position;
+    if rig.way.is_some() {
+        return Some(animal::stoop(rig, limb, home + offset)?.max(0.0));
+    }
     Some(sink_for(rig, limb, home + offset)?.max(0.0))
 }
 
 /// How far a leg's pivot must sink for its paw to reach `paw`, in metres:
 /// negative where it has slack to spare.
 fn sink_for(rig: &Rig, limb: Limb, paw: Vec3) -> Option<f32> {
+    if rig.way.is_some() {
+        return animal::sink(rig, limb, paw);
+    }
     let [top, mid, tip] = rig.limb_chain(limb)?;
     let pad = *rig.in_zone(Zone::Extremity(limb)).first()?;
     let joint = |at: usize| rig.joints[at].position;
@@ -809,8 +842,12 @@ pub(super) fn depth_rising(
     rise: f32,
     fores: Option<bool>,
 ) -> f32 {
-    let ride = Ride::of(gait, Kin::of(rig));
-    let mut deepest = 0.0f32;
+    let kin = Kin::of(rig);
+    let ride = Ride::of(gait, kin);
+    let mut deepest = match rig.way {
+        Some(way) => animal::low(way.manner, gait, kin),
+        None => 0.0f32,
+    };
     for (index, &limb) in gait.limbs.iter().enumerate() {
         if fores.is_some_and(|fores| fores != limb.is_fore()) {
             continue;
@@ -824,6 +861,12 @@ pub(super) fn depth_rising(
                 contact_offset(led(home, lead), stride, Phase::Stance(share)),
                 lead,
             );
+            // An animal's foot rolls over its toes, and reaches back by less.
+            let reached = if rig.way.is_some() {
+                reached + animal::rolled(rig, limb, gait, stride, Phase::Stance(share), Vec3::Y)
+            } else {
+                reached
+            };
             let (pelvis, withers) = ride.at(offset + gait.duty * share);
             let rides = if limb.is_fore() { withers } else { pelvis };
             let reached = if rise == 0.0 {
@@ -867,6 +910,13 @@ pub(super) fn depth_at(
 /// girdle sank all through a stance for the paw at its back, lowest on a slope,
 /// and rose by all of it in the frame that paw left the ground: a horse's pelvis
 /// 300 mm up a .4 grade.
+///
+/// An animal of a species ([`Rig::way`]) is asked for what its feet want past
+/// what the stride is `planned` for, and that comes in as a foot takes the
+/// weight and goes as it gives it up, as on the level
+/// ([`animal::depth_held`]): walking off a 20 degree hill onto a floor, whose
+/// slope the plan has half of, a horse's hips came down 27 to 92 mm in the
+/// frame a hind hoof landed.
 pub(super) fn depth_leaving(
     rig: &Rig,
     gait: &Gait,
@@ -874,6 +924,7 @@ pub(super) fn depth_leaving(
     standing: impl Iterator<Item = (Limb, Vec3, f32)>,
     girdles: Girdles,
     settling: f32,
+    planned: f32,
 ) -> f32 {
     let (pelvis, withers) = Ride::of(gait, Kin::of(rig)).at(cycle);
     standing
@@ -881,6 +932,10 @@ pub(super) fn depth_leaving(
             let paw = paw - Vec3::Y * girdles.under(limb);
             let rides = if limb.is_fore() { withers } else { pelvis };
             let sink = sink_for(rig, limb, paw)? + rides;
+            if rig.way.is_some() {
+                let past = (sink - planned).max(0.0);
+                return Some(sink.min(planned) + past * animal::bears(through));
+            }
             let left = ((1.0 - through) / LEAVING).clamp(0.0, 1.0);
             let fade = left * left * (3.0 - 2.0 * left);
             // And, in a stride that goes nowhere or turns, comes into it as it
@@ -1270,7 +1325,7 @@ pub(super) fn articulate<F>(
         };
         pose.rotations[pad] = laid * Rot::x(swinging * (toe_fold - wrapped(flexed)));
         if matches!(phase, Phase::Swing(_)) && rig.wings.is_none() {
-            lift_toes(rig, pose, chain, &extremity, up, ground);
+            lift_toes(rig, pose, chain, &extremity, up, 0.0, ground);
         }
     }
 }
@@ -1279,13 +1334,15 @@ pub(super) fn articulate<F>(
 /// below them (#577): folded up behind a leg as short as they are long, a
 /// corgi's went 9 mm into it.
 ///
-/// Nothing at either end of a swing, where the foot stands on its toes' tips.
+/// Nothing at either end of a swing, where the foot stands on its toes' tips:
+/// `clear`, how far over the ground they are carried, is nought there too.
 fn lift_toes<F>(
     rig: &Rig,
     pose: &mut Pose,
     chain: [usize; 3],
     extremity: &[usize],
     up: Vec3,
+    clear: f32,
     ground: &F,
 ) where
     F: Fn(Vec3) -> Option<Ground>,
@@ -1302,7 +1359,7 @@ fn lift_toes<F>(
             let sole = Vec3::new(tip.x, 0.0, tip.z) - from;
             let sole = posed.positions[pad] + posed.rotations[pad] * sole;
             let floor = ground(sole).map_or(0.0, |ground| ground.position.y);
-            floor - sole.y
+            floor + clear - sole.y
         })
         .fold(0.0, f32::max);
     if dip <= 0.0 {
@@ -2346,6 +2403,7 @@ mod tests {
         let kin = Kin {
             hoof: 0.0,
             withers: 1.0,
+            manner: None,
         };
         let ride = Ride::of(gait, kin);
         (ride.hinds[0] - ride.fores[0]).length()

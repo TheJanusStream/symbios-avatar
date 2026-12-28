@@ -25,6 +25,8 @@ const BEAST_TRIANGLES: usize = 29_800;
 /// tails: its skin, its eyes and its mouth. Its standing hair comes on top, as
 /// much of it as whoever draws it asks for.
 const ANIMAL_TRIANGLES: usize = 17_000;
+/// One born with a mane, horns or wings.
+const DRESSED_TRIANGLES: usize = 23_000;
 const MANY_HEADED_TRIANGLES: usize = 55_000;
 
 /// Draw calls: skin, hair, cloth and eyes.
@@ -519,6 +521,8 @@ fn every_animal_fits_the_webgl2_budget() {
         println!("{}: {own} triangles", kind.name);
         let most = if kind.heads > 1 || kind.tails > 1 {
             MANY_HEADED_TRIANGLES
+        } else if !kind.born.is_empty() {
+            DRESSED_TRIANGLES
         } else {
             ANIMAL_TRIANGLES
         };

@@ -5,7 +5,7 @@
 //! first - an elf, a faun, somebody half machine - and the pieces follow from
 //! it: what every one of them has, and what some do.
 
-use super::{Extra, kinds};
+use super::{Extra, animal_kinds, kinds};
 use crate::plan::Rolls;
 
 /// One in how many rolled people is of another kin.
@@ -305,6 +305,87 @@ pub(crate) fn roll(rolls: &Rolls, hair: [f32; 3]) -> Vec<Extra> {
     dressed(&KINS[rolls.pick("extras.kin", &shares)], rolls, hair)
 }
 
+/// One in how many rolled animals that are of a real species is a fable.
+const ONE_FABLE_IN: f64 = 12.0;
+
+/// What a fox, a cat or a horse out of a fable has.
+const FABLES: &[Kin] = &[
+    Kin {
+        name: "winged",
+        share: 3.0,
+        colours: &[],
+        parts: &[always("wings", &["angel", "raven", "hawk", "phoenix"])],
+    },
+    Kin {
+        name: "horned",
+        share: 2.0,
+        colours: &[],
+        parts: &[
+            always("horns", &["ram", "goat", "spiral", "bull"]),
+            often(25, "mane", &["standing"]),
+        ],
+    },
+    Kin {
+        name: "forest spirit",
+        share: 2.5,
+        colours: &[],
+        parts: &[
+            always("antlers", &["stag", "buck", "blossom", "leaves"]),
+            often(20, "halo", &["stones", "stars"]),
+        ],
+    },
+    Kin {
+        name: "one-horned",
+        share: 1.5,
+        colours: &[],
+        parts: &[
+            always("unicorn", &["pearl", "crystal"]),
+            often(50, "mane", &["falling"]),
+        ],
+    },
+    Kin {
+        name: "sprite",
+        share: 2.0,
+        colours: &[],
+        parts: &[
+            always(
+                "wings",
+                &["butterfly", "morpho", "moth", "fairy", "dragonfly"],
+            ),
+            often(60, "antennae", &["moth", "butterfly"]),
+        ],
+    },
+    Kin {
+        name: "dragonblood",
+        share: 2.0,
+        colours: DRAGONS,
+        parts: &[
+            always("wings", &["dragon", "bat", "demon"]).dyed(Dye::Kin),
+            often(70, "horns", &["dragon", "devil"]),
+            often(50, "spines", &["plates", "spikes"]).dyed(Dye::Kin),
+        ],
+    },
+    Kin {
+        name: "crystal",
+        share: 1.0,
+        colours: &[],
+        parts: &[
+            always("spines", &["crystals"]),
+            often(70, "crystals", &["crest", "horns", "temples"]),
+        ],
+    },
+];
+
+/// The pieces of a rolled animal: none for most.
+pub(crate) fn fable(rolls: &Rolls) -> Vec<Extra> {
+    if !rolls.chance("extras.any", 1.0 / ONE_FABLE_IN) {
+        return Vec::new();
+    }
+    let shares: Vec<f32> = FABLES.iter().map(|kin| kin.share).collect();
+    let own = &FABLES[rolls.pick("extras.kin", &shares)];
+    dressed(own, rolls, [0.5; 3])
+}
+
 /// One of a kin. Every draw is named for the piece it is about, so a new part
 /// moves nothing on the others.
 fn dressed(kin: &Kin, rolls: &Rolls, hair: [f32; 3]) -> Vec<Extra> {
@@ -321,6 +402,7 @@ fn dressed(kin: &Kin, rolls: &Rolls, hair: [f32; 3]) -> Vec<Extra> {
         let style = part.styles[one_of(format!("extras.{kind}.style"), part.styles.len())];
         let mut piece = Extra::new(kind, style);
         let design = kinds()
+            .chain(animal_kinds())
             .find(|known| known.name == kind)
             .and_then(|known| known.style(style));
         for (slider, _) in design.map_or(&[][..], |design| design.sliders) {
@@ -386,5 +468,26 @@ mod tests {
                 roll(&Rolls::new(seed), [0.3, 0.2, 0.1])
             );
         }
+    }
+
+    #[test]
+    fn a_fable_has_only_what_fits_an_animal() {
+        for kin in FABLES {
+            for part in kin.parts {
+                let kind = animal_kinds().find(|kind| kind.name == part.kind);
+                let kind = kind.unwrap_or_else(|| panic!("{}: no {}", kin.name, part.kind));
+                for style in part.styles {
+                    assert!(kind.style(style).is_some(), "{} {style}", part.kind);
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn most_animals_are_of_this_world() {
+        let fables = (0..4000).filter(|&seed| !fable(&Rolls::new(seed)).is_empty());
+        let expected = 4000.0 / ONE_FABLE_IN;
+        let count = fables.count();
+        assert!((count as f64 - expected).abs() < 70.0, "{count} of 4000");
     }
 }

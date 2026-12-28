@@ -51,11 +51,12 @@ the examples consume.
 
 ## What it does
 
-- **An animal is a species of a family, and a species is a page of numbers.** `Archetype::Animal` names it - so far the
-  dogs: wolf, fox, two house dogs, a nine-tailed fox and a three-headed hound - and bends it by twelve sliders, from the
-  real animal to a cub or a caricature. Species of one family cross, coats and colours are free, and up to five heads
-  and nine tails move with the first. Its hair is a `Pelt`: how long it is and which way it lies at every point, for a
-  renderer to stand up in layers.
+- **An animal is a species of a family, and a species is a page of numbers.** `Archetype::Animal` names it - 33 in
+  seven families: dogs, cats, bears, horses, deer, cattle and pigs, with a griffin, a unicorn, a pegasus and a three-headed
+  hound among them - and bends it by twelve sliders, from the real animal to a cub or a caricature. Species of one family
+  cross, coats and colours are free, the marks of a coat lie elsewhere on every animal, and up to five heads and nine
+  tails move with the first. Horns, wings, a mane or a beak are extras, on any of them. Its hair is a `Pelt`: how long it
+  is and which way it lies at every point, for a renderer to stand up in layers.
 
 - **A body is a record, not a mesh.** Fourteen plan axes for a person
   (nineteen for a quadruped, with its pupils, nose and feet as parts, any
