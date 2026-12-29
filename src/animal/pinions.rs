@@ -13,7 +13,7 @@ use super::pinion::{Build, Card, Kind, Pinion};
 use crate::det::DetMath;
 use crate::extras::{Extra, Slider};
 use crate::human::extras::make::{chance, mirrored, ramp};
-use crate::human::extras::{Finish, Grown, Hold, MAKERS, Piece};
+use crate::human::extras::{Finish, Grown, Hold, Piece, WINGS};
 use crate::mesh::PolyMesh;
 use crate::plan::Zone;
 use crate::rig::{Moving, Rig, Role};
@@ -72,17 +72,13 @@ fn look(style: &str) -> Option<Look> {
 
 /// The pair among `extras` an animal folds, if it wears one of feathers.
 pub(super) fn asked(extras: &[Extra]) -> Option<Piece<'_>> {
-    let maker = MAKERS.iter().find(|maker| maker.kind.name == "wings")?;
-    let last = extras.iter().rev().find(|extra| extra.kind == "wings")?;
-    Piece::of(last, &maker.kind).filter(|piece| look(piece.style.name).is_some())
+    let last = extras.iter().rev().find(|extra| extra.kind == WINGS.name)?;
+    Piece::of(last, &WINGS).filter(|piece| look(piece.style.name).is_some())
 }
 
 /// Whether this is a pair of wings, of whatever kind, that beats.
 pub(super) fn beats(extra: &Extra) -> bool {
-    MAKERS
-        .iter()
-        .find(|maker| maker.kind.name == "wings" && extra.kind == "wings")
-        .is_some_and(|maker| Piece::of(extra, &maker.kind).is_some())
+    extra.kind == WINGS.name && Piece::of(extra, &WINGS).is_some()
 }
 
 /// The strokes in the air: how many a second, and how far to either side the wing,

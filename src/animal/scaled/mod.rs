@@ -40,7 +40,7 @@ use crate::anim::Manner;
 use crate::avatar::{Avatar, AvatarConfig, AvatarMesh, Budget, MeshKind, Parts};
 use crate::extras::Extra;
 use crate::human::extras::beast::{self, Beast, Nets};
-use crate::human::extras::{MAKERS, Piece};
+use crate::human::extras::{Piece, WINGS};
 use crate::mesh::PolyMesh;
 use crate::rig::skin::SkinWeights;
 use crate::rig::{Outline, Rig, Surface};
@@ -266,8 +266,7 @@ pub(super) fn stand(
 
 /// A pair of wings as a piece, if it is one of leather.
 fn leather(extra: &Extra) -> Option<Piece<'_>> {
-    let maker = MAKERS.iter().find(|maker| maker.kind.name == "wings")?;
-    Piece::of(extra, &maker.kind).filter(|piece| wings::folds(piece.style.name))
+    Piece::of(extra, &WINGS).filter(|piece| wings::folds(piece.style.name))
 }
 
 /// The last pair of wings among `extras`, if it folds. In no colour of their own

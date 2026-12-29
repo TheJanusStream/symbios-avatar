@@ -415,9 +415,12 @@ pub(crate) fn fitted(
     fitted
 }
 
+/// Pairs of wings, for whoever asks whether a record has one: without their
+/// maker.
+pub(crate) const WINGS: Kind = wings::MAKER.kind;
+
 /// Whether a person with these grows a pair of wings, of whatever style.
 pub(crate) fn has_wings(extras: &[Extra]) -> bool {
-    const WINGS: Kind = wings::MAKER.kind;
     let mut worn = extras.iter().take(MOST);
     worn.any(|extra| extra.kind == WINGS.name && Piece::of(extra, &WINGS).is_some())
 }
