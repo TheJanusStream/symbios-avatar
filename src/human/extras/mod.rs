@@ -63,8 +63,19 @@ pub(crate) struct Maker {
     pub grow: fn(&Piece, &mut Body, &mut Grown),
 }
 
-/// Every kind there is, in the order an editor offers them.
-pub(crate) const MAKERS: &[Maker] = &[
+/// Sets down every maker, and what each makes in a table of its own. Whoever
+/// reads a function's address is linked with the function: a program that only
+/// asks for names would carry every maker and the figure they sit on.
+macro_rules! table {
+    ($($maker:expr),+ $(,)?) => {
+        /// Every maker there is, in the order an editor offers their kinds.
+        pub(crate) const MAKERS: &[Maker] = &[$($maker),+];
+        /// What they make, in the same order.
+        pub(crate) const KINDS: &[Kind] = &[$($maker.kind),+];
+    };
+}
+
+table![
     horns::MAKER,
     antlers::MAKER,
     horns::UNICORN,
@@ -406,9 +417,9 @@ pub(crate) fn fitted(
 
 /// Whether a person with these grows a pair of wings, of whatever style.
 pub(crate) fn has_wings(extras: &[Extra]) -> bool {
-    let wings = &wings::MAKER.kind;
+    const WINGS: Kind = wings::MAKER.kind;
     let mut worn = extras.iter().take(MOST);
-    worn.any(|extra| extra.kind == wings.name && Piece::of(extra, wings).is_some())
+    worn.any(|extra| extra.kind == WINGS.name && Piece::of(extra, &WINGS).is_some())
 }
 
 /// Builds everything a record wears that no body grows. Pieces may hang joints

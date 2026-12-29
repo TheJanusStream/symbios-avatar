@@ -32,8 +32,18 @@ pub(crate) struct Marker {
     pub lay: fn(&Piece, &Ground, &mut Coat),
 }
 
-/// Every kind there is, in the order an editor offers them.
-pub(crate) const MARKERS: &[Marker] = &[
+/// Every marker there is, and what each lays in a table of its own, for whoever
+/// asks for names alone (see [`crate::human::extras::MAKERS`]).
+macro_rules! table {
+    ($($marker:expr),+ $(,)?) => {
+        /// Every marker there is, in the order an editor offers their kinds.
+        pub(crate) const MARKERS: &[Marker] = &[$($marker),+];
+        /// What they lay, in the same order.
+        pub(crate) const KINDS: &[Kind] = &[$($marker.kind),+];
+    };
+}
+
+table![
     hide::MARKER,
     patterns::SCALES,
     patterns::STRIPES,

@@ -210,11 +210,8 @@ impl Kind {
 
 /// Every kind of piece this build can draw, in the order an editor offers them.
 pub fn kinds() -> impl Iterator<Item = &'static Kind> {
-    let grown = crate::human::extras::MAKERS.iter().map(|maker| &maker.kind);
-    let painted = crate::human::marks::MARKERS
-        .iter()
-        .map(|marker| &marker.kind);
-    grown.chain(painted)
+    let grown = crate::human::extras::KINDS;
+    grown.iter().chain(crate::human::marks::KINDS)
 }
 
 /// The style that says an animal has none of a kind it is born with: no design

@@ -17,23 +17,41 @@ use crate::rig::{Rig, Socket};
 pub(crate) type Seat = [Vec3; 2];
 
 /// How far off the skin, or off the layer below it, cloth still counts as worn
-/// there, in metres. Cloth further off hangs free of the place.
-const CLOSE: f32 = 0.07;
+/// at a place, in metres.
+///
+/// Before and behind the trunk whatever hangs there is worn there, however wide
+/// a coat is: a pack goes on over it. Out to the side an arm hangs in its
+/// sleeve. And at the neck lies a hood that is down, which a necklace goes
+/// under.
+const fn close(socket: Socket) -> f32 {
+    match socket {
+        Socket::Chest | Socket::Back | Socket::Waist | Socket::Hips => f32::MAX,
+        Socket::LeftHip | Socket::RightHip | Socket::LeftShoulder | Socket::RightShoulder => 0.16,
+        _ => 0.07,
+    }
+}
 
 /// How high over the sole a foot is looked out of, in metres.
 const TOE: f32 = 0.025;
 
 /// The outermost triangle straight out of the body from `from`: the skin, and
-/// then each layer of cloth that lies near what is under it.
-fn outermost(skin: &PolyMesh, cloth: Option<&PolyMesh>, from: Vec3, out: Vec3) -> Option<Vec3> {
+/// then each layer of cloth that lies within `close` of what is under it.
+fn outermost(
+    skin: &PolyMesh,
+    cloth: Option<(&PolyMesh, f32)>,
+    from: Vec3,
+    out: Vec3,
+) -> Option<Vec3> {
     // The two halves meet in the middle, and a line along a seam may miss both.
     let beside = from + Vec3::X * 0.0004;
     let mut far = hits(skin, beside, out).into_iter().reduce(f32::min)?;
-    let mut layers = cloth.map_or_else(Vec::new, |cloth| hits(cloth, beside, out));
-    layers.sort_by(f32::total_cmp);
-    for layer in layers {
-        if layer > far && layer - far < CLOSE {
-            far = layer;
+    if let Some((cloth, close)) = cloth {
+        let mut layers = hits(cloth, beside, out);
+        layers.sort_by(f32::total_cmp);
+        for layer in layers {
+            if layer > far && layer - far < close {
+                far = layer;
+            }
         }
     }
     Some(from + out * far)
@@ -101,6 +119,7 @@ pub(super) fn measure(
             }
             Socket::Tail => return None,
         };
+        let cloth = cloth.map(|cloth| (cloth, close(socket)));
         Some([outermost(skin, cloth, from, out)?, out])
     })
 }
@@ -175,6 +194,45 @@ mod tests {
                     "seed {seed}: a thing at the {} is {off:.3} m off",
                     socket.name()
                 );
+            }
+        }
+    }
+
+    #[test]
+    fn a_pack_goes_on_over_the_widest_coat() {
+        let config = AvatarConfig {
+            atlas: 16,
+            ..AvatarConfig::default()
+        };
+        let wide = [
+            "parka", "coat", "overcoat", "poncho", "cardigan", "denim", "cloak", "hoodie",
+        ];
+        for (seed, style) in (0..).zip(wide) {
+            let mut record = AvatarRecord::rolled("Laden", Archetype::default(), seed);
+            record.extras.clear();
+            record.outfit.over.style = style.to_owned();
+            record.outfit.over.fit = 1.0;
+            let avatar = Avatar::build_with(&record, &config).expect("a person builds");
+            for (socket, out) in [
+                (Socket::Chest, Vec3::Z),
+                (Socket::Back, Vec3::NEG_Z),
+                (Socket::Waist, Vec3::Z),
+                (Socket::Hips, Vec3::Z),
+            ] {
+                let seat = socket
+                    .seat(&avatar.rig, &avatar.parts.surface, 0.02)
+                    .expect("a person has one");
+                for drawn in &avatar.meshes {
+                    if matches!(drawn.kind, MeshKind::Skin | MeshKind::Cloth) {
+                        let beside = seat.position + Vec3::X * 0.0004;
+                        assert_eq!(
+                            hits(&drawn.mesh, beside, out),
+                            [0.0; 0],
+                            "a wide {style} lies over what is at the {}",
+                            socket.name()
+                        );
+                    }
+                }
             }
         }
     }
