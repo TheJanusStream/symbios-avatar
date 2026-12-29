@@ -48,6 +48,7 @@
 //! not caught: one measurement reading 58-82 mm depending on which tests share
 //! its process.
 
+mod afloat;
 mod animal;
 mod budget;
 mod clips;

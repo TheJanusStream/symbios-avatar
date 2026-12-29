@@ -44,11 +44,13 @@ pub mod outline;
 pub mod skin;
 pub mod socket;
 pub mod surface;
+pub mod tress;
 
 use glam::{Quat, Vec2, Vec3};
 use std::collections::VecDeque;
 use thiserror::Error;
 
+use crate::det::DetMath;
 use crate::plan::{Limb, Zone};
 use crate::skeleton::{Skeleton, SkeletonError};
 
@@ -58,6 +60,7 @@ pub use outline::Outline;
 pub use skin::{Influence, MAX_INFLUENCES, SkinConfig, SkinWeights};
 pub use socket::Socket;
 pub use surface::Surface;
+pub use tress::{Lies, Strand, Tress};
 
 /// Where the body's skeleton lies beneath a point on its surface.
 ///
@@ -326,6 +329,13 @@ pub struct Rig {
         serde(default, skip_serializing_if = "Vec::is_empty")
     )]
     pub drapes: Vec<Drape>,
+    /// The long hair of this body, turned by [`Self::drape`] as well. Empty on
+    /// everybody else, and then left out of a sent rig.
+    #[cfg_attr(
+        feature = "serde-avatar",
+        serde(default, skip_serializing_if = "Vec::is_empty")
+    )]
+    pub tresses: Vec<Tress>,
     /// What this person's build asks of the way they stand and move, measured
     /// where a body is built from a figure. `None` on every other body and on a
     /// rig rooted straight from a skeleton, which move as they always did.
@@ -408,6 +418,10 @@ pub struct Stirring {
     /// are posed by that, and not by [`Self::aloft`] and [`Self::air`], and the
     /// flight carries what else would be drawn up. `None` otherwise.
     pub strokes: Option<crate::anim::Strokes>,
+    /// How far free cloth streams out behind in the wind of a flight, `0` to `1`:
+    /// what the strokes say ([`crate::anim::Strokes::streams`]), and after them eased
+    /// back to hanging.
+    pub wind: f32,
 }
 
 impl Stirring {
@@ -415,6 +429,8 @@ impl Stirring {
     /// and on it until they are still, in seconds. Provenance: **chosen by
     /// render**: a jump lasts about 0.7 s and has to show a stroke.
     const EASE: [f32; 2] = [0.12, 0.40];
+    /// How soon cloth hangs again when a flight is over, in seconds.
+    const CALMS: f32 = 0.18;
 
     /// A body that stands on the ground, `seconds` in.
     #[must_use]
@@ -438,6 +454,10 @@ impl Stirring {
         } else {
             0.0
         };
+        self.wind *= (-delta / Self::CALMS).det_exp();
+        if self.wind < 1e-3 {
+            self.wind = 0.0;
+        }
     }
 }
 
@@ -612,6 +632,7 @@ impl Rig {
             waves: Vec::new(),
             flies: None,
             drapes: Vec::new(),
+            tresses: Vec::new(),
             build: None,
             way: None,
         })
@@ -653,7 +674,7 @@ impl Rig {
             }
         }
         self.follow(pose);
-        self.drape(pose);
+        self.drape_in(pose, at.wind, at.seconds);
     }
 
     /// Draws the legs up and stretches neck and tail, `air` of the way into the

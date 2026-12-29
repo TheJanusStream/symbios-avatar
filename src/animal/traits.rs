@@ -5,6 +5,7 @@
 //! along the head. What comes out is a page as any species has one, so whatever
 //! reads a page - sculpt, hide, bones, coat - needs to know nothing of them.
 
+use glam::Vec2;
 use serde::{Deserialize, Serialize};
 
 use super::build::Animal;
@@ -378,13 +379,29 @@ fn clear(page: &mut Page, belly: f32, trotting: f32) {
     }
 }
 
+/// How far from the line between its ends a neck that is drawn out may hang, in
+/// its own depth there: further off it would come apart.
+const HANGS: f32 = 1.25;
+
 /// Draws the neck out from the chest; the head goes with its end.
 fn neck(page: &mut Page, by: f32) {
     let [y, z, ..] = page.neck[0];
     let end = page.neck[NECK - 1];
+    let from = Vec2::new(y, z);
+    let run = (Vec2::new(end[0], end[1]) - from).normalize_or(Vec2::X);
     for row in &mut page.neck {
-        row[0] = y + (row[0] - y) * by;
-        row[1] = z + (row[1] - z) * by;
+        let at = Vec2::new(row[0], row[1]) - from;
+        let along = run * at.dot(run);
+        // Only a camel's hangs so far that it is drawn out straighter.
+        let hangs = at - along;
+        let most = HANGS * row[2].min(row[3]) / hangs.length().max(1e-4);
+        if by > most.max(1.0) {
+            let at = from + along * by + hangs * most.max(1.0);
+            [row[0], row[1]] = [at.x, at.y];
+        } else {
+            row[0] = y + (row[0] - y) * by;
+            row[1] = z + (row[1] - z) * by;
+        }
     }
     page.head[0] += page.neck[NECK - 1][0] - end[0];
     page.head[1] += page.neck[NECK - 1][1] - end[1];

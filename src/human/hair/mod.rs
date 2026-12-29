@@ -13,6 +13,7 @@ pub(crate) mod cloud;
 pub(crate) mod cuts;
 pub(crate) mod kit;
 pub(crate) mod skull;
+pub(crate) mod tress;
 
 use glam::Vec3;
 
@@ -49,13 +50,33 @@ pub(crate) struct Around<'a> {
     pub hat: Option<Hat>,
 }
 
+/// What grew on a head: the hair, its far copy, and what of it hangs free.
+pub(crate) struct Grown {
+    pub near: Option<AvatarMesh>,
+    pub far: Option<AvatarMesh>,
+    /// The first so many points of either are the scalp's.
+    scalp: [usize; 2],
+    /// Where hair leaves the head, where what is short ends, and where the rest
+    /// comes to lie on the shoulders.
+    heights: [f32; 3],
+    /// How high the head is.
+    unit: f32,
+}
+
+impl Grown {
+    /// Hangs what is long on joints of its own.
+    pub fn hang(&mut self, rig: &mut crate::rig::Rig, shaped: &Shaped, over: Option<&[f32]>) {
+        let mut hair: Vec<(&mut PolyMesh, usize)> = [&mut self.near, &mut self.far]
+            .into_iter()
+            .zip(self.scalp)
+            .filter_map(|(grown, scalp)| grown.as_mut().map(|own| (&mut own.mesh, scalp)))
+            .collect();
+        tress::hang(rig, shaped, over, self.heights, self.unit, &mut hair);
+    }
+}
+
 /// Everything that grows on a person's head, and its far copy when asked for.
-pub(crate) fn grow(
-    hair: &HairRecord,
-    shaped: &Shaped,
-    around: Around,
-    far: bool,
-) -> [Option<AvatarMesh>; 2] {
+pub(crate) fn grow(hair: &HairRecord, shaped: &Shaped, around: Around, far: bool) -> Grown {
     let skull = Skull::measure(shaped, &hair.regions.scalp, around.over);
     let hat = around.hat.and_then(|hat| {
         let joint = shaped.joints[HEAD];
@@ -81,11 +102,13 @@ pub(crate) fn grow(
             kit.low = skull.lowered(&regions.scalp);
             kit
         };
+        let mut scalp = 0;
         let worn = &hair.scalp;
         if worn.style != ScalpStyle::None {
             let mut kit = kit(&worn.cut, [worn.roots, worn.tips]);
             cuts::cut(&mut kit, &worn.style);
             mesh.append(&kit.mesh);
+            scalp = mesh.positions.len();
         }
         let mut beard = |cut: &Cut, colours: [[f32; 3]; 2], draw: &dyn Fn(&mut Kit)| {
             let mut kit = kit(cut, colours);
@@ -115,27 +138,40 @@ pub(crate) fn grow(
                 beard::moustache(kit, worn.style, &regions.moustache);
             });
         }
-        mesh
+        (mesh, scalp)
     };
     let grown = |tier: Tier| {
         let most = if tier == Tier::Near { MOST } else { MOST / 4 };
         // Long, dense or curled past the budget: the same hair in fewer and
         // plainer locks.
-        let mut mesh = all(tier, 1.0);
+        let (mut mesh, mut scalp) = all(tier, 1.0);
         for coarse in [1.12, 1.25, 1.32, 1.5, 1.8, 2.4, 3.2] {
             if mesh.faces.len() <= most {
                 break;
             }
-            mesh = all(tier, coarse);
+            (mesh, scalp) = all(tier, coarse);
         }
         trailing(&mut mesh, shaped, skull.unit);
         faced(&mut mesh);
-        (!mesh.faces.is_empty()).then_some(AvatarMesh {
+        let grown = (!mesh.faces.is_empty()).then_some(AvatarMesh {
             kind: MeshKind::Hair,
             mesh,
-        })
+        });
+        (grown, scalp)
     };
-    [grown(Tier::Near), far.then(|| grown(Tier::Far)).flatten()]
+    let (near, close) = grown(Tier::Near);
+    let (far, away) = if far { grown(Tier::Far) } else { (None, 0) };
+    Grown {
+        near,
+        far,
+        scalp: [close, away],
+        heights: [
+            skull.level(tress::LEAVES),
+            skull.level(tress::SHORT),
+            kit::shoulders(&skull, shaped.joints[GIRDLE].y)[1],
+        ],
+        unit: skull.unit,
+    }
 }
 
 /// Hair longer than its person is tall bends at the floor and trails away from
@@ -258,7 +294,7 @@ mod tests {
                     let mut hair = bearded(style);
                     hair.scalp.cut = cut;
                     hair.chin.cut = cut;
-                    let [near, far] = grow(&hair, shaped, Around::default(), true);
+                    let Grown { near, far, .. } = grow(&hair, shaped, Around::default(), true);
                     let (near, far) = (near.expect("locks").mesh, far.expect("far locks").mesh);
                     let told = format!("{style:?} on body {body} at {cut:?}");
                     assert!(near.faces.len() <= MOST, "{told}: {}", near.faces.len());
@@ -304,7 +340,7 @@ mod tests {
                 let mut hair = HairRecord::default();
                 hair.scalp.style = style;
                 let skull = Skull::measure(shaped, &hair.regions.scalp, None);
-                let [near, _] = grow(&hair, shaped, Around::default(), false);
+                let Grown { near, .. } = grow(&hair, shaped, Around::default(), false);
                 let mesh = near.expect("locks").mesh;
                 let deep = mesh
                     .positions
@@ -332,7 +368,7 @@ mod tests {
         let mut hair = HairRecord::default();
         hair.scalp.style = ScalpStyle::None;
         hair.moustache.style = MoustacheStyle::Chevron;
-        let [near, _] = grow(&hair, shaped, Around::default(), false);
+        let Grown { near, .. } = grow(&hair, shaped, Around::default(), false);
         for at in &near.expect("a moustache").mesh.positions {
             assert!(
                 at.x.abs() > 0.018 || at.y > lip.y,
@@ -342,7 +378,7 @@ mod tests {
         let mut hair = HairRecord::default();
         hair.scalp.style = ScalpStyle::None;
         hair.chin.style = ChinStyle::Full;
-        let [near, _] = grow(&hair, shaped, Around::default(), false);
+        let Grown { near, .. } = grow(&hair, shaped, Around::default(), false);
         let mesh = near.expect("a beard").mesh;
         // The jaw, and the lower lip's corners that hang on it.
         let jaw = |held: &crate::mesh::VertexSkin| {
@@ -362,7 +398,7 @@ mod tests {
             let mut hair = HairRecord::default();
             hair.scalp.style = ScalpStyle::SlickBack { volume: 0.2 };
             hair.regions.scalp.line = line;
-            let [near, _] = grow(&hair, shaped, Around::default(), false);
+            let Grown { near, .. } = grow(&hair, shaped, Around::default(), false);
             near.expect("locks")
                 .mesh
                 .positions
@@ -420,7 +456,10 @@ mod tests {
                 continue;
             };
             let shaped = Shaped::of(&record, &params);
-            let [Some(near), _] = grow(&record.hair, &shaped, Around::default(), false) else {
+            let Grown {
+                near: Some(near), ..
+            } = grow(&record.hair, &shaped, Around::default(), false)
+            else {
                 continue;
             };
             let skull = Skull::measure(&shaped, &record.hair.regions.scalp, None);
@@ -468,7 +507,7 @@ mod tests {
         ] {
             hair.scalp.style = style;
             let skull = Skull::measure(shaped, &hair.regions.scalp, None);
-            let [near, _] = grow(&hair, shaped, Around::default(), false);
+            let Grown { near, .. } = grow(&hair, shaped, Around::default(), false);
             let mesh = near.expect("locks").mesh;
             for round in [150.0, 165.0, 180.0, 195.0, 210.0] {
                 for above in [42.0, 55.0, 70.0] {
@@ -497,7 +536,7 @@ mod tests {
         hair.scalp.style = ScalpStyle::Long { weight: 0.5 };
         hair.scalp.cut.length = 1.0;
         let skull = Skull::measure(shaped, &hair.regions.scalp, Some(&over));
-        let [near, _] = grow(
+        let Grown { near, .. } = grow(
             &hair,
             shaped,
             Around {
@@ -542,7 +581,7 @@ mod tests {
             droop: 1.0,
         };
         for (body, trails) in bodies().iter().zip([false, true]) {
-            let [grown, _] = grow(&hair, body, Around::default(), false);
+            let Grown { near: grown, .. } = grow(&hair, body, Around::default(), false);
             let mesh = grown.unwrap().mesh;
             let floor = body.points.iter().fold(f32::MAX, |low, at| low.min(at.y));
             let lying = mesh
@@ -575,7 +614,7 @@ mod tests {
                     hat,
                     ..Around::default()
                 };
-                let [near, _] = grow(&hair, shaped, around, false);
+                let Grown { near, .. } = grow(&hair, shaped, around, false);
                 near.expect("locks").mesh
             };
             let (free, under) = (mesh(None), mesh(Some(Hat::Cap)));
@@ -637,7 +676,7 @@ mod tests {
                 mesh: band,
             };
             let over = |pieces: &[AvatarMesh]| {
-                let [near, _] = grow(
+                let Grown { near, .. } = grow(
                     &hair,
                     shaped,
                     Around {
@@ -667,8 +706,8 @@ mod tests {
     fn a_record_grows_the_same_hair_twice() {
         let shaped = &bodies()[0];
         let hair = bearded(ScalpStyle::Curly { curl: 0.7 });
-        let [one, _] = grow(&hair, shaped, Around::default(), false);
-        let [other, _] = grow(&hair, shaped, Around::default(), false);
+        let Grown { near: one, .. } = grow(&hair, shaped, Around::default(), false);
+        let Grown { near: other, .. } = grow(&hair, shaped, Around::default(), false);
         assert_eq!(one.expect("locks").mesh, other.expect("locks").mesh);
     }
 }

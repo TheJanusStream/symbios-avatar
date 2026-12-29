@@ -1914,6 +1914,35 @@ beats, and whether its wings rise in its push, do not: they are its leading
 family's (`Kinship::leading`), as its surface is, so a cross at an even blend
 beats exactly when it wears a beater's surface.
 
+### On the water (`anim::winged::afloat`)
+
+**A bird is a boat** (#587). On its two legs it sits on the water: its trunk
+level, its neck up as it stands, its wings folded and lifted clear, its feet
+paddling by turns, each web pushed back spread and brought forward trailing.
+Until #587 a two-legged bird swam a person's crawl, its wings for arms. A bat, a
+glider and everything else on four legs paddle as a beast does.
+
+What a host needs is one number, `Rig::waterline`: how high over the ground a
+standing bird the surface is once it floats. The trunk's middle stays where it
+stands and the trunk turns about it, so a bird leaves its feet where the water is
+that deep and moves nowhere by it. Of the drawn trunk's height there is under
+water, lying still, over every bird and the ends of its sliders:
+
+| Bird | `Gaits::swims` | Under water |
+| --- | --- | --- |
+| duck, goose, swan | 1 | 0.42 to 0.48 |
+| flamingo | 0.8 | 0.44 to 0.51 |
+| heron, crane | 0.5 | 0.48 to 0.58 |
+| the other land birds | 0 to 0.2 | 0.52 to 0.66 |
+| penguin, whose bones are solid | 1 | 0.70 to 0.75 |
+
+`Inputs::under` says how far below that line it is. Under water a bird points
+along its way, its neck out ahead; most kick with both feet at once, and a penguin
+beats its flippers with its feet trailing. The driver follows a bird's depth,
+climb and pace over a third of a second, blends it into the water the slower the
+further its trunk has to lie down for it, and slowest out of the air, whose wings
+fold on the way. Lying there it looks about as it does standing.
+
 ### At rest: rests and emotes (`anim::winged::rests`)
 
 The owner's order holds: "landing on the tops of things first, hanging and

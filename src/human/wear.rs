@@ -318,12 +318,24 @@ fn dressed(outfit: &OutfitParams, shaped: &Shaped, atlas: u32) -> Option<Worn> {
         .collect();
     let mut mesh = PolyMesh::default();
     let mut over = over::Over::of(shaped, template);
+    let mut linings = Vec::new();
     for (layer, paint) in layers.iter().zip(&slots) {
         let part = layer.half.whole(&|at| paint.place(at));
         over.lay(&part, layer.garment.free, layer.garment.name == "cloak");
         mesh.append(&part);
+        if ring(layer)
+            && let Some(&on) = part.uvs.get(part.uvs.len() / 2)
+            && let Some(lining) = free::lining(layer, on, shaped)
+        {
+            linings.push(lining);
+        }
     }
     mesh.paint(Vec3::ONE);
+    for mut lining in linings {
+        // Nothing much shines up there.
+        lining.paint(Vec3::splat(0.10));
+        mesh.append(&lining);
+    }
     Some(Worn {
         over: over.done(),
         free: free::Free::of(&layers, shaped),

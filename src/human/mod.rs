@@ -122,7 +122,8 @@ pub(crate) fn build(
         over,
         hat: config.hat,
     };
-    let [locks, far_hair] = hair::grow(hair, &shaped, around, config.far_hair);
+    let mut locks = hair::grow(hair, &shaped, around, config.far_hair);
+    locks.hang(&mut rig, &shaped, over);
     let mut hidden = worn.hidden;
     let (mut clothes, mut cloth) = (None, None);
     if let Some(dress) = dress {
@@ -138,14 +139,14 @@ pub(crate) fn build(
         rig,
         meshes: std::iter::once(skin_mesh(template, &shaped, &hidden))
             .chain(clothes)
-            .chain(locks)
+            .chain(locks.near)
             .chain(more)
             .collect(),
         skin,
         cloth,
         finish,
         budget: Budget::default(),
-        far_hair,
+        far_hair: locks.far,
         pelt: None,
         parts: Parts {
             body,
@@ -164,6 +165,7 @@ pub(crate) fn build(
         extras::thin(&mut avatar.meshes, &starts, over);
         avatar.budget = avatar.measure();
     }
+    crate::anim::winged::person::fledge(&mut avatar, params.height);
     Some(avatar)
 }
 

@@ -156,9 +156,9 @@ fn main() {
             let at = |cycle: f32| {
                 let mut pose = Pose::rest(rig);
                 let swum = Swim {
-                    cycle,
                     pace,
                     carriage: !bare,
+                    ..Swim::at(cycle)
                 }
                 .drive(rig, &mut pose);
                 (pose.forward(rig).positions, swum)

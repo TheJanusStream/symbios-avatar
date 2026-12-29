@@ -347,6 +347,12 @@ pub struct Gaits {
         serde(default, skip_serializing_if = "Option::is_none")
     )]
     pub hops_from: Option<f32>,
+    /// How far a bird is at home on the water (#587), `0` one that only does not
+    /// drown to `1` a duck: how high it floats, how level it lies there and how
+    /// it paddles. Nought on a bat and a glider, which swim as beasts do, and on
+    /// a rig from an older build.
+    #[cfg_attr(feature = "serde-avatar", serde(default))]
+    pub swims: f32,
 }
 
 /// One wing's pose beyond its extension (#424): how far it is spread, and

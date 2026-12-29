@@ -48,7 +48,14 @@ pub(super) fn lay_back(rig: &Rig, pose: &mut Pose, tuck: f32) {
 
 /// Turns the shin and the shank of one leg to the `ways` they are to run, of which
 /// `x` is how much stays of the way aside they had, and its toes by `toes` round.
-fn lay_leg(rig: &Rig, pose: &mut Pose, limb: Limb, ways: [Vec3; 2], toes: f32, share: f32) {
+pub(super) fn lay_leg(
+    rig: &Rig,
+    pose: &mut Pose,
+    limb: Limb,
+    ways: [Vec3; 2],
+    toes: f32,
+    share: f32,
+) {
     let (Some(chain), Some(&foot)) = (
         rig.limb_chain(limb),
         rig.in_zone(Zone::Extremity(limb)).first(),
@@ -672,6 +679,11 @@ impl About {
     /// Goes on by `delta` seconds and turns the head to where it looks. Gives
     /// whether `rig` is a bird that looks so.
     pub fn look(&mut self, rig: &Rig, pose: &mut Pose, delta: f32) -> bool {
+        self.look_by(rig, pose, delta, 1.0)
+    }
+
+    /// [`Self::look`], each look only `share` as wide.
+    pub(crate) fn look_by(&mut self, rig: &Rig, pose: &mut Pose, delta: f32, share: f32) -> bool {
         if !is_one(rig) {
             return false;
         }
@@ -688,7 +700,7 @@ impl About {
             let each = |of: u32| self.chance(of) * 2.0 - 1.0;
             self.now = Vec3::new(each(2) * wide, each(3), each(4) * wide) * WIDE;
         }
-        let at = self.was.lerp(self.now, smooth(self.since / SNAPS));
+        let at = self.was.lerp(self.now, smooth(self.since / SNAPS)) * share;
         let Some(&head) = rig.in_zone(Zone::Head).first() else {
             return true;
         };

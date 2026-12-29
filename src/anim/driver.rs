@@ -176,6 +176,15 @@ const REPATTERN_BLEND: f32 = 1.75;
 /// under two degrees a frame at sixty frames a second.
 const SWIM_TURN: f32 = 2.0;
 
+/// How much less a floating bird looks about swimming as hard as it can (#587).
+/// Provenance: **chosen by render**.
+const LOOKS_AHEAD: f32 = 0.8;
+
+/// How long a bird in the water takes to follow what its host says of its depth, its
+/// climb and its pace, in seconds (#587). A key pressed turns a dive upward in one
+/// frame, and the whole trunk with it. Provenance: **chosen by render**.
+const FOLLOWS: f32 = 0.34;
+
 /// A layer a caller lays over the body part-way through a driven frame.
 ///
 /// Everything a layer is given is already posed, and it writes only what it
@@ -600,6 +609,11 @@ pub struct Inputs<'a> {
     /// the world and its water rather than about the body. A wading body has
     /// its feet on the bottom and is walking.
     pub swimming: bool,
+    /// How far under the water a swimming body is, `0` at the surface to `1` well
+    /// below it (#587). Read on a bird alone, which floats at its own line
+    /// ([`Rig::waterline`]) and swims another way below it; the vertical of
+    /// [`Self::velocity`] says which way it points there.
+    pub under: f32,
     /// A gesture asked for **this frame**, by the name
     /// [`gesture::for_body`] knows it as on this body: a person's roster, and
     /// on four legs a beast's (#370).
@@ -714,6 +728,7 @@ impl Default for Inputs<'_> {
             facing: 0.0,
             heading: None,
             swimming: false,
+            under: 0.0,
             gesture: None,
             hold: Hold::None,
             showing: None,
@@ -743,6 +758,7 @@ impl std::fmt::Debug for Inputs<'_> {
             .field("facing", &self.facing)
             .field("heading", &self.heading)
             .field("swimming", &self.swimming)
+            .field("under", &self.under)
             .field("gesture", &self.gesture)
             .field("hold", &self.hold)
             .field("showing", &self.showing)
@@ -988,6 +1004,9 @@ pub struct Driver {
     idler: Idle,
     /// How a bird of [`crate::animal`] looks about while it stands.
     about: super::winged::plumed::About,
+    /// What a bird in the water follows ([`FOLLOWS`]): how far under it is, how
+    /// fast it rises and how fast it swims. `None` out of the water.
+    wet: Option<Vec3>,
     /// The world plant-point ledger.
     footholds: Footholds,
     /// The gesture riding over the locomotion, if any.
@@ -1210,6 +1229,7 @@ impl Driver {
         if let Some(strokes) = &self.stirring.strokes {
             // What they fold from when the flight is over.
             self.stirring.air = strokes.extension;
+            self.stirring.wind = strokes.streams;
         }
         if rig.moving.is_empty() && rig.tucks.is_empty() {
             rig.drape(posed);
@@ -1271,6 +1291,7 @@ impl Driver {
             blink: crate::face::Blink::seeded(seed),
             idler: Idle::seeded(seed),
             about: super::winged::plumed::About::seeded(seed),
+            wet: None,
             footholds: Footholds::new(),
             gesture: None,
             gestured_at: None,
@@ -1847,7 +1868,24 @@ impl Driver {
         // cycle carries the body [`PADDLE_STRIDE`] of them. Timed by the whole
         // body, as a crawl is, a dog half a metre long paddled at half a beat
         // a second.
+        //
+        // **And a bird by its feet** (#587), which hardly move while it floats.
+        let wants = Vec3::new(inputs.under.clamp(0.0, 1.0), vertical, planar);
+        let wants = if wants.is_finite() { wants } else { Vec3::ZERO };
+        let wet = self.wet.map_or(wants, |was| {
+            was.lerp(wants, 1.0 - (-delta / FOLLOWS).det_exp())
+        });
+        self.wet = swimming.then_some(wet);
+        let [sunk, rising, through] = if super::winged::bird(rig).is_some() {
+            wet.to_array()
+        } else {
+            wants.to_array()
+        };
         let stroke_rate = || {
+            let through = through + (Vec2::new(through, rising).length() - through) * sunk;
+            if let Some(rate) = super::winged::afloat::strokes(rig, through, sunk) {
+                return rate;
+            }
             let (length, per_stroke) = if rig.four_legged() {
                 (super::speed::leg_of(rig).max(f32::EPSILON), PADDLE_STRIDE)
             } else {
@@ -1940,6 +1978,8 @@ impl Driver {
             (Some(before), Some(now)) if rig.build.is_some()
                 && (before.duty_on(rig) < 0.5) != (now.duty_on(rig) < 0.5)
         );
+        // In the air no foot steps anywhere, however fast it gets there.
+        let repatterned = repatterned && !aloft;
         //
         // **What a frame gains, a second gains at any rate** (#415): a pivot's
         // speed is a standstill's turned, which knows no pattern, so its bare
@@ -2059,6 +2099,7 @@ impl Driver {
         // every sole flat and a roll applied before it is simply levelled away.
         let mut walking = None;
         let mut idled = None;
+        let mut afloat = None;
 
         // The ledger lives only while the gait does: the idle shifts weight and
         // fidgets feet on its own authority, so a hold surviving an idle would
@@ -2122,9 +2163,13 @@ impl Driver {
                         cycle: self.cycle,
                         ..swim
                     },
-                    _ => Swim::at(self.cycle).toward(planar),
+                    _ => Swim::at(self.cycle).toward(through).below(sunk, rising),
                 };
-                swim.drive(rig, &mut pose);
+                let swum = swim.drive(rig, &mut pose);
+                // A bird afloat looks about as a standing one does, the less the
+                // harder it swims, and not at all under water (#587).
+                let ahead = LOOKS_AHEAD * swum.effort;
+                afloat = Some((1.0 - swim.under.clamp(0.0, 1.0)) * (1.0 - ahead));
             }
             Source::Leap => {
                 // A leap shown sets off from nothing the body really did: the
@@ -2291,7 +2336,11 @@ impl Driver {
         // grows.
         // **A bird of [`crate::animal`] looks about all the time it stands**, by a
         // clock of its own.
-        let looks = !aimed && idled.is_some() && self.about.look(rig, &mut pose, inputs.delta);
+        let looks = !aimed
+            && idled
+                .map(|_| 1.0)
+                .or(afloat)
+                .is_some_and(|share| self.about.look_by(rig, &mut pose, inputs.delta, share));
         if !aimed
             && !looks
             && let Some(idled) = idled
@@ -2364,6 +2413,17 @@ impl Driver {
             } else {
                 0.0
             };
+            // **And a bird slower the further it lies down for it** (#587): an owl or
+            // a penguin stands upright and floats level. Slowest out of the air,
+            // whose open wings fold on the way.
+            let steep = if swum {
+                super::winged::afloat::lays(rig).map_or(steep, |lays| {
+                    let folds = f32::from(u8::from(self.source == Source::Fly));
+                    steep.max(lays).max(folds)
+                })
+            } else {
+                steep
+            };
             let blend = if steep > 0.0 {
                 config.blend * (1.0 + SWIM_TURN * steep)
             } else {
@@ -2424,8 +2484,11 @@ impl Driver {
         // a rest's poses own their feet - a landing plants them, a perch
         // grips them, a curl folds them under (the order in `anim::winged`) -
         // and an emote laid over the idle stands on the idle's toes, kept up
-        // before the clip holds its feet (#451, where the clip is applied).
-        if !matches!(source, Source::Fly | Source::Gesture) {
+        // before the clip holds its feet (#451, where the clip is applied). **Nor
+        // a swim's** (#587): a host without a ground for its swimmer hands over
+        // the level one, and a bird's paddling foot reaches under that with
+        // every stroke, where its toes snapped up 13 cm in a frame.
+        if !matches!(source, Source::Fly | Source::Gesture | Source::Swim) {
             super::winged::ground::keep_toes_up(rig, &mut posed, &ground);
         }
         if source == Source::Fly

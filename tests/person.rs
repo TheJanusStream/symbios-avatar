@@ -239,6 +239,60 @@ fn nothing_a_person_does_begins_or_ends_with_a_snap() {
     }
 }
 
+/// Somebody who stops dead brings the foot left behind in, and the leg that lets
+/// go of the ground is as good as straight: a little of its length is a lot of its
+/// knee. It went 55 mm in the one frame, and its neighbours 9 (#593).
+#[test]
+fn a_foot_left_behind_by_a_stop_is_let_go_without_a_jerk() {
+    const HZ: f32 = 144.0;
+    for (build, rig) in builds() {
+        for (speed, late) in [1.3f32, 3.0, 6.0]
+            .into_iter()
+            .flat_map(|speed| (0..6).map(move |late| (speed, late)))
+        {
+            let stop = 1.0 + late as f32 * 0.09;
+            let mut driver = Driver::seeded(3);
+            let mut at = Vec3::ZERO;
+            let mut last: Option<Vec<Vec3>> = None;
+            // How far the joint that goes furthest goes in each frame since.
+            let mut went: Vec<f32> = Vec::new();
+            for frame in 0..((stop + 1.0) * HZ) as usize {
+                let since = frame as f32 / HZ - stop;
+                let velocity = Vec3::Z * if since < 0.0 { speed } else { 0.0 };
+                at += velocity / HZ;
+                let inputs = Inputs {
+                    delta: 1.0 / HZ,
+                    velocity,
+                    at,
+                    ..Inputs::default()
+                };
+                let driven = driver
+                    .drive(&rig, &inputs, level_ground)
+                    .expect("a body that stops is posed");
+                let now = driven.pose.forward(&rig).positions;
+                // Past the stop's own two frames.
+                if let Some(last) = last.as_ref().filter(|_| since > 0.03) {
+                    let each = now.iter().zip(last).map(|(now, was)| now.distance(*was));
+                    went.push(each.fold(0.0, f32::max));
+                }
+                last = Some(now);
+            }
+            for around in went.windows(9) {
+                let beside = (0..9)
+                    .filter(|&frame| frame != 4)
+                    .map(|frame| around[frame])
+                    .fold(0.0, f32::max);
+                assert!(
+                    around[4] < beside + 0.020,
+                    "{build}, stopped from {speed} m/s after {stop:.2} s: {:.0} mm in a frame beside {:.0}",
+                    around[4] * 1000.0,
+                    beside * 1000.0
+                );
+            }
+        }
+    }
+}
+
 #[test]
 fn a_standing_person_puts_their_weight_on_one_leg_and_changes_it() {
     for (build, rig) in builds() {

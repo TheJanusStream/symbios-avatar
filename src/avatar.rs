@@ -1053,7 +1053,15 @@ mod tests {
         let written = Avatar::build(&asked).expect("builds");
         assert_eq!(overridden.meshes, written.meshes);
         assert!(overridden.skin.albedo == written.skin.albedo);
-        assert_eq!(overridden.rig, own.rig);
+        assert_eq!(overridden.rig, written.rig);
+        // Long hair has joints of its own at the end of the rig; the body's are the
+        // record's.
+        let body = |avatar: &Avatar| {
+            let hair = avatar.rig.tresses.iter().flat_map(|tress| &tress.strands);
+            let first = hair.map(|strand| strand.joints[0]).min();
+            avatar.rig.joints[..first.unwrap_or(avatar.rig.joints.len())].to_vec()
+        };
+        assert_eq!(body(&overridden), body(&own));
         for (new, old) in overridden.meshes.iter().zip(&own.meshes) {
             assert_eq!(new.kind, old.kind);
             assert_eq!(new.mesh == old.mesh, new.kind != MeshKind::Hair);

@@ -630,13 +630,16 @@ impl AvatarRecord {
     }
 
     /// How this body flies, or `None` for one that does not: a bird, a bat and a
-    /// glider, a four-legged animal with wings on its back, and the dragon that
-    /// swims through the air without any. Nothing is built for the answer, and
+    /// glider, a four-legged animal or a person with wings on their back, and the
+    /// dragon that swims through the air without any. Nothing is built for the answer, and
     /// the built body's rig gives the same one ([`crate::Rig::flier`]).
     #[must_use]
     pub fn flier(&self) -> Option<Flier> {
         match &self.archetype {
             Archetype::Animal(params) => params.animal().flier(&self.extras),
+            Archetype::Humanoid(_) => {
+                crate::human::extras::has_wings(&self.extras).then_some(Flier::Person)
+            }
             _ => None,
         }
     }
@@ -647,6 +650,9 @@ impl AvatarRecord {
     #[must_use]
     pub fn wingbeat(&self) -> Option<f32> {
         let by = self.flier()?;
+        if let Archetype::Humanoid(params) = &self.archetype {
+            return Some(crate::anim::winged::person::beats(params.height));
+        }
         let rig = Rig::from_skeleton(&self.skeleton()).ok()?;
         let kinship = match by {
             Flier::Bird => Some(Kinship::pure(WingedFamily::Bird)),

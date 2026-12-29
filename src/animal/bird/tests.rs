@@ -190,6 +190,40 @@ fn a_pecking_bird_has_its_beak_on_the_ground() {
 }
 
 #[test]
+fn a_hooked_beak_ends_in_a_point() {
+    let mut blunt = Vec::new();
+    for name in [
+        "golden eagle",
+        "white-headed eagle",
+        "falcon",
+        "barn owl",
+        "eagle owl",
+        "macaw",
+        "cockatoo",
+        "parrot",
+        "phoenix",
+        "thunderbird",
+    ] {
+        let avatar = built(name);
+        let rig = &avatar.rig;
+        let beak = rig.wings.as_ref().and_then(|own| own.beak).expect("a beak");
+        let head = rig.in_zone(crate::plan::Zone::Head)[0];
+        let tip = rig.joints[head].position + beak.tip;
+        let long = (rig.joints[beak.jaw].position - tip).length();
+        // How wide it is a twelfth of its length from the tip.
+        let wide = avatar.parts.body.positions.iter();
+        let wide = wide
+            .filter(|at| at.distance(tip) < long / 12.0)
+            .map(|at| at.x.abs())
+            .fold(0.0, f32::max);
+        if wide > 0.05 * long {
+            blunt.push(format!("{name} {:.3}", wide / long));
+        }
+    }
+    assert!(blunt.is_empty(), "round at the tip: {}", blunt.join(", "));
+}
+
+#[test]
 fn a_standing_bird_holds_its_head_still_and_then_is_elsewhere() {
     use crate::anim::winged::plumed::About;
     let avatar = built("hen");

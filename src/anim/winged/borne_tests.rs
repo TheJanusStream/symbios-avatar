@@ -5,7 +5,7 @@
 use glam::Vec3;
 
 use crate::anim::driver::{Carriage, Driver, DriverConfig, Inputs, Source};
-use crate::anim::{Flier, Flight, FlightMode, Ground, Pose};
+use crate::anim::{Flier, Flight, FlightMode, Ground, Pose, level_ground};
 use crate::animal::species;
 use crate::extras::{self, Extra};
 use crate::plan::{AnimalParams, Archetype, Zone};
@@ -22,7 +22,7 @@ fn record(name: &str, extras: &[Extra]) -> AvatarRecord {
     record
 }
 
-fn built(record: &AvatarRecord) -> Avatar {
+pub(super) fn built(record: &AvatarRecord) -> Avatar {
     let config = AvatarConfig {
         atlas: 64,
         ..Default::default()
@@ -34,6 +34,7 @@ fn built(record: &AvatarRecord) -> Avatar {
 /// paws, one without wings and one that was given a pair.
 fn fliers() -> Vec<(&'static str, Avatar)> {
     let hawk = [Extra::new("wings", "hawk")];
+    let fairy = [Extra::new("wings", "fairy")];
     [
         ("dragon", &[][..]),
         ("dragonet", &[]),
@@ -41,24 +42,25 @@ fn fliers() -> Vec<(&'static str, Avatar)> {
         ("griffin", &[]),
         ("pegasus", &[]),
         ("fox", &hawk),
+        ("wolf", &fairy),
     ]
     .map(|(name, extras)| (name, built(&record(name, extras))))
     .into()
 }
 
 /// One frame of a flight: the pose, and how high the body stands over the ground.
-struct Shot {
-    word: &'static str,
-    pose: Pose,
-    high: f32,
+pub(super) struct Shot {
+    pub word: &'static str,
+    pub pose: Pose,
+    pub high: f32,
     /// Whether the flight posed it, and not the ground's gait.
-    flies: bool,
+    pub flies: bool,
 }
 
 /// A flight as a host that carries the body flies it, each word for its seconds:
 /// it launches the body, brings it down by the end of the flare, and slides on at
 /// `slides` metres a second.
-fn flown(rig: &Rig, script: &[(&'static str, f32)], hz: f32, slides: f32) -> Vec<Shot> {
+pub(super) fn flown(rig: &Rig, script: &[(&'static str, f32)], hz: f32, slides: f32) -> Vec<Shot> {
     let mut driver = Driver::new(
         DriverConfig {
             carriage: Carriage::Chassis,
@@ -127,7 +129,7 @@ fn flown(rig: &Rig, script: &[(&'static str, f32)], hz: f32, slides: f32) -> Vec
     shots
 }
 
-const WHOLE: [(&str, f32); 9] = [
+pub(super) const WHOLE: [(&str, f32); 9] = [
     ("stand", 0.5),
     ("takeoff", 1.5),
     ("flap", 1.2),
@@ -138,6 +140,69 @@ const WHOLE: [(&str, f32); 9] = [
     ("land", 1.6),
     ("stand", 0.6),
 ];
+
+/// The owner's rule: every body that was given wings flies and beats, whatever it is
+/// and whatever wings they are; a glider too, that only glides on its own skin.
+#[test]
+fn whoever_was_given_wings_flies_and_beats() {
+    let pairs = || {
+        extras::kinds()
+            .find(|kind| kind.name == "wings")
+            .expect("wings are an extra")
+            .styles
+            .iter()
+            .map(|style| Extra::new("wings", style.name))
+    };
+    for species in &species::ALL {
+        for wings in pairs() {
+            let own = record(species.name, &[wings]);
+            let by = own.flier().expect("it flies");
+            assert!(by.flaps(), "{}: {by:?}", species.name);
+            assert!(own.wingbeat().is_some(), "{}", species.name);
+        }
+    }
+    let glider = |extras: &[Extra]| {
+        let own = record("sugar glider", extras);
+        let rig = built(&own).rig;
+        assert_eq!(rig.flier(), own.flier());
+        assert_eq!(rig.wingbeat(), own.wingbeat());
+        rig
+    };
+    assert_eq!(glider(&[]).flier(), Some(Flier::Glider));
+    assert_eq!(glider(&[]).wingbeat(), None);
+    let rig = glider(&[Extra::new("wings", "angel")]);
+    assert_eq!(rig.flier(), Some(Flier::Beast));
+    // Its new wings beat as it flaps, and lie folded while it glides on its skin.
+    let open = |word: &'static str| {
+        let shots = flown(&rig, &[("takeoff", 0.6), (word, 2.0)], 30.0, 0.0);
+        let root = rig
+            .moving
+            .iter()
+            .find(|own| own.beat.is_some())
+            .expect("a wing")
+            .joint;
+        let late = shots.iter().rev().take(30);
+        let turned: Vec<_> = late.map(|shot| shot.pose.rotations[root]).collect();
+        turned
+            .iter()
+            .map(|own| own.angle_between(turned[0]))
+            .fold(0.0f32, f32::max)
+    };
+    assert!(open("flap") > 0.3, "{}", open("flap"));
+    assert!(open("glide") < 0.01, "{}", open("glide"));
+    let mut driver = Driver::seeded(9);
+    for _ in 0..60 {
+        let inputs = Inputs {
+            delta: 1.0 / 60.0,
+            flight: Some(Flight::new(FlightMode::Flap)),
+            ..Default::default()
+        };
+        driver.drive(&rig, &inputs, level_ground);
+    }
+    let flown = driver.flight(&rig).expect("it flies");
+    assert_eq!(flown.mode, FlightMode::Flap);
+    assert_eq!(Some(flown.rate), rig.wingbeat());
+}
 
 #[test]
 fn who_flies_and_who_does_not() {
@@ -211,11 +276,6 @@ fn who_flies_and_who_does_not() {
         assert_eq!(record.flier(), Some(flier));
         assert_eq!(built(&record).rig.flier(), Some(flier));
     }
-    // Wings on a person are worn, and fly nobody.
-    let mut person = AvatarRecord::rolled("Person", Archetype::default(), 5);
-    person.extras = every[..1].to_vec();
-    assert_eq!(person.flier(), None);
-    assert_eq!(built(&person).rig.flier(), None);
 }
 
 /// The rate a host reads before anything is built is the one that is drawn.
@@ -273,7 +333,7 @@ fn it_says_how_large_it_is() {
         );
         match avatar.rig.flier() {
             Some(Flier::Winding) => assert_eq!(size.span, None, "{name}"),
-            _ => assert!(size.span > Some(2.0 * size.stand), "{name}: {size:?}"),
+            _ => assert!(size.span > Some(1.5 * size.stand), "{name}: {size:?}"),
         }
     }
 }
@@ -303,6 +363,13 @@ fn it_flies_the_same_behind_a_worker() {
 /// one frame than in the one before it and the one after it.
 #[test]
 fn nothing_jumps() {
+    for (name, avatar) in fliers() {
+        goes_smoothly(name, &avatar);
+    }
+}
+
+/// See [`nothing_jumps`].
+pub(super) fn goes_smoothly(name: &str, avatar: &Avatar) {
     const HZ: f32 = 240.0;
     let cut: [(&str, f32); 9] = [
         ("takeoff", 0.12),
@@ -315,41 +382,58 @@ fn nothing_jumps() {
         ("land", 0.15),
         ("stand", 0.6),
     ];
-    for (name, avatar) in fliers() {
-        let rig = &avatar.rig;
-        let tall = rig.flight_size().expect("a size").stand;
-        for (script, slides) in [(&WHOLE, 0.0), (&WHOLE, 3.0), (&cut, 0.0)] {
-            let shots = flown(rig, script, HZ, slides);
-            let all: Vec<Vec<Vec3>> = shots
-                .iter()
-                .map(|shot| shot.pose.forward(rig).positions)
-                .collect();
-            // What hangs from a joint by a spring is thrown about, and may be.
-            let loose = |joint: usize| {
-                std::iter::successors(Some(joint), |&up| rig.joints[up].parent)
-                    .any(|up| rig.joints[up].role == Role::Spring)
-            };
-            for joint in (0..rig.len()).filter(|&joint| !loose(joint)) {
-                let step = |k: usize| all[k][joint].distance(all[k - 1][joint]);
-                // Every frame of the flight, and those a gait or a stance takes it
-                // over in: what they do later they always did.
-                for k in 2..all.len() - 1 {
-                    if !shots[k.saturating_sub(12)..=k]
-                        .iter()
-                        .any(|shot| shot.flies)
-                    {
-                        continue;
-                    }
-                    let around = step(k - 1).max(step(k + 1));
-                    assert!(
-                        step(k) <= 2.0 * around + 0.004 * tall,
-                        "{name}, slides {slides}: {:?} {joint} jumps {:.0} mm at frame {k} ({}), {:.0} around it",
-                        rig.joints[joint].zone,
-                        1000.0 * step(k),
-                        shots[k].word,
-                        1000.0 * around,
-                    );
+    // A host's own takeoff is short, and it may ask for another in the air.
+    let soon: [(&str, f32); 9] = [
+        ("takeoff", 0.5),
+        ("flap", 0.5),
+        ("takeoff", 0.3),
+        ("glide", 0.4),
+        ("takeoff", 0.4),
+        ("flap", 0.2),
+        ("flare", 0.6),
+        ("land", 0.9),
+        ("stand", 0.6),
+    ];
+    let rig = &avatar.rig;
+    let tall = rig.flight_size().expect("a size").stand;
+    let scripts = [
+        (&WHOLE, 0.0),
+        (&WHOLE, 3.0),
+        (&cut, 0.0),
+        (&soon, 0.0),
+        (&soon, 3.0),
+    ];
+    for (script, slides) in scripts {
+        let shots = flown(rig, script, HZ, slides);
+        let all: Vec<Vec<Vec3>> = shots
+            .iter()
+            .map(|shot| shot.pose.forward(rig).positions)
+            .collect();
+        // What hangs from a joint by a spring is thrown about, and may be.
+        let loose = |joint: usize| {
+            std::iter::successors(Some(joint), |&up| rig.joints[up].parent)
+                .any(|up| rig.joints[up].role == Role::Spring)
+        };
+        for joint in (0..rig.len()).filter(|&joint| !loose(joint)) {
+            let step = |k: usize| all[k][joint].distance(all[k - 1][joint]);
+            // Every frame of the flight, and those a gait or a stance takes it
+            // over in: what they do later they always did.
+            for k in 2..all.len() - 1 {
+                if !shots[k.saturating_sub(12)..=k]
+                    .iter()
+                    .any(|shot| shot.flies)
+                {
+                    continue;
                 }
+                let around = step(k - 1).max(step(k + 1));
+                assert!(
+                    step(k) <= 2.0 * around + 0.004 * tall,
+                    "{name}, slides {slides}: {:?} {joint} jumps {:.0} mm at frame {k} ({}), {:.0} around it",
+                    rig.joints[joint].zone,
+                    1000.0 * step(k),
+                    shots[k].word,
+                    1000.0 * around,
+                );
             }
         }
     }

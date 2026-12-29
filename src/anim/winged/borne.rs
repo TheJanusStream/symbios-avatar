@@ -47,6 +47,8 @@ pub enum Flier {
     Beast,
     /// On four legs and without wings: it winds through the air.
     Winding,
+    /// A person, with wings on their back.
+    Person,
 }
 
 impl Flier {
@@ -72,10 +74,17 @@ impl Flier {
     pub fn is_beast(self) -> bool {
         matches!(self, Self::Beast | Self::Winding)
     }
+
+    /// Whether it stands itself up against the air in a flare: whatever carries it
+    /// stays level then, where it noses a bird up.
+    #[must_use]
+    pub fn rears(self) -> bool {
+        matches!(self, Self::Beast | Self::Winding | Self::Person)
+    }
 }
 
-/// That a four-legged body flies, and what of its wings the pose has to know:
-/// [`Rig::flies`].
+/// That a body with legs for its legs and arms or legs before them flies, and what
+/// of the wings on its back the pose has to know: [`Rig::flies`].
 #[derive(Clone, Debug, PartialEq)]
 #[cfg_attr(feature = "serde-avatar", derive(serde::Serialize, serde::Deserialize))]
 pub struct Flies {
@@ -95,6 +104,19 @@ pub struct Flies {
         serde(default, skip_serializing_if = "Vec::is_empty")
     )]
     pub low: Vec<(usize, Vec3)>,
+    /// How many beats a second a person flies at, who has no bones to tell it by.
+    #[cfg_attr(
+        feature = "serde-avatar",
+        serde(default, skip_serializing_if = "Option::is_none")
+    )]
+    pub rate: Option<f32>,
+    /// How far a person's wings stay up over straight out, for the back that stands
+    /// out behind their roots, in radians.
+    #[cfg_attr(
+        feature = "serde-avatar",
+        serde(default, skip_serializing_if = "Option::is_none")
+    )]
+    pub back: Option<f32>,
 }
 
 /// How large a flier is, for whoever carries it through the air: metres.
@@ -110,9 +132,9 @@ pub struct FlightSize {
     pub span: Option<f32>,
 }
 
-/// Where the wings of a four-legged body are in their stroke, and how far a
-/// winding one winds: what [`Rig::stir`] poses them by in a flight a host flies,
-/// in place of the strokes a leap has.
+/// Where the wings on a back are in their stroke, and how far a winding body
+/// winds: what [`Rig::stir`] poses them by in a flight a host flies, in place of
+/// the strokes a leap has.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Strokes {
     /// How far the wings are open, `0` folded to `1`.
@@ -137,6 +159,11 @@ pub struct Strokes {
     pub let_go: [f32; 3],
     /// How far one that winds does, against its own full wave.
     pub wave: f32,
+    /// How far a person leans forward, in radians: which way their wings beat.
+    pub lean: f32,
+    /// How far the wind of the flight has their loose cloth, `0` hanging down to
+    /// `1` streaming out behind.
+    pub streams: f32,
 }
 
 /// How fast it beats, a second, standing [`STAND`] at the withers, winged and
@@ -255,6 +282,9 @@ fn girdles(rig: &Rig) -> Option<[Vec3; 2]> {
 
 /// How often a body on four legs beats its wings or winds, a second.
 fn beats(rig: &Rig, by: Flier) -> Option<f32> {
+    if by == Flier::Person {
+        return rig.flies.as_ref()?.rate;
+    }
     let [_, withers] = girdles(rig)?;
     let often = RATE[usize::from(by == Flier::Winding)];
     let size = (withers.y / WITHERS_AT / STAND).max(1e-3);
@@ -279,20 +309,31 @@ impl Rig {
     #[must_use]
     pub fn flier(&self) -> Option<Flier> {
         match (&self.wings, &self.flies) {
-            (Some(wings), _) => Some(Flier::of(wings.kinship(self).leading)),
+            (Some(wings), _) => match Flier::of(wings.kinship(self).leading) {
+                // One that was given wings besides beats those.
+                Flier::Glider if swing(self).is_some() => Some(Flier::Beast),
+                by => Some(by),
+            },
             (None, Some(flies)) => Some(flies.by),
             (None, None) => None,
         }
+    }
+
+    /// Whether it flies as a person does.
+    pub(super) fn is_person(&self) -> bool {
+        self.flies
+            .as_ref()
+            .is_some_and(|flies| flies.by == Flier::Person)
     }
 
     /// How many beats a second it flies at ([`super::flight::Flown::rate`] of a
     /// body told to flap): `None` for one that does not fly or does not beat.
     #[must_use]
     pub fn wingbeat(&self) -> Option<f32> {
-        if let Some(wings) = &self.wings {
-            return winged_beats(self, &wings.kinship(self));
+        match (&self.wings, self.flier()?) {
+            (_, by @ Flier::Beast) | (None, by) => beats(self, by),
+            (Some(wings), _) => winged_beats(self, &wings.kinship(self)),
         }
-        beats(self, self.flies.as_ref()?.by)
     }
 
     /// How large it is as a flier. `None` for a body without a trunk.
@@ -343,7 +384,7 @@ impl Rig {
     }
 
     /// Where a point that `joint` holds at rest lies in a pose.
-    fn carried(&self, posed: &crate::anim::Posed, joint: usize, at: Vec3) -> Vec3 {
+    pub(super) fn carried(&self, posed: &crate::anim::Posed, joint: usize, at: Vec3) -> Vec3 {
         posed.positions[joint] + posed.rotations[joint] * (at - self.joints[joint].position)
     }
 }
@@ -372,12 +413,14 @@ impl Strokes {
             reach: 0.0,
             let_go: [0.0; 3],
             wave: 0.0,
+            lean: std::f32::consts::FRAC_PI_2,
+            streams: 0.0,
         }
     }
 
     /// Where a joint that comes `late` by so much of a beat stands in its stroke,
     /// `1` at the top to `-1`, against its own full swing.
-    fn beat(&self, late: f32) -> f32 {
+    pub(super) fn beat(&self, late: f32) -> f32 {
         let [width, phase, left] = self.let_go;
         let held = if left > 0.0 {
             width * left * self.at(phase - late, false)
@@ -385,6 +428,30 @@ impl Strokes {
             0.0
         };
         self.width * self.at(self.phase - late, self.first) + held
+    }
+
+    /// [`Self::beat`] of a wing that beats `times` to one of the body's beats.
+    pub(super) fn quick(&self, times: f32, late: f32) -> f32 {
+        let [width, phase, left] = self.let_go;
+        let at = |phase: f32| {
+            let round = (times * phase - late).rem_euclid(1.0);
+            (round * std::f32::consts::TAU).det_cos()
+        };
+        self.width * at(self.phase) + width * left * at(phase)
+    }
+
+    /// How wide it beats, what was let go of included.
+    pub(super) fn wide(&self) -> f32 {
+        let [was, _, left] = self.let_go;
+        self.width + was * left
+    }
+
+    /// How fast the stroke goes down, `1` in the middle of its way down to `-1` in
+    /// the middle of its way up.
+    pub(super) fn turning(&self) -> f32 {
+        let round = |phase: f32| (std::f32::consts::PI * self.along(phase)).det_sin();
+        let [was, at, left] = self.let_go;
+        self.width * round(self.phase) + was * left * round(at)
     }
 
     fn at(&self, phase: f32, first: bool) -> f32 {
@@ -413,6 +480,10 @@ impl Strokes {
 /// fold where they fold, and every joint at its own share of the stroke, later the
 /// further out it is. What stood on those joints is replaced.
 pub(crate) fn write(rig: &Rig, pose: &mut Pose, strokes: &Strokes) {
+    if rig.is_person() {
+        super::person::write(rig, pose, strokes);
+        return;
+    }
     let mut first = None;
     let beating = || rig.moving.iter().filter(|moving| moving.beat.is_some());
     for moving in beating() {
@@ -434,16 +505,25 @@ pub(crate) fn write(rig: &Rig, pose: &mut Pose, strokes: &Strokes) {
     let ext = strokes.extension;
     let beats = smooth(2.0 * ext);
     let over = OVER * smooth(ext / 0.35) * (1.0 - smooth((ext - 0.35) / 0.4));
-    let round = |phase: f32| (std::f32::consts::PI * strokes.along(phase)).det_sin();
-    let [was, at, left] = strokes.let_go;
-    let twist = beats * (strokes.width * round(strokes.phase) + was * left * round(at));
+    // An insect's beat several times to one stroke of the body, and do not twist.
+    let quick = super::person::quick(rig);
+    let twist = if quick > 1.0 {
+        0.0
+    } else {
+        beats * strokes.turning()
+    };
     for moving in beating() {
         let Some(beat) = moving.beat else {
             continue;
         };
         let root = *first.get_or_insert(moving.phase);
         let late = (root - moving.phase).rem_euclid(1.0);
-        let angle = beats * beat.swing * strokes.beat(late);
+        let at = if quick > 1.0 {
+            strokes.quick(quick, late)
+        } else {
+            strokes.beat(late)
+        };
+        let angle = beats * beat.swing * at;
         let mut turn = Quat::IDENTITY;
         if rig.joints[moving.joint].zone == Zone::Chest && !above(moving.joint) {
             let left = rig.joints[moving.joint].position.x >= 0.0;
@@ -544,6 +624,7 @@ impl Build {
         let hover = (HOVER * height).max(0.5 * span * width.det_sin() * (1.0 + CLEAR_REACH));
         Some(Self {
             flaps: true,
+            given: false,
             feathered: false,
             early: true,
             rate,
@@ -570,6 +651,7 @@ impl Build {
             least: LEAST_BOB,
             rears: if winding { REARS_LONG } else { 1.0 },
             glides_on: if winding { GLIDES_ON } else { 1.0 },
+            settles: 0.0,
         })
     }
 }
@@ -617,7 +699,7 @@ impl Leg {
 
 /// Moves a value to where it is wanted as a critically damped spring does, from
 /// rest and to rest, at any length of a frame.
-fn damped(value: &mut f32, speed: &mut f32, wanted: f32, omega: f32, delta: f32) {
+pub(super) fn damped(value: &mut f32, speed: &mut f32, wanted: f32, omega: f32, delta: f32) {
     let off = *value - wanted;
     let carry = *speed + omega * off;
     let decay = (-omega * delta).det_exp();
@@ -659,6 +741,8 @@ impl Aloft {
             let_go: [self.was[0], self.was[1], self.left],
             // Not while its feet are held to the ground, which would go with it.
             wave: smooth(self.extension) * (1.0 - smooth(self.planted)),
+            lean: 0.0,
+            streams: 0.0,
         }
     }
 
@@ -916,7 +1000,7 @@ impl Aloft {
     }
 
     /// How far the lowest point of its feet is under the ground.
-    fn sunk<F>(&self, rig: &Rig, pose: &Pose, ground: &F) -> f32
+    pub(super) fn sunk<F>(&self, rig: &Rig, pose: &Pose, ground: &F) -> f32
     where
         F: Fn(Vec3) -> Option<Ground>,
     {
@@ -980,7 +1064,13 @@ impl Aloft {
 
     /// Raises each wing's stroke by as much as keeps its tips off the ground, and
     /// lets go of it no faster than a bird's.
-    fn clear_wings<F>(&mut self, rig: &Rig, pose: &mut Pose, ground: &F, build: &Build) -> [f32; 2]
+    pub(super) fn clear_wings<F>(
+        &mut self,
+        rig: &Rig,
+        pose: &mut Pose,
+        ground: &F,
+        build: &Build,
+    ) -> [f32; 2]
     where
         F: Fn(Vec3) -> Option<Ground>,
     {
@@ -990,7 +1080,14 @@ impl Aloft {
         let scale = smooth(open / 0.4);
         let clear = TIP_CLEAR * build.height * scale;
         let mut lift = [0.0f32; 2];
-        write(rig, pose, &self.strokes(build, lift));
+        let strokes = |own: &Self, lift: [f32; 2]| {
+            if rig.is_person() {
+                own.person_strokes(build, lift)
+            } else {
+                own.strokes(build, lift)
+            }
+        };
+        write(rig, pose, &strokes(self, lift));
         if scale > 0.0 {
             for _ in 0..RAISES {
                 let posed = pose.forward(rig);
@@ -1012,13 +1109,13 @@ impl Aloft {
                     break;
                 }
                 lift = [0, 1].map(|side| (lift[side] + short[side]).min(RAISED_MOST));
-                write(rig, pose, &self.strokes(build, lift));
+                write(rig, pose, &strokes(self, lift));
             }
         }
         let eased = [0, 1].map(|side| lift[side].max(self.raised[side] - RELEASE * self.stepped));
         let eased = eased.map(|lift| lift.max(0.0));
         if eased != lift {
-            write(rig, pose, &self.strokes(build, eased));
+            write(rig, pose, &strokes(self, eased));
         }
         self.raised = eased;
         eased
@@ -1042,6 +1139,8 @@ pub(crate) fn fledge(avatar: &mut crate::Avatar) {
                 by: Flier::Winding,
                 tips: Vec::new(),
                 low,
+                rate: None,
+                back: None,
             });
         }
         return;
@@ -1100,13 +1199,15 @@ pub(crate) fn fledge(avatar: &mut crate::Avatar) {
         by: Flier::Beast,
         tips,
         low,
+        rate: None,
+        back: None,
     });
 }
 
 /// The points of feet and tail that go into the ground first, however they are
 /// turned about the line across the body: of every joint the furthest one down,
 /// and the furthest down and ahead or behind.
-fn lowest(avatar: &crate::Avatar) -> Vec<(usize, Vec3)> {
+pub(super) fn lowest(avatar: &crate::Avatar) -> Vec<(usize, Vec3)> {
     let ways = [
         Vec3::NEG_Y,
         Vec3::new(0.0, -0.7, 0.7),
@@ -1145,7 +1246,7 @@ fn lowest(avatar: &crate::Avatar) -> Vec<(usize, Vec3)> {
 }
 
 /// The joint a drawn point goes with most.
-fn held_by(holds: &crate::mesh::VertexSkin) -> Option<usize> {
+pub(super) fn held_by(holds: &crate::mesh::VertexSkin) -> Option<usize> {
     holds
         .iter()
         .copied()

@@ -173,7 +173,8 @@ impl Flight {
 #[non_exhaustive]
 pub struct Flown {
     /// The mode it was posed in: the host's, but a glider asked to flap
-    /// glides, and anything but a landing flares under [`FLARE_TAU`].
+    /// glides, unless it was given a pair of wings, and anything but a landing
+    /// flares under [`FLARE_TAU`].
     pub mode: FlightMode,
     /// The beat's clock, in beats: `0` the top of a downstroke, and the
     /// downstroke the first [`Flown::downstroke`] of each beat. It never
@@ -483,6 +484,8 @@ pub(super) const RELEASE: f32 = 4.0;
 #[derive(Clone, Copy, Debug)]
 pub(super) struct Build {
     pub(super) flaps: bool,
+    /// Whether it beats a pair of wings it was given, besides its own that do not.
+    pub(super) given: bool,
     /// Whether its wings carry flight feathers, which reach past the joints
     /// they ride.
     pub(super) feathered: bool,
@@ -523,6 +526,8 @@ pub(super) struct Build {
     pub(super) least: f32,
     /// How fast the clock runs on while it does not beat, against its rate.
     pub(super) glides_on: f32,
+    /// How much of a beat's heave a flare takes away, for the ground it reaches for.
+    pub(super) settles: f32,
     /// How far its nose goes up, against one on four legs of a common length.
     pub(super) rears: f32,
 }
@@ -530,7 +535,11 @@ pub(super) struct Build {
 impl Build {
     fn of(rig: &Rig) -> Option<Self> {
         let Some(wings) = rig.wings.as_ref() else {
-            return Self::borne(rig);
+            return if rig.is_person() {
+                Self::person(rig)
+            } else {
+                Self::borne(rig)
+            };
         };
         let flier: Kinship = wings.kinship(rig);
         let pelvis = *rig.in_zone(Zone::Pelvis).first()?;
@@ -542,6 +551,7 @@ impl Build {
         let reference = flier.mix(REFERENCE_TRUNK.0, REFERENCE_TRUNK.1, REFERENCE_TRUNK.2);
         let size = trunk / reference;
         let flaps = flier.flaps();
+        let given = rig.flier() == Some(super::borne::Flier::Beast);
         let beats = |bird: f32, bat: f32| {
             // A glider's share beats as a bat's: it only ever weighs a cross
             // a bird or a bat leads.
@@ -640,9 +650,13 @@ impl Build {
             (HOVER * height).max(reach * deepest.det_sin() * (1.0 + CLEAR_REACH) + CLEAR * height);
         Some(Self {
             flaps,
+            given,
             feathered: !wings.tail.is_empty(),
             early: flier.leading == crate::plan::WingedFamily::Bird,
-            rate: rate_of(&flier, trunk),
+            rate: match rig.wingbeat() {
+                Some(rate) if given => rate,
+                _ => rate_of(&flier, trunk),
+            },
             width,
             fold: beats(FOLD.0, FOLD.1),
             downstroke: beats(DOWNSTROKE.0, DOWNSTROKE.1),
@@ -665,6 +679,7 @@ impl Build {
             slower: 1.0,
             least: 0.2,
             glides_on: 1.0,
+            settles: 0.0,
             rears: 1.0,
         })
     }
@@ -853,12 +868,19 @@ pub(crate) struct Aloft {
     pub(super) fore: f32,
     pub(super) first: bool,
     pub(super) shown: Option<super::borne::Strokes>,
+    /// How far a pair of wings it was given besides its own is open, `0..1`.
+    pub(super) given: f32,
     /// How wide it beat, against its full stroke, and where in the beat it was,
     /// when its beat was let go of.
     pub(super) was: [f32; 2],
     /// How far its feet were under the ground when the flight began.
     pub(super) sank: Option<f32>,
+    /// What only a person has ([`super::person`]), whose lean is [`Self::nose`].
+    pub(super) held: super::person::Held,
 }
+
+/// How long the wings a glider was given take to open and to fold, in seconds.
+const GIVEN_OPENS: f32 = 0.35;
 
 /// Moves `value` toward `target` through a first-order lag of `tau`
 /// seconds.
@@ -981,8 +1003,10 @@ impl Aloft {
             fore: if takeoff { 1.0 } else { 0.0 },
             first: takeoff,
             shown: None,
+            given: 0.0,
             was: [0.0; 2],
             sank: None,
+            held: super::person::Held::default(),
         })
     }
 
@@ -1021,6 +1045,7 @@ impl Aloft {
                 && self.absorbed
                 && self.width <= SETTLED_FOLD
                 && self.left <= SETTLED_FOLD
+                && self.given <= SETTLED_FOLD
                 && self.drawn_extension(rig) <= SETTLED_FOLD
                 && (!self.carried || self.height <= TOUCHDOWN * self.reach(rig)),
             height: if self.carried { self.height } else { 0.0 },
@@ -1055,7 +1080,7 @@ impl Aloft {
     /// The mode a frame of `flight` is posed in.
     fn mode_of(build: &Build, flight: &Flight) -> FlightMode {
         let asked = match flight.mode {
-            FlightMode::Flap if !build.flaps => FlightMode::Glide,
+            FlightMode::Flap if !build.flaps && !build.given => FlightMode::Glide,
             mode => mode,
         };
         let near = flight
@@ -1415,7 +1440,24 @@ impl Aloft {
                 .pushing
                 .filter(|_| pushed)
                 .map(|since| (since - anticipation) / build.push);
-            self.step_borne(&build, through, delta);
+            if rig.is_person() {
+                self.step_person(rig, &build, through, speed, delta);
+            } else {
+                self.step_borne(&build, through, delta);
+            }
+        }
+        if build.given {
+            // Folded as long as it glides on its own skin.
+            let beats =
+                self.pushing.is_none() && matches!(mode, FlightMode::Takeoff | FlightMode::Flap);
+            let by = if beats { delta } else { -delta } / GIVEN_OPENS;
+            self.given = (self.given + by).clamp(0.0, 1.0);
+            self.shown = Some(super::borne::Strokes {
+                width: 1.0,
+                phase: self.phase,
+                downstroke: build.downstroke,
+                ..super::borne::Strokes::open(smooth(self.given))
+            });
         }
     }
 
@@ -1436,11 +1478,12 @@ impl Aloft {
         };
         let swing = (pi * u).det_sin();
         let unplanted = 1.0 - self.planted;
+        let heaves = 1.0 - build.settles * self.reaches.clamp(0.0, 1.0);
         [
             self.width * beat,
             build.sweep * share * swing,
             build.pitch * self.slow * share * swing * unplanted,
-            -build.heave * self.slow * share * beat * unplanted,
+            -build.heave * self.slow * share * beat * unplanted * heaves,
         ]
     }
 
@@ -1643,6 +1686,10 @@ impl Aloft {
     where
         F: Fn(Vec3) -> Option<Ground>,
     {
+        if rig.is_person() {
+            self.pose_person(rig, pose, &ground, carriage);
+            return;
+        }
         if rig.wings.is_none() {
             self.pose_borne(rig, pose, &ground, carriage);
             return;

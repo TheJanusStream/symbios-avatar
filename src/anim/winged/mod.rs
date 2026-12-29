@@ -15,6 +15,10 @@
 //! - [`borne`]: the same flight on four legs, with wings on the back or none:
 //!   a griffin, a pegasus, a dragon ([`crate::Rig::flies`]). It is a beast on
 //!   the ground, and nothing else here is about it.
+//! - [`person`]: the same flight for a person who wears wings. They are a
+//!   person on the ground, and nothing else here is about them.
+//! - [`afloat`]: a bird sitting on the water, paddling, and diving under it
+//!   ([`crate::anim::Source::Swim`]); a bat and a glider paddle as beasts do.
 //! - [`rests`]: a bird's perch and roost, a bat's rest and a glider's curl,
 //!   and each family's emotes - its roster, offered by
 //!   [`crate::anim::gesture::roster`].
@@ -96,8 +100,9 @@
 //! in a frame. A crawling body's hands are laid through a rest too: it
 //! stands them as the idle does.
 //!
-//! **Nothing here moves a person or a beast**: every entry asks the rig's
-//! wings first ([`crate::Rig::wings`]), which only a winged body has.
+//! **Nothing here but [`borne`] and [`person`] moves a person or a beast**:
+//! every other entry asks the rig's wings first ([`crate::Rig::wings`]), which
+//! only a winged body has.
 //!
 //! docs/winged-anatomy.md, "Motion", has the targets, their sources in
 //! research-10 and research-11, what was measured and every departure;
@@ -108,9 +113,11 @@ use crate::plan::WingedFamily;
 use crate::rig::Rig;
 use crate::wing::{Gaits, Kinship};
 
+pub mod afloat;
 pub mod borne;
 pub mod flight;
 pub mod ground;
+pub mod person;
 pub mod plumed;
 pub mod rests;
 
@@ -118,6 +125,8 @@ pub mod rests;
 mod borne_tests;
 #[cfg(test)]
 mod keep_clear_tests;
+#[cfg(test)]
+mod person_tests;
 
 /// Which families `rig` is, or `None` for a body with no wings: see
 /// [`crate::Wings::kinship`].

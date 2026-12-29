@@ -50,8 +50,9 @@ pub struct Panel {
     /// Where it looks: `1` the front, `-1` the back, `0` straight out to its
     /// side.
     pub face: f32,
-    /// How far behind its joints a cloak's cloth hangs at rest: at the upper
-    /// joint, at the lower one, and at the hem, in metres.
+    /// How far behind its joints a cloak's cloth hangs at rest, and how far outside
+    /// the leg a skirt's, the way it looks: at the upper joint, at the lower one, and
+    /// at the hem, in metres.
     #[cfg_attr(feature = "serde-avatar", serde(default))]
     pub behind: [f32; 3],
 }
@@ -97,6 +98,8 @@ struct Seen<'a> {
     now: Vec<Vec3>,
     /// The way straight down, as swung forward and aside.
     down: [f32; 2],
+    /// How hard the wind presses the cloth on the body, `0` to `1`.
+    pressed: f32,
     /// How high the joint it hangs from stands over the ground, and which way
     /// is up.
     high: f32,
@@ -165,7 +168,38 @@ impl Drape {
             let turn = &mut turns[at][0][0];
             *turn += (thigh - *turn) * WITH;
         }
+        if seen.pressed > 0.0 {
+            for (turn, panel) in turns.iter_mut().zip(&self.panels) {
+                let [upper, lower] = self.clings(panel, seen).map(|by| by * seen.pressed);
+                let (at, way) = if panel.face == 0.0 {
+                    (1, panel.side)
+                } else {
+                    (0, panel.face)
+                };
+                turn[0][at] -= way * upper;
+                turn[1][at] -= way * lower;
+            }
+        }
         turns
+    }
+
+    /// How far each link of a skirt's panel swings in until its cloth lies on the leg
+    /// in it, in radians.
+    fn clings(&self, panel: &Panel, seen: &Seen) -> [f32; 2] {
+        /// How thick a leg is there, off its joints: at the knee and at the hem, in
+        /// metres on somebody whose shank is [`SHANK`] long.
+        const LEG: [f32; 2] = [0.078, 0.066];
+        const SHANK: f32 = 0.42;
+        /// The most it swings in.
+        const MOST: f32 = 0.50;
+        let [_, knee, ankle, _] = self.legs[0];
+        let size = seen.rest(knee, ankle).length() / SHANK;
+        let long = -seen.rest(panel.joints[0], panel.joints[1]).y;
+        let [_, at_knee, at_hem] = panel.behind;
+        let upper = ((at_knee - LEG[0] * size) / long.max(0.05)).clamp(0.0, MOST);
+        let below = self.below.max(0.12 * size);
+        let lower = ((at_hem - LEG[1] * size - upper * long) / below).clamp(0.0, MOST);
+        [upper, lower]
     }
 
     /// A skirt's panel, pushed by whichever leg comes its way.
@@ -320,15 +354,25 @@ impl Drape {
 }
 
 impl Rig {
-    /// Hangs the free cloth of what a body wears ([`Self::drapes`]) as its
-    /// pose has it, after everything else has been posed.
+    /// Hangs the free cloth of what a body wears ([`Self::drapes`]) and its long
+    /// hair ([`Self::tresses`]) as its pose has them, after everything else has
+    /// been posed.
     ///
-    /// The joints of the cloth belong to nothing else, so what stood there is
+    /// Their joints belong to nothing else, so what stood there is
     /// replaced, and doing it twice changes nothing. A
     /// [`Driver`](crate::anim::Driver) and [`Self::stir`] do it: this is for a
     /// body posed by hand that nobody stirs.
     pub fn drape(&self, pose: &mut Pose) {
-        if self.drapes.is_empty() || !pose.fits(self) {
+        self.drape_in(pose, 0.0, 0.0);
+    }
+
+    /// The same in the wind of a flight, which goes the way the body's bearer
+    /// looks: `streams` from `0`, hanging down, to `1`, straight out behind, and
+    /// waving by the clock `seconds`.
+    pub(crate) fn drape_in(&self, pose: &mut Pose, streams: f32, seconds: f32) {
+        /// How often cloth in the wind waves, a second, and how far, in radians.
+        const WAVES: [f32; 2] = [2.3, 0.07];
+        if (self.drapes.is_empty() && self.tresses.is_empty()) || !pose.fits(self) {
             return;
         }
         let posed = pose.forward(self);
@@ -341,12 +385,21 @@ impl Rig {
             };
             let back = turned.conjugate();
             let up = back * Vec3::Y;
-            let down = forward(-up);
+            let falls = if streams > 0.0 {
+                let round = (seconds * WAVES[0]).rem_euclid(1.0) * std::f32::consts::TAU;
+                let wave = Rot::x(WAVES[1] * streams * round.det_sin());
+                wave * (back * (Vec3::NEG_Y * (1.0 - streams) + Vec3::NEG_Z * streams))
+                    .normalize_or(Vec3::NEG_Y)
+            } else {
+                -up
+            };
+            let down = forward(falls);
             let seen = Seen {
                 rig: self,
                 now: posed.positions.iter().map(|&to| back * (to - at)).collect(),
                 // Lying or swimming, down is not where cloth goes.
-                down: [down * ramp(2.2, 1.2, down.abs()), aside(-up)],
+                down: [down * ramp(2.2, 1.2, down.abs()), aside(falls)],
+                pressed: streams,
                 high: at.y,
                 up,
             };
@@ -359,5 +412,17 @@ impl Rig {
                 }
             }
         }
+        for tress in &self.tresses {
+            tress.hang(self, &posed, pose, [streams, seconds]);
+        }
+    }
+
+    /// The joints [`Self::drape`] turns, those of free cloth and of long hair.
+    pub fn draped(&self) -> impl Iterator<Item = usize> + '_ {
+        let cloth = self.drapes.iter().flat_map(|drape| &drape.panels);
+        let hair = self.tresses.iter().flat_map(|tress| &tress.strands);
+        cloth
+            .flat_map(|panel| panel.joints)
+            .chain(hair.flat_map(|strand| strand.joints))
     }
 }

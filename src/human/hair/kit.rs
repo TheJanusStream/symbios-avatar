@@ -241,6 +241,12 @@ const HEAD: u16 = 15;
 const NECK: u16 = 10;
 const GIRDLE: u16 = 7;
 
+/// Where hair leaves the head, and where it comes to lie on the shoulders, by the
+/// height of the chest's upper joint.
+pub(crate) fn shoulders(skull: &Skull, girdle: f32) -> [f32; 2] {
+    [skull.level(0.12), girdle + 0.12 * skull.unit]
+}
+
 impl<'a> Kit<'a> {
     pub fn new(
         skull: &'a Skull<'a>,
@@ -262,7 +268,7 @@ impl<'a> Kit<'a> {
             side: 1.0,
             roots,
             tips,
-            shoulders: [skull.level(0.12), girdle + 0.12 * skull.unit],
+            shoulders: shoulders(skull, girdle),
             draws: 0,
             beard: false,
             coarse: 1.0,

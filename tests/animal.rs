@@ -26,6 +26,10 @@ const SINK: f32 = 0.022;
 /// How far off the ground the lowest of a walking animal may be.
 const FLOAT: f32 = 0.012;
 
+/// How much more of an animal's inside may be seen, in thousandths of all that is
+/// seen of it, than with one head and one tail. Left open, a wolf showed 25.
+const OPEN: f32 = 6.0;
+
 /// A built animal and what it is.
 struct Beast {
     what: String,
@@ -554,6 +558,139 @@ fn many(name: &str, heads: u8, tails: u8) -> AvatarRecord {
     let mut params = symbios_avatar::AnimalParams::of(kind);
     (params.heads, params.tails) = (heads, tails);
     AvatarRecord::new("Beast", Archetype::Animal(params))
+}
+
+/// How much of what is seen of a body is the inside of its skin, in thousandths:
+/// the worst of the ways round it, from above, from below and from its level.
+fn seen_from_within(avatar: &Avatar) -> f32 {
+    const ACROSS: usize = 150;
+    let drawn = avatar.drawn(0.0);
+    let points = || drawn.iter().flat_map(|own| &own.mesh.positions);
+    let (low, high) = points().fold((Vec3::MAX, Vec3::MIN), |(low, high), &at| {
+        (low.min(at), high.max(at))
+    });
+    let (middle, reach) = ((low + high) * 0.5, (high - low).length() * 0.5);
+    let scale = ACROSS as f32 / (2.0 * reach);
+    let mut worst = 0.0f32;
+    for way in 0..18 {
+        let turned = Quat::from_rotation_y((way / 3) as f32 * std::f32::consts::FRAC_PI_3 + 0.2)
+            * Quat::from_rotation_x((way % 3) as f32 * 0.95 - 0.95);
+        // Off what is nearest: how near it is, and whether it is seen from behind.
+        let mut nearest = vec![(f32::MIN, false); ACROSS * ACROSS];
+        for own in &drawn {
+            let skin = own.kind == symbios_avatar::MeshKind::Skin;
+            let seen: Vec<Vec3> = own
+                .mesh
+                .positions
+                .iter()
+                .map(|&at| {
+                    (turned.inverse() * (at - middle)) * scale + Vec3::splat(ACROSS as f32 * 0.5)
+                })
+                .collect();
+            for triangle in own.mesh.triangulated() {
+                let [a, b, c] = triangle.map(|corner| seen[corner as usize]);
+                let (ab, ac) = ((b - a).truncate(), (c - a).truncate());
+                let twice = ab.perp_dot(ac);
+                if twice.abs() < 1e-9 {
+                    continue;
+                }
+                let from = a.min(b).min(c).max(Vec3::ZERO).ceil();
+                let to = a.max(b).max(c).min(Vec3::splat(ACROSS as f32 - 1.0));
+                let mut y = from.y;
+                while y <= to.y {
+                    let mut x = from.x;
+                    while x <= to.x {
+                        let ap = Vec3::new(x, y, 0.0).truncate() - a.truncate();
+                        let (v, w) = (ap.perp_dot(ac) / twice, ab.perp_dot(ap) / twice);
+                        if v >= 0.0 && w >= 0.0 && v + w <= 1.0 {
+                            let near = a.z + (b.z - a.z) * v + (c.z - a.z) * w;
+                            let cell = &mut nearest[y as usize * ACROSS + x as usize];
+                            if near > cell.0 {
+                                *cell = (near, skin && twice < 0.0);
+                            }
+                        }
+                        x += 1.0;
+                    }
+                    y += 1.0;
+                }
+            }
+        }
+        let all = nearest.iter().filter(|cell| cell.0 > f32::MIN).count();
+        let within = nearest.iter().filter(|cell| cell.1).count();
+        worst = worst.max(1000.0 * within as f32 / all.max(1) as f32);
+    }
+    worst
+}
+
+/// A neck or a tail that is taken off leaves the skin whole, and one that is put
+/// on ends inside the body: with an even number of heads one saw into the chest.
+#[test]
+fn no_animal_stands_open_where_its_further_heads_and_tails_begin() {
+    let ends = [
+        ("", Traits::default()),
+        (
+            " thin and long in the neck",
+            Traits {
+                heft: -1.0,
+                neck: 1.0,
+                ..Traits::default()
+            },
+        ),
+        (
+            " heavy and long in the tail",
+            Traits {
+                heft: 1.0,
+                tail: 1.0,
+                ..Traits::default()
+            },
+        ),
+    ];
+    let names = [
+        "wolf",
+        "lion",
+        "horse",
+        "pig",
+        "elephant",
+        "camel",
+        "giraffe",
+        "hare",
+        "dragon",
+        "hydra",
+        "iguana",
+        "tortoise",
+        "crocodile",
+        "fruit bat",
+    ];
+    let open: Vec<String> = std::thread::scope(|scope| {
+        let waiting: Vec<_> = names
+            .iter()
+            .flat_map(|&name| ends.map(|(what, traits)| (name, what, traits)))
+            .map(|(name, what, traits)| {
+                scope.spawn(move || {
+                    let seen = |heads, tails| {
+                        let mut own = record(name, traits);
+                        if let Archetype::Animal(params) = &mut own.archetype {
+                            (params.heads, params.tails) = (heads, tails);
+                        }
+                        seen_from_within(&Avatar::build_for_shape(&own).expect("it builds"))
+                    };
+                    let one = seen(1, 1);
+                    let each = [(2, 1), (3, 2), (1, 3)].map(|(heads, tails)| {
+                        let more = seen(heads, tails) - one;
+                        (more > OPEN).then(|| {
+                            format!("{name}{what}, {heads} heads and {tails} tails: {more:.1}")
+                        })
+                    });
+                    each.into_iter().flatten().collect::<Vec<_>>()
+                })
+            })
+            .collect();
+        let each = waiting
+            .into_iter()
+            .map(|own| own.join().expect("it is seen"));
+        each.flatten().collect()
+    });
+    assert!(open.is_empty(), "one sees into them:\n{}", open.join("\n"));
 }
 
 #[test]

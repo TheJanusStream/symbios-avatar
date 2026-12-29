@@ -249,6 +249,11 @@ pub(crate) struct Tread {
     pub toes: f32,
     /// Whether it bears on the ground.
     pub down: bool,
+    /// How softly its leg comes to its full length, from `0` for one stood on to
+    /// `1` for one that swings. **Eased over a step taken from a stand**: switched
+    /// with `down` it took 15 mm of the length of a leg as good as straight in one
+    /// frame, and moved its knee by 55 as somebody stopped dead (#593).
+    pub soft: f32,
     /// Where the foot is taken to be when the body asks how far to come down:
     /// a swinging foot may be sent further than the body sinks for.
     pub plan: Vec3,
@@ -393,9 +398,9 @@ pub(crate) fn stand_on(
     pose.translation.y -= sink;
     let mut short = Vec::new();
     for (chain, ball, (ankle, turned), tread) in legs {
-        let ahead = tread.yaw + toe_out(rig, tread.leg) * 0.8;
+        let front = Rot::y(tread.yaw + toe_out(rig, tread.leg) * 0.8) * Vec3::Z;
         let reach = rig.limb_reach(LEGS[tread.leg]).unwrap_or(0.0);
-        if !leg(rig, pose, chain, ankle, ahead, reach, tread.down) {
+        if !bend_leg(rig, pose, chain, ankle, front, reach, tread.soft) {
             short.push(LEGS[tread.leg]);
         }
         let shank = pose.forward_to(rig, &[chain[1]]).rotations[chain[1]];
@@ -409,16 +414,16 @@ pub(crate) fn stand_on(
     (sink, short)
 }
 
-/// Bends one leg so that its ankle comes to `ankle`, the knee over the toes:
-/// `ahead` is which way those point. Says whether it reached.
-fn leg(
+/// Bends one leg so that its ankle comes to `ankle`, the knee to its `front`: over
+/// the toes, of one that stands. `soft` is [`Tread::soft`]. Says whether it reached.
+pub(crate) fn bend_leg(
     rig: &Rig,
     pose: &mut Pose,
     chain: [usize; 3],
     ankle: Vec3,
-    ahead: f32,
+    front: Vec3,
     reach: f32,
-    down: bool,
+    soft: f32,
 ) -> bool {
     let posed = pose.forward_to(rig, &chain);
     let [hip, knee, end] = chain.map(|joint| posed.positions[joint]);
@@ -430,20 +435,16 @@ fn leg(
     }
     let way = toward / far;
     let most = reach * LONGEST;
-    let solved = if down {
-        far.min(most)
+    let stood = far.min(most);
+    // A swinging leg comes to its full length smoothly rather than at a stop.
+    let (from, room) = (reach * 0.97, most - reach * 0.97);
+    let past = far - from;
+    let swung = if past <= 0.0 {
+        far
     } else {
-        // A swinging leg comes to its full length smoothly rather than at a stop.
-        let (from, room) = (reach * 0.97, most - reach * 0.97);
-        let past = far - from;
-        if past <= 0.0 {
-            far
-        } else {
-            from + room * past / (past + room)
-        }
-    }
-    .max((thigh - shank).abs() + 1e-3);
-    let front = Rot::y(ahead) * Vec3::Z;
+        from + room * past / (past + room)
+    };
+    let solved = (stood + (swung - stood) * soft).max((thigh - shank).abs() + 1e-3);
     let bend = (front - way * front.dot(way)).normalize_or(Vec3::Z);
     let cosine = ((thigh * thigh + solved * solved - shank * shank) / (2.0 * thigh * solved))
         .clamp(-1.0, 1.0);
@@ -514,9 +515,9 @@ impl Stepped {
             let lift = (0.3 * Vec3::new(left.x, 0.0, left.z).length()).min(0.05);
             let to = wanted.positions[ball] + left.with_y(left.y.max(lift)) - turned * hung;
             let front = turned * Vec3::Z;
-            let ahead = front.x.det_atan2(front.z);
+            let front = Rot::y(front.x.det_atan2(front.z)) * Vec3::Z;
             let reach = rig.limb_reach(LEGS[leg_at]).unwrap_or(0.0);
-            leg(rig, pose, chain, to, ahead, reach, true);
+            bend_leg(rig, pose, chain, to, front, reach, 0.0);
             let shank = pose.forward_to(rig, &[chain[1]]).rotations[chain[1]];
             pose.rotations[chain[2]] = shank.inverse() * turned;
         }
@@ -792,6 +793,7 @@ fn footfall(
         pitch,
         toes,
         down: phase.is_stance(),
+        soft: if phase.is_stance() { 0.0 } else { 1.0 },
         plan,
     })
 }
@@ -1162,6 +1164,7 @@ where
             pitch,
             toes: if grounded { (-pitch).max(0.0) } else { 0.0 },
             down: grounded,
+            soft: if grounded { 0.0 } else { 1.0 },
             plan: at,
         }
     });

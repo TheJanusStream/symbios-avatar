@@ -404,6 +404,13 @@ pub(crate) fn fitted(
     fitted
 }
 
+/// Whether a person with these grows a pair of wings, of whatever style.
+pub(crate) fn has_wings(extras: &[Extra]) -> bool {
+    let wings = &wings::MAKER.kind;
+    let mut worn = extras.iter().take(MOST);
+    worn.any(|extra| extra.kind == wings.name && Piece::of(extra, wings).is_some())
+}
+
 /// Builds everything a record wears that no body grows. Pieces may hang joints
 /// of their own on the rig. `over` says how far off each point of the skin the
 /// outermost cloth lies, for the pieces that are worn over it.

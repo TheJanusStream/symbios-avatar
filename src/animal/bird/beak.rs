@@ -27,6 +27,10 @@ pub(super) struct Gape<'a> {
 
 const FINE: usize = 48;
 
+/// Up to here a beak ends round; from here on it ends in a point, which the
+/// upper half alone has.
+const BLUNT: f32 = 0.70;
+
 impl<'a> Gape<'a> {
     pub fn of(page: &'a Page, shape: &Shape) -> Self {
         let [long, upper, lower, _, _, down, even, hook, from, ..] = page.beak;
@@ -81,20 +85,23 @@ impl<'a> Gape<'a> {
             knob,
         ] = self.page.beak;
         let t = t.max(0.0);
-        let left = (1.0 - t.det_powf(keeps)).max(0.0).det_powf(blunt);
+        let left = |blunt: f32| (1.0 - t.det_powf(keeps)).max(0.0).det_powf(blunt);
         // A broad beak ends round, seen from above.
         let round = (1.0 - t.det_powf(7.0)).max(0.0).sqrt();
         let across = if broad >= 1.0 {
             let waist = 1.0 - 0.10 * (std::f32::consts::PI * (t * 1.6).min(1.0)).det_sin();
             (1.0 + (broad - 1.0) * t) * waist * round
         } else {
-            (1.0 - (1.0 - broad) * t) * left.max(0.0).sqrt() * round
+            // One that ends in a point does so from above as from the side.
+            let narrows = 0.5 + (blunt - BLUNT).max(0.0);
+            (1.0 - (1.0 - broad) * t) * left(blunt).det_powf(narrows) * round
         };
         let bump = (1.0 - ((t - 0.10) / 0.16).powi(2)).max(0.0);
         [
             wide * across,
-            upper * left + knob * bump * bump,
-            lower * left,
+            upper * left(blunt) + knob * bump * bump,
+            // The lower half is a scoop, whatever hangs over it.
+            lower * left(blunt.min(BLUNT)),
         ]
         .map(|size| size * self.head)
     }

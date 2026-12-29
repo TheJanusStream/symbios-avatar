@@ -54,6 +54,8 @@ pub struct Ways {
     pub hops: Option<f32>,
     /// How far its neck is stretched in the air: see [`crate::wing::Aloft`].
     pub aloft: f32,
+    /// How far it is at home on the water: see [`Gaits::swims`].
+    pub swims: f32,
 }
 
 /// What a species of bird is beside its height, its eyes and its coats.
@@ -146,6 +148,7 @@ pub(super) fn stand(animal: &Animal, bird: &Bird, config: &AvatarConfig) -> Opti
         wings.gaits = Gaits {
             bob: bird.ways.bob,
             hops_from: bird.ways.hops,
+            swims: bird.ways.swims,
         };
         wings.aloft = Some(Aloft {
             neck: bird.ways.aloft,

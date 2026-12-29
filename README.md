@@ -60,7 +60,8 @@ body of any skeleton. No avatar uses them now.
 
 - **A bird folds its wings.** Its feathers lie closed on its flank and each has a turn that takes it to its place in
   the open wing, so one body walks, perches, preens, sleeps with its head on its back, takes off and flies. A griffin,
-  a winged horse and a dragon fly by the same `Inputs::flight`, and an eastern dragon does without wings.
+  a winged horse and a dragon fly by the same `Inputs::flight`, an eastern dragon does without wings, and a person
+  flies on whatever pair they wear, an angel's or a dragonfly's.
 
 - **A body is a record, not a mesh.** Fourteen plan axes for a person
   (twelve sliders for an animal, with its species, its coat and what it is crossed with) plus four

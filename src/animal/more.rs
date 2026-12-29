@@ -6,14 +6,16 @@
 //! was copied from ([`Twin`]), so every gait, glance, yawn and blink moves all of
 //! them, and each hangs on a joint that sways by itself, so no two do the same.
 
-use glam::{Quat, Vec3};
+use std::f32::consts::FRAC_PI_2;
+
+use glam::{Mat3, Quat, Vec3};
 
 use super::bones::{CRANIUM, TAILS};
 use super::hide::{Corner, JAW, LIDS};
 use super::parts::Part;
 use super::skin::Skin;
 use crate::avatar::AvatarMesh;
-use crate::det::Rot;
+use crate::det::{self, Rot};
 use crate::mesh::PolyMesh;
 use crate::rig::skin::Influence;
 use crate::rig::{Moving, Rig, Role, Twin};
@@ -58,10 +60,25 @@ fn among(many: u8) -> impl Iterator<Item = f32> {
 /// and sized by it.
 pub(super) type Copied = Vec<(usize, Quat, f32)>;
 
+/// Which corners of the skin face another way than they did, and by how much
+/// they were turned.
+pub(super) type Turned = Vec<(usize, Quat)>;
+
+/// What [`put_on`] did besides putting them on.
+pub(super) struct Put {
+    /// The skin's new corners.
+    pub copied: Copied,
+    /// Its old ones that now face another way.
+    pub turned: Turned,
+    /// What the further heads have in the eyes' draw.
+    pub beside: PolyMesh,
+    /// Whether the first head's own stays.
+    pub stays: bool,
+}
+
 /// Puts a body's further heads and tails on, `tall` at the withers. `eyes` is
-/// what the first head has in the eyes' draw; what the others have there is
-/// returned, and whether the first one's own stays. Each head gets the horns
-/// the first one has among what is `worn`.
+/// what the first head has in the eyes' draw. Each head gets the horns the first
+/// one has among what is `worn`.
 pub(super) fn put_on(
     rig: &mut Rig,
     skin: &mut Skin,
@@ -69,10 +86,10 @@ pub(super) fn put_on(
     tall: f32,
     eyes: Option<&PolyMesh>,
     worn: &mut [AvatarMesh],
-) -> (Copied, PolyMesh, bool) {
+) -> Put {
     let headed = headed(rig);
     let [heads, tails] = with_room(rig.joints.len(), headed.len(), [heads, tails]);
-    let mut copied = Copied::new();
+    let (mut copied, mut turned) = (Copied::new(), Turned::new());
     // What the skin is held by so far: no copy's joints.
     let first = rig.joints.len();
     let mut beside = PolyMesh::new();
@@ -83,6 +100,19 @@ pub(super) fn put_on(
         let share = f32::from(tails - 1) / f32::from(TAILS_MOST - 1);
         let wide = 90.0 * share.sqrt();
         let up = 22.0 + 46.0 * share;
+        // A tail set into the skin is all its own; one woven on begins where the
+        // body lets go of it, and draws in there.
+        let woven = woven_on(skin, Part::Tail);
+        let part = |part: Part, hold: &[Influence; 4]| {
+            if woven {
+                share_of(hold, &TAILS)
+            } else {
+                f32::from(u8::from(part == Part::Tail))
+            }
+        };
+        let ring = woven
+            .then(|| Ring::of(rig, skin, &shares_of(skin, &TAILS), &TAILS))
+            .flatten();
         for (k, among) in among(tails).enumerate() {
             let stand = Stand {
                 root,
@@ -93,10 +123,13 @@ pub(super) fn put_on(
                 among,
             };
             let own = tail_joints(rig, &stand, k);
-            let part = |part: Part, _: &[Influence; 4]| f32::from(u8::from(part == Part::Tail));
-            copy(skin, &mut copied, &stand, (&own, first), part);
+            copy(skin, &mut copied, &stand, (&own, first), ring, part);
         }
-        drop_first(skin, first, |part, _| part == Part::Tail);
+        if let Some(ring) = ring {
+            turned = round_off(skin, first, &ring, &TAILS);
+        } else {
+            drop_first(skin, first, |part, _| part == Part::Tail);
+        }
     }
     if heads > 1 {
         let root = rig.joints[FIRST[0]].position;
@@ -106,12 +139,8 @@ pub(super) fn put_on(
             .iter()
             .map(|own| held(&own.mesh, &headed, true))
             .collect();
-        let part = |_: Part, hold: &[Influence; 4]| {
-            hold.iter()
-                .filter(|own| own.weight > 0.0 && headed.contains(&usize::from(own.joint)))
-                .map(|own| own.weight)
-                .sum::<f32>()
-        };
+        let part = |_: Part, hold: &[Influence; 4]| share_of(hold, &headed);
+        let ring = Ring::of(rig, skin, &shares_of(skin, &headed), &headed);
         for (k, among) in among(heads).enumerate() {
             if among.abs() < 0.01 {
                 continue;
@@ -125,7 +154,7 @@ pub(super) fn put_on(
                 among,
             };
             let own = head_joints(rig, &stand, &headed, k);
-            copy(skin, &mut copied, &stand, (&own, first), part);
+            copy(skin, &mut copied, &stand, (&own, first), ring, part);
             if let Some(eyes) = eyes {
                 beside.append(&moved(eyes, &stand, &own));
             }
@@ -134,14 +163,276 @@ pub(super) fn put_on(
             }
         }
         if !stays {
-            drop_first(skin, first, |own, hold| part(own, hold) > 0.6);
+            if let Some(ring) = ring {
+                turned.extend(round_off(skin, first, &ring, &headed));
+            }
             for own in worn {
                 own.mesh = held(&own.mesh, &headed, false);
             }
         }
     }
-    (copied, beside, stays)
+    Put {
+        copied,
+        turned,
+        beside,
+        stays,
+    }
 }
+
+/// How much of what holds a point is of the joints `headed`.
+fn share_of(hold: &[Influence; 4], headed: &[usize]) -> f32 {
+    hold.iter()
+        .filter(|own| own.weight > 0.0 && headed.contains(&usize::from(own.joint)))
+        .map(|own| own.weight)
+        .sum()
+}
+
+/// The [`share_of`] every point of the `skin`.
+fn shares_of(skin: &Skin, headed: &[usize]) -> Vec<f32> {
+    let holds = skin.holds.iter();
+    holds.map(|hold| share_of(hold, headed)).collect()
+}
+
+/// From which share of it on, and from which on wholly, the skin is evened out
+/// where a neck was taken off, and how many times.
+const EVENED: [f32; 2] = [0.15, 0.45];
+const TIMES: usize = 20;
+
+/// Evens out the skin round a rounded root: where a throat came forward at once,
+/// as a pig's does, a fold was left standing before the round end. What is on
+/// its `top` lies in one point, and stays there.
+fn even_out(skin: &mut Skin, shares: &[f32], top: &[bool]) {
+    for _ in 0..TIMES {
+        let mut sums = vec![(Vec3::ZERO, 0.0f32); skin.points.len()];
+        for &triangle in &skin.triangles {
+            let t = skin.points_of(triangle);
+            for (k, &point) in t.iter().enumerate() {
+                if shares[point] > EVENED[0] && !top[point] {
+                    let (sum, many) = &mut sums[point];
+                    *sum += skin.points[t[(k + 1) % 3]] + skin.points[t[(k + 2) % 3]];
+                    *many += 2.0;
+                }
+            }
+        }
+        for ((at, (sum, many)), share) in skin.points.iter_mut().zip(sums).zip(shares) {
+            if many > 0.0 {
+                let own = ((share - EVENED[0]) / (EVENED[1] - EVENED[0])).min(1.0);
+                *at = at.lerp(sum / many, 0.5 * own);
+            }
+        }
+    }
+}
+
+/// Whether a part is one skin with the body, and no piece of its own set into it.
+fn woven_on(skin: &Skin, part: Part) -> bool {
+    skin.triangles.iter().any(|&triangle| {
+        let of = skin
+            .points_of(triangle)
+            .map(|point| skin.at[point].0 == part);
+        of.contains(&true) && of.contains(&false)
+    })
+}
+
+/// From which [`share_of`] it on a point is the first neck's, and no longer the
+/// chest's, which stays where it is.
+const HALF: f32 = 0.5;
+/// How far the end of a neck that is taken off stands out, in half its width.
+const STUMP: f32 = 0.6;
+
+/// Where a neck or a woven tail leaves the body.
+#[derive(Clone, Copy, Debug)]
+struct Ring {
+    /// The middle of it, and which way is out of the body there and which up it.
+    middle: Vec3,
+    out: Vec3,
+    up: Vec3,
+    /// Half as wide and half as high as it is.
+    half: f32,
+    tall: f32,
+    /// How far out it runs, by how far up it one is and by that squared: a thin
+    /// long neck's is bent like a saddle.
+    bend: [f32; 2],
+}
+
+impl Ring {
+    /// The ring of what the joints `of` hold, the first two of them its root's:
+    /// where they come to hold half of the skin, by their `shares` of each point.
+    fn of(rig: &Rig, skin: &Skin, shares: &[f32], of: &[usize]) -> Option<Self> {
+        let [root, next] = [of[0], of[1]].map(|joint| rig.joints[joint].position);
+        let along = (next - root).normalize_or(Vec3::Z);
+        // From the top to the bottom of it.
+        let across = Vec3::X.cross(along);
+        let mut ring = Vec::new();
+        for &triangle in &skin.triangles {
+            let t = skin.points_of(triangle);
+            for k in 0..3 {
+                // Each edge once: its other triangle has it the other way round.
+                let (one, other) = (t[k], t[(k + 1) % 3]);
+                if shares[one] < HALF && shares[other] >= HALF {
+                    let on = (HALF - shares[one]) / (shares[other] - shares[one]);
+                    ring.push(skin.points[one].lerp(skin.points[other], on));
+                }
+            }
+        }
+        let by = |a: &&Vec3, b: &&Vec3| a.dot(across).total_cmp(&b.dot(across));
+        let (one, other) = (*ring.iter().min_by(by)?, *ring.iter().max_by(by)?);
+        let long = (other - one) * Vec3::new(0.0, 1.0, 1.0);
+        let up = long.normalize_or(across);
+        let out = up.cross(Vec3::X);
+        let out = if out.dot(along) < 0.0 { -out } else { out };
+        let middle = (one + other) * Vec3::new(0.0, 0.5, 0.5);
+        let tall = (long.length() * 0.5).max(f32::EPSILON);
+        // How far out it is at its middle, and how it runs from there: the
+        // parabola nearest to all of it.
+        let mut sums = [0.0f32; 5];
+        let mut outs = [0.0f32; 3];
+        for &at in &ring {
+            let off = at - middle;
+            let (s, far) = ((off.dot(up) / tall).clamp(-1.0, 1.0), off.dot(out));
+            let powers = [1.0, s, s * s, s * s * s, s * s * s * s];
+            for (sum, power) in sums.iter_mut().zip(powers) {
+                *sum += power;
+            }
+            for (sum, power) in outs.iter_mut().zip(powers) {
+                *sum += power * far;
+            }
+        }
+        let [n, s1, s2, s3, s4] = sums;
+        let least = Mat3::from_cols_array(&[n, s1, s2, s1, s2, s3, s2, s3, s4]);
+        let fit = if least.determinant().abs() > 1e-3 * n {
+            least.inverse() * Vec3::from(outs)
+        } else {
+            Vec3::X * (outs[0] / n)
+        };
+        Some(Self {
+            middle: middle + out * fit.x,
+            out,
+            up,
+            half: ring.iter().map(|at| at.x.abs()).fold(0.0, f32::max),
+            tall,
+            bend: [fit.y, fit.z],
+        })
+    }
+
+    /// How far out it is `up` it.
+    fn lies(&self, up: f32) -> f32 {
+        let s = (up / self.tall).clamp(-1.0, 1.0);
+        (self.bend[0] + self.bend[1] * s) * s
+    }
+
+    /// How far behind it a point is, in the body: from none to 1 at half its width.
+    fn behind(&self, at: Vec3) -> f32 {
+        let off = at - self.middle;
+        let far = off.dot(self.out) - self.lies(off.dot(self.up));
+        (-far / self.half.max(f32::EPSILON)).clamp(0.0, 1.0)
+    }
+
+    /// Inside the body, where the rims of all the copies meet.
+    fn inside(&self) -> Vec3 {
+        self.middle - self.out * (self.half * 0.8)
+    }
+}
+
+/// Takes the first head or tail off, once every copy is made of it, and draws the
+/// skin of its root in to a round end: what shows of the body between two necks
+/// or under a fan of tails. Cut off, it stood open, and one saw into the body.
+///
+/// `of` are its joints, the first of them its root.
+fn round_off(skin: &mut Skin, first: usize, ring: &Ring, of: &[usize]) -> Turned {
+    let own_joints = |hold: &[Influence; 4], of: &[usize]| {
+        if firsts(hold, first) {
+            share_of(hold, of)
+        } else {
+            0.0
+        }
+    };
+    let shares: Vec<f32> = skin.holds.iter().map(|hold| own_joints(hold, of)).collect();
+    let out = ring.out;
+    let high = ring.half * STUMP;
+    // As long a piece of it as the round end is, from its foot to its top.
+    let long = (high * FRAC_PI_2).max(f32::EPSILON);
+    let mut top = vec![false; skin.points.len()];
+    for (point, &share) in shares.iter().enumerate() {
+        let off = skin.points[point] - ring.middle;
+        let level = off - out * off.dot(out);
+        let far = off.dot(out) - ring.lies(level.dot(ring.up));
+        // What is held further on is all of it on the top, wherever it hangs: a
+        // face, a trunk.
+        let beyond = own_joints(&skin.holds[point], &of[2..]) * 2.0;
+        let on = (far / long).max(beyond).clamp(0.0, 1.0);
+        if share < HALF {
+            continue;
+        }
+        let (sin, cos) = det::sin_cos(on * FRAC_PI_2);
+        let level = level * cos;
+        skin.points[point] =
+            ring.middle + level + out * (ring.lies(level.dot(ring.up)) + high * sin);
+        top[point] = on >= 1.0;
+        // It goes with the root, whatever the rest does.
+        for hold in &mut skin.holds[point] {
+            if of.contains(&usize::from(hold.joint)) {
+                hold.joint = of[0] as u16;
+            }
+        }
+    }
+    // What has two corners on the top has no room left. The coarse net reaches
+    // over it as the skin does, or the hair had gaps there.
+    let corners = &skin.corners;
+    let has_room = |triangle: &[u32; 3]| {
+        let on_top = |&&corner: &&u32| top[usize::from(corners[corner as usize].point)];
+        triangle.iter().filter(on_top).count() < 2
+    };
+    skin.triangles.retain(has_room);
+    skin.coarse.retain(has_room);
+    // A corner on the top that no triangle of the skin has any more: another one
+    // there stands for it.
+    let mut there = vec![false; corners.len()];
+    for &corner in skin.triangles.iter().flatten() {
+        there[corner as usize] = true;
+    }
+    let on_top = |&corner: &usize| there[corner] && top[usize::from(corners[corner].point)];
+    let ends: Vec<usize> = (0..corners.len()).filter(on_top).collect();
+    for corner in skin.coarse.iter_mut().flatten() {
+        let own = corners[*corner as usize];
+        if !there[*corner as usize] && top[usize::from(own.point)] {
+            let off = |&end: &usize| corners[end].uv.distance_squared(own.uv);
+            let nearest = ends.iter().min_by(|a, b| off(a).total_cmp(&off(b)));
+            *corner = nearest.map_or(*corner, |&end| end as u32);
+        }
+    }
+    even_out(skin, &shares, &top);
+    // Which way it faces now, and by how much its hair is turned with it.
+    let mut facing = vec![Vec3::ZERO; skin.points.len()];
+    for &triangle in &skin.triangles {
+        let t = skin.points_of(triangle);
+        if t.iter().any(|&point| shares[point] > EVENED[0]) {
+            let [a, b, c] = t.map(|point| skin.points[point]);
+            for point in t {
+                facing[point] += (b - a).cross(c - a);
+            }
+        }
+    }
+    let mut turn = vec![None; skin.points.len()];
+    for point in (0..facing.len()).filter(|&point| shares[point] > EVENED[0]) {
+        let was = skin.normals[point];
+        // The top is one place, and its hair would part between two ways out.
+        let now = if top[point] {
+            out
+        } else {
+            facing[point].normalize_or(was)
+        };
+        skin.normals[point] = now;
+        turn[point] = Some(det::from_rotation_arc(was, now));
+    }
+    let turned = skin.corners.iter().enumerate();
+    turned
+        .filter_map(|(corner, own)| Some((corner, turn[usize::from(own.point)]?)))
+        .collect()
+}
+
+/// Up to which [`share_of`] it a copy's skin is drawn wholly to the place inside
+/// the body where they all meet, and from which on it stays where it is.
+const SUNK: [f32; 2] = [0.10, 0.72];
 
 /// The joints of the first head: its neck, its face, its ears, and what its horns
 /// and feelers hang on.
@@ -267,6 +558,7 @@ fn copy(
     copied: &mut Copied,
     stand: &Stand,
     (own, first): (&[Option<u16>], usize),
+    ring: Option<Ring>,
     part: impl Fn(Part, &[Influence; 4]) -> f32,
 ) {
     let shares: Vec<f32> = skin
@@ -281,15 +573,25 @@ fn copy(
             }
         })
         .collect();
+    let goes = |points: &[usize; 3]| {
+        let own = |&point: &usize| point < shares.len() && shares[point] >= 0.04;
+        points.iter().all(own)
+    };
+    // Its rim: what it shares with the skin it leaves behind.
+    let mut rim = vec![false; skin.points.len()];
+    for &triangle in &skin.triangles {
+        let points = skin.points_of(triangle);
+        if ring.is_some() && !goes(&points) {
+            for point in points {
+                rim[point] = true;
+            }
+        }
+    }
     let mut point_of = vec![u16::MAX; skin.points.len()];
     let mut corner_of = vec![u32::MAX; skin.corners.len()];
     for t in 0..skin.triangles.len() {
         let triangle = skin.triangles[t];
-        let points = skin.points_of(triangle);
-        if points
-            .iter()
-            .any(|&point| point >= shares.len() || shares[point] < 0.04)
-        {
+        if !goes(&skin.points_of(triangle)) {
             continue;
         }
         let new = triangle.map(|corner| {
@@ -298,13 +600,17 @@ fn copy(
                 let point = usize::from(skin.corners[corner].point);
                 if point_of[point] == u16::MAX {
                     point_of[point] = skin.points.len() as u16;
-                    // Where the neck runs out into the chest it draws in, so
-                    // that its open end stays inside.
+                    // Where the neck runs out into the chest it draws in, and
+                    // its rim to one point, so that nowhere it stands open.
                     let share = shares[point];
-                    let within = ((0.75 - share) / 0.7).clamp(0.0, 1.0);
+                    let within = ((SUNK[1] - share) / (SUNK[1] - SUNK[0])).clamp(0.0, 1.0);
                     let to = stand.at(skin.points[point]);
-                    let sunken = stand.at(stand.root);
-                    skin.points.push(to.lerp(sunken, within * 0.55));
+                    let sunken = ring.map_or(stand.at(stand.root), |ring| ring.inside());
+                    let behind = ring.map_or(0.0, |ring| ring.behind(skin.points[point]));
+                    // A camel's neck hangs down before its chest, all its own.
+                    let within = within.max(behind * ((0.9 - share) / 0.3).clamp(0.0, 1.0));
+                    let drawn = if rim[point] { 1.0 } else { within * within };
+                    skin.points.push(to.lerp(sunken, drawn));
                     skin.normals.push(stand.turn * skin.normals[point]);
                     skin.at.push(skin.at[point]);
                     let hold = skin.holds[point].map(|own_hold| Influence {
@@ -364,7 +670,8 @@ fn drop_first(skin: &mut Skin, first: usize, part: impl Fn(Part, &[Influence; 4]
         .retain(|triangle| triangle.iter().all(|&corner| there[corner as usize]));
 }
 
-/// What of a mesh the joints `by` hold, or what they do not.
+/// What of a mesh the joints `by` hold, or what they do not: a face they hold a
+/// corner of is neither's.
 fn held(mesh: &PolyMesh, by: &[usize], wanted: bool) -> PolyMesh {
     let mut mesh = mesh.clone();
     let holds: Vec<bool> = mesh
@@ -380,7 +687,7 @@ fn held(mesh: &PolyMesh, by: &[usize], wanted: bool) -> PolyMesh {
         })
         .collect();
     mesh.faces
-        .retain(|face| face.iter().all(|&at| holds[at as usize]) == wanted);
+        .retain(|face| face.iter().all(|&at| holds[at as usize] == wanted));
     mesh.compact();
     mesh
 }

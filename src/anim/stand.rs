@@ -227,6 +227,7 @@ impl Stand {
     {
         let mut feet = self.feet;
         let mut lifted = [0.0f32; 2];
+        let mut soft = [0.0f32; 2];
         let mut weight = self.weight;
         if let Some(shift) = self.shift {
             let done = (shift.gone / shift.whole).clamp(0.0, 1.0);
@@ -237,6 +238,7 @@ impl Stand {
             let far = (shift.to.at - shift.from.at).length();
             lifted[shift.free] = (went * std::f32::consts::PI).det_sin()
                 * (far * super::speed::LIFT_OF_STRIDE).max(0.012 * ease(far / 0.02));
+            soft[shift.free] = ease(went.min(1.0 - went) / 0.4);
         }
 
         let home =
@@ -317,6 +319,7 @@ impl Stand {
                 pitch,
                 toes: -pitch * 0.6,
                 down: lifted[leg] <= 1e-4,
+                soft: soft[leg],
                 plan: at,
             }
         });

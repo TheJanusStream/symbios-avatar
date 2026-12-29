@@ -1,4 +1,5 @@
-//! Swimming: a tread and a crawl, on one axis.
+//! Swimming: a tread and a crawl, on one axis; a paddle on four legs; and a bird,
+//! which sits on the water ([`super::winged::afloat`]).
 //!
 //! A body in water has no ground to stand on, so almost none of
 //! [`super::gait`] applies — there is no stance, no contact to pin, no
@@ -55,13 +56,15 @@
 //! * **One stroke.** Front crawl only: no breaststroke, no backstroke, no
 //!   sidestroke. A four-legged body is the exception, and paddles (#370):
 //!   level and nose up, its legs going round in diagonal pairs as a trot's,
-//!   timed by its leg rather than by its length.
+//!   timed by its leg rather than by its length. **A bird on its two legs is
+//!   the other** (#587): it floats, and has a module of its own.
 //! * **No breathing.** A crawl breathes to one side every second or third
 //!   stroke, which is a two- or three-cycle period — the one thing here that
 //!   genuinely cannot close on a single cycle, and so wants its own clock
 //!   rather than a fudge inside this one.
 //! * **No turning and no surfacing.** The body swims along its own `+Z`, at
-//!   whatever depth the caller puts it.
+//!   whatever depth the caller puts it. A bird is told how deep that is
+//!   ([`Swim::below`]) and says where it wants to lie ([`Rig::waterline`]).
 //! * **No water.** Nothing here knows where the surface is, and the surge is
 //!   an authored bob rather than a buoyancy calculation.
 //!
@@ -214,6 +217,13 @@ pub struct Swim {
     /// an instrument wanting to read the limbs alone wants all three off at
     /// once.
     pub carriage: bool,
+    /// How far the body is under the water, `0` at the surface to `1` well below
+    /// it: read by a bird alone, which floats on the one and dives in the other
+    /// ([`Rig::waterline`]).
+    pub under: f32,
+    /// How fast it rises, in metres per second, down negative: which way a diving
+    /// bird points.
+    pub climb: f32,
 }
 
 /// What one frame of a swim did.
@@ -239,6 +249,20 @@ impl Swim {
             cycle,
             pace: 0.0,
             carriage: true,
+            under: 0.0,
+            climb: 0.0,
+        }
+    }
+
+    /// The same swim `under` water, `0` at the surface to `1` well below it, and
+    /// rising at `climb` metres per second.
+    #[must_use]
+    pub fn below(self, under: f32, climb: f32) -> Self {
+        let finite = |value: f32| if value.is_finite() { value } else { 0.0 };
+        Self {
+            under: finite(under).clamp(0.0, 1.0),
+            climb: finite(climb),
+            ..self
         }
     }
 
@@ -270,6 +294,10 @@ impl Swim {
         } else {
             0.0
         };
+        // A bird sits on the water (#587): see `winged::afloat`.
+        if let Some(floated) = super::winged::afloat::float(rig, pose, self) {
+            return floated;
+        }
         // A beast paddles rather than crawls (#370): see `quadruped::paddle`.
         if rig.four_legged() {
             return super::quadruped::paddle(rig, pose, cycle, swum.effort);

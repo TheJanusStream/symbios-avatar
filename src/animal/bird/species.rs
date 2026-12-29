@@ -43,36 +43,42 @@ const STRIDES: Ways = Ways {
     bob: 0.0,
     hops: None,
     aloft: 0.15,
+    swims: 0.15,
 };
 /// A crow's: it walks nodding, and hops when it is in a hurry.
 const HOPS: Ways = Ways {
     bob: 0.8,
     hops: Some(0.5),
     aloft: 0.2,
+    swims: 0.1,
 };
 /// A parrot's: it waddles, and hops when it is in a hurry.
 const WADDLES: Ways = Ways {
     bob: 0.2,
     hops: Some(0.5),
     aloft: 0.2,
+    swims: 0.0,
 };
 /// A duck's: its neck stretched ahead in the air.
 const PADDLES: Ways = Ways {
     bob: 0.35,
     hops: None,
     aloft: 0.95,
+    swims: 1.0,
 };
 /// A hen's: its head goes by jerks.
 const NODS: Ways = Ways {
     bob: 1.0,
     hops: None,
     aloft: 0.45,
+    swims: 0.2,
 };
 /// A crane's: neck and legs stretched out in one line.
 const TRAILS: Ways = Ways {
     bob: 0.7,
     hops: None,
     aloft: 1.0,
+    swims: 0.5,
 };
 
 /// A bird with bare legs, three toes before and one behind, and nothing on it.
@@ -431,7 +437,11 @@ pub const FLAMINGO: Species = named(
     [[0.90, 0.72, 0.25], [0.80, 0.55, 0.12]],
     &Bird {
         page: kinds::FLAMINGO,
-        ways: TRAILS,
+        ways: Ways {
+            // It has webs, and swims where it cannot stand.
+            swims: 0.8,
+            ..TRAILS
+        },
         ..PLAIN
     },
     &[coats::FLAMINGO],

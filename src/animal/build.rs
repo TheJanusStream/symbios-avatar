@@ -29,7 +29,7 @@ use crate::face::eye::{EyeParams, Eyes, Iris};
 use crate::human::extras::Piece as Worn;
 use crate::human::extras::beast::{self, Beast};
 use crate::mesh::PolyMesh;
-use crate::plan::{Anatomy, Pupil};
+use crate::plan::{Anatomy, Pupil, WingedFamily};
 use crate::rig::skin::{Influence, SkinWeights};
 use crate::rig::{Moving, Outline, Rig, Role, Surface};
 use crate::skeleton::Skeleton;
@@ -157,10 +157,14 @@ impl Animal {
         if self.bird.is_some() {
             return Some(Flier::Bird);
         }
-        if let Some(family) = self.family.webbed() {
+        let beats = self.wears(extras).iter().any(pinions::beats);
+        // A glider that was given wings besides beats those.
+        if let Some(family) = self.family.webbed()
+            && !(beats && family == WingedFamily::Glider)
+        {
             return Some(Flier::of(family));
         }
-        if self.wears(extras).iter().any(pinions::beats) {
+        if beats {
             return Some(Flier::Beast);
         }
         self.winds().then_some(Flier::Winding)
@@ -525,14 +529,21 @@ pub(super) fn several(avatar: &mut Avatar, skin: &mut Skin, animal: &Animal) {
     let eyes = avatar.eyes_at(0.0);
     let eyes = eyes.first().map(|drawn| &drawn.mesh);
     let worn = &mut avatar.meshes[1..];
-    let (copied, others, stays) =
-        more::put_on(&mut avatar.rig, skin, many, animal.tall, eyes, worn);
+    let more::Put {
+        copied,
+        turned,
+        beside: others,
+        stays,
+    } = more::put_on(&mut avatar.rig, skin, many, animal.tall, eyes, worn);
     avatar.meshes[0].mesh = skin.drawn();
     if let Some(pelt) = &mut avatar.pelt {
         for (corner, turn, size) in copied {
             pelt.long.push(pelt.long[corner] * size);
             pelt.lie.push(turn * pelt.lie[corner]);
             pelt.strand.push(pelt.strand[corner]);
+        }
+        for (corner, turn) in turned {
+            pelt.lie[corner] = turn * pelt.lie[corner];
         }
     }
     if !stays {

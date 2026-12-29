@@ -5,7 +5,7 @@
 //! turns them is [`crate::rig::drape`]; here they are placed on a person, and
 //! every point of the cloth is told which of them hold it.
 
-use glam::Vec3;
+use glam::{Vec2, Vec3};
 
 use super::{Layer, strongest};
 use crate::human::shape::Shaped;
@@ -182,12 +182,113 @@ pub(super) fn held(
     strongest(own)
 }
 
+/// How far outside the hip, the knee and the ankle a panel's cloth hangs, the way it
+/// looks.
+fn off_the_leg<'a>(
+    points: impl Iterator<Item = &'a super::cut::Point> + Clone,
+    [side, face]: [f32; 2],
+    low: f32,
+    shaped: &Shaped,
+) -> [f32; 3] {
+    /// How far round a panel's own cloth reaches, as a share of its way out.
+    const ROUND: f32 = 0.80;
+    let [hip, knee, ankle, _] = LEGS[0].map(|joint| shaped.joints[joint]);
+    let way = if face == 0.0 {
+        Vec3::X
+    } else {
+        Vec3::new(0.62 * side.abs(), 0.0, face).normalize_or(Vec3::Z)
+    };
+    let hem = (low + 0.05).min(knee.y);
+    [(hip, hip.y - 0.04), (knee, knee.y.max(hem)), (ankle, hem)].map(|(from, level)| {
+        let from = Vec3::new(from.x * side.abs(), level, from.z);
+        let off = points
+            .clone()
+            .filter(|point| (point.at.y - level).abs() < 0.07)
+            .map(|point| point.at - from)
+            .filter(|off| off.with_y(0.0).normalize_or_zero().dot(way) > ROUND)
+            .map(|off| if face == 0.0 { off.x } else { off.z * face });
+        off.fold(0.0f32, f32::max)
+    })
+}
+
+/// Closes a skirt from inside, up where the legs part: whoever wears it flies and
+/// jumps, and what it hides of them is not drawn. `on` is where on the sheet its
+/// cloth lies.
+pub(super) fn lining(layer: &Layer, on: Vec2, shaped: &Shaped) -> Option<PolyMesh> {
+    use crate::det::DetMath;
+    /// How many corners its half has, from front to back.
+    const ROUND: usize = 9;
+    /// How far under the hips it lies, and over the hem at the least, and how far
+    /// inside the cloth, as a share.
+    const UNDER: f32 = 0.075;
+    const OVER: f32 = 0.05;
+    const INSIDE: f32 = 0.93;
+    let hip = shaped.joints[LEGS[0][0]];
+    let points = || layer.half.points.iter();
+    let low = points()
+        .filter(|point| point.along.is_some())
+        .fold(f32::MAX, |low, point| low.min(point.at.y));
+    let high = (hip.y - UNDER).max(low + OVER);
+    let half: Vec<Vec3> = (0..ROUND)
+        .filter_map(|k| {
+            let angle = std::f32::consts::PI * k as f32 / (ROUND - 1) as f32;
+            let way = Vec3::new(angle.det_sin(), 0.0, angle.det_cos());
+            let far = points()
+                .filter(|point| (point.at.y - high).abs() < 0.06)
+                .map(|point| Vec3::new(point.at.x, 0.0, point.at.z - hip.z))
+                .filter(|at| at.normalize_or_zero().dot(way) > 0.94)
+                .map(|at| at.dot(way))
+                .reduce(f32::min)?;
+            let at = way * far * INSIDE;
+            let x = if k == 0 || k + 1 == ROUND { 0.0 } else { at.x };
+            Some(Vec3::new(x, high, hip.z + at.z))
+        })
+        .collect();
+    if half.len() < ROUND {
+        return None;
+    }
+    let pelvis = std::array::from_fn(|k| Influence {
+        joint: PELVIS as u16,
+        weight: if k == 0 { 1.0 } else { 0.0 },
+    });
+    let mut mesh = PolyMesh::default();
+    let mut skin = vec![pelvis];
+    let middle = mesh.push_vertex(Vec3::new(0.0, high + 0.02, hip.z));
+    // Down the left from the front, and up the right again.
+    for (at, left) in half
+        .iter()
+        .map(|&at| (at, true))
+        .chain(half[1..ROUND - 1].iter().rev().map(|&at| (at, false)))
+    {
+        let own = held(pelvis, at, false, FOLD, shaped);
+        let across = |of: VertexSkin| {
+            of.map(|own| Influence {
+                joint: twin(usize::from(own.joint)) as u16,
+                ..own
+            })
+        };
+        let x = if left { at.x } else { -at.x };
+        mesh.push_vertex(at.with_x(x));
+        skin.push(if left { own } else { across(own) });
+    }
+    let all = mesh.positions.len() as u32 - 1;
+    for k in 0..all {
+        mesh.push_face(vec![middle, 1 + (k + 1) % all, 1 + k]);
+    }
+    let count = mesh.positions.len();
+    mesh.set_uvs(vec![on; count]);
+    mesh.set_normals(vec![Vec3::NEG_Y; count]);
+    mesh.set_skin(skin);
+    Some(mesh)
+}
+
 /// The free cloth of an outfit, before it has joints.
 pub(super) struct Free {
     /// How large its person is against the size the cloth was cut at.
     size: f32,
-    /// How low a skirt or a coat reaches, if one is worn.
-    skirt: Option<f32>,
+    /// How low a skirt or a coat reaches, if one is worn, and how far outside the
+    /// hip, the knee and the ankle each of its panels hangs.
+    skirt: Option<(f32, [[f32; 3]; RING.len()])>,
     /// How low a cloak does, and how far behind the shoulders each of its
     /// panels hangs: at them, at the hips and at the hem.
     cloak: Option<(f32, [[f32; 3]; CLOAK.len()])>,
@@ -209,7 +310,17 @@ impl Free {
                 .filter(|p| p.along.is_some())
                 .fold(f32::MAX, |low, p| low.min(p.at.y));
             if layer.garment.name != "cloak" {
-                free.skirt = Some(free.skirt.map_or(low, |own| own.min(low)));
+                let off = RING.map(|panel| off_the_leg(points.clone(), panel, low, shaped));
+                free.skirt = Some(match free.skirt {
+                    None => (low, off),
+                    // The innermost lies on the legs first.
+                    Some((own, was)) => (
+                        own.min(low),
+                        std::array::from_fn(|k| {
+                            std::array::from_fn(|level| off[k][level].min(was[k][level]))
+                        }),
+                    ),
+                });
                 continue;
             }
             let levels = [top, bend, low];
@@ -235,8 +346,9 @@ impl Free {
     /// Makes it as much smaller as its person is than the one it was cut on.
     pub fn shrink(&mut self, by: f32) {
         self.size *= by;
-        if let Some(low) = &mut self.skirt {
+        if let Some((low, off)) = &mut self.skirt {
             *low *= by;
+            off.iter_mut().flatten().for_each(|at| *at *= by);
         }
         if let Some((low, behind)) = &mut self.cloak {
             *low *= by;
@@ -248,10 +360,10 @@ impl Free {
     pub fn hang(&self, rig: &mut Rig, mesh: &mut PolyMesh, shaped: &Shaped) -> Option<()> {
         let [hip, knee, ..] = LEGS[0].map(|joint| shaped.joints[joint]);
         let mut first = [usize::MAX; 2];
-        if let Some(low) = self.skirt {
+        if let Some((low, off)) = self.skirt {
             first[0] = rig.len();
             let mut panels = Vec::with_capacity(RING.len());
-            for [side, face] in RING {
+            for ([side, face], behind) in RING.into_iter().zip(off) {
                 let one =
                     rig.attach(PELVIS, Vec3::new(hip.x * side, hip.y, hip.z), Role::Helper)?;
                 let at = Vec3::new(knee.x * side, knee.y, knee.z);
@@ -260,7 +372,7 @@ impl Free {
                     joints: [one, two],
                     side,
                     face,
-                    behind: [0.0; 3],
+                    behind,
                 });
             }
             rig.drapes.push(Drape {
