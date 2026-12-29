@@ -5,7 +5,7 @@ use glam::Vec3;
 use super::Wardrobe;
 use crate::anim::{Ground, Pose};
 use crate::avatar::{Avatar, AvatarConfig, MeshKind};
-use crate::dress::{NONE, OVERS, SHOES, TOPS, TROUSERS};
+use crate::dress::{HANDS, NECKS, NONE, OVERS, SHOES, TOPS, TROUSERS};
 use crate::human::template::Template;
 use crate::mesh::PolyMesh;
 use crate::plan::Archetype;
@@ -36,6 +36,14 @@ fn person(femininity: f32, styles: [&str; 4], shape: impl Fn(&mut AvatarRecord))
         worn.length = 1.0;
     }
     shape(&mut record);
+    record.sanitize();
+    record
+}
+
+/// The same person with something on their hands and round their neck.
+fn also(mut record: AvatarRecord, hands: &str, neck: &str) -> AvatarRecord {
+    record.outfit.hands.style = hands.to_owned();
+    record.outfit.neck.style = neck.to_owned();
     record.sanitize();
     record
 }
@@ -91,6 +99,73 @@ fn bodies() -> Vec<AvatarRecord> {
             limbs(r, [1.0, 2.0, 1.0, 1.0])
         }),
         person(-1.0, ["tee", "hoodie", "cargo", "sneakers"], |_| {}),
+        // More for the legs, the feet, the hands and the neck.
+        also(
+            person(1.0, ["top", NONE, "wide", "heels"], |r| mass(r, 1.5, 0.4)),
+            "gloves",
+            "scarf",
+        ),
+        also(
+            person(-1.0, ["tee", NONE, "dungarees", "loafers"], |r| {
+                mass(r, 2.0, 0.4)
+            }),
+            "mittens",
+            "bow",
+        ),
+        also(
+            person(1.0, ["tee", "jacket", "pleated", "loafers"], |r| {
+                mass(r, -2.0, 0.08)
+            }),
+            "gloves",
+            "tie",
+        ),
+        also(
+            person(-1.0, ["sweater", "overcoat", "kilt", "cowboy"], |_| {}),
+            "mittens",
+            "scarf",
+        ),
+        also(
+            person(-1.0, ["tunic", "breastplate", "slims", "greaves"], |r| {
+                limbs(r, [2.0, 0.0, -2.0, 2.5])
+            }),
+            "gauntlets",
+            NONE,
+        ),
+        // Everyday, the second rack.
+        person(1.0, ["turtleneck", "biker", "slims", "boots"], |r| {
+            mass(r, 2.0, 0.45)
+        }),
+        person(-1.0, ["polo", "denim", "jeans", "sneakers"], |r| {
+            mass(r, 2.2, 0.4)
+        }),
+        person(1.0, ["blouse", "trench", "skirt", "boots"], |_| {}),
+        person(-1.0, ["turtleneck", "blazer", "slims", "boots"], |r| {
+            mass(r, -2.0, 0.08)
+        }),
+        person(1.0, ["tee", "parka", "longskirt", "tallboots"], |_| {}),
+        person(-1.0, ["blouse", "cardigan", "jeans", "sneakers"], |r| {
+            limbs(r, [2.0, -1.0, 2.0, 1.0])
+        }),
+        person(0.0, ["polo", "puffer", "cargo", "sneakers"], |_| {}),
+        // Of other times and places.
+        person(1.0, ["tee", "kimono", "slims", "sandals"], |r| {
+            mass(r, 1.5, 0.5)
+        }),
+        person(1.0, ["gown", NONE, NONE, "boots"], |r| mass(r, 1.0, 0.4)),
+        person(-1.0, ["pirate", "poncho", "cargo", "boots"], |_| {}),
+        person(-1.0, ["tunic", "mail", "slims", "tallboots"], |r| {
+            mass(r, 2.0, 0.3)
+        }),
+        person(-1.0, ["pirate", "tailcoat", "jeans", "tallboots"], |r| {
+            mass(r, -2.0, 0.08)
+        }),
+        person(1.0, ["sundress", "corset", NONE, "sandals"], |_| {}),
+        person(-1.0, ["tee", "gi", "cargo", "sneakers"], |r| {
+            limbs(r, [2.0, -1.0, 1.0, 1.0])
+        }),
+        person(1.0, ["top", "sari", "slims", "sandals"], |r| {
+            mass(r, 1.0, 0.6)
+        }),
     ]
 }
 
@@ -103,6 +178,8 @@ fn the_wardrobe_holds_every_style_a_record_can_name() {
         .chain(&OVERS)
         .chain(&TROUSERS)
         .chain(&SHOES)
+        .chain(&HANDS)
+        .chain(&NECKS)
         .filter(|s| **s != NONE)
     {
         let garment = wardrobe
@@ -138,13 +215,18 @@ fn no_garment_has_lost_its_shape() {
         .chain(&OVERS)
         .chain(&TROUSERS)
         .chain(&SHOES)
+        .chain(&HANDS)
+        .chain(&NECKS)
         .filter(|s| **s != NONE)
     {
         let record = match *style {
             s if TOPS.contains(&s) => person(1.0, [s, NONE, NONE, NONE], |_| {}),
             s if OVERS.contains(&s) => person(1.0, [NONE, s, NONE, NONE], |_| {}),
             s if TROUSERS.contains(&s) => person(1.0, [NONE, NONE, s, NONE], |_| {}),
-            s => person(1.0, [NONE, NONE, NONE, s], |_| {}),
+            s if SHOES.contains(&s) => person(1.0, [NONE, NONE, NONE, s], |_| {}),
+            s if HANDS.contains(&s) => also(person(1.0, [NONE; 4], |_| {}), s, NONE),
+            // A tie and a bow are worn with a tee, or not at all.
+            s => also(person(1.0, ["tee", NONE, NONE, NONE], |_| {}), NONE, s),
         };
         let avatar = Avatar::build_with(&record, &small()).unwrap();
         let mesh = cloth(&avatar).unwrap();
@@ -439,5 +521,146 @@ fn a_doll_is_dressed_as_a_grown_person_is() {
                 );
             }
         }
+    }
+}
+
+/// How many triangles of cloth somebody wears.
+fn worn(record: &AvatarRecord) -> usize {
+    let avatar = Avatar::build_with(record, &small()).unwrap();
+    cloth(&avatar).map_or(0, |mesh| mesh.faces.len())
+}
+
+#[test]
+fn a_tie_is_worn_only_where_its_collar_closes() {
+    for (top, over, seen) in [
+        ("tee", NONE, true),
+        ("tee", "waistcoat", true),
+        ("tee", "jacket", true),
+        ("sweater", NONE, false),
+        ("tank", NONE, false),
+        ("dress", NONE, false),
+        ("tee", "hoodie", false),
+        ("tee", "suit", false),
+    ] {
+        for neck in ["tie", "bow"] {
+            let bare = person(0.0, [top, over, "jeans", "boots"], |_| {});
+            let more = worn(&also(bare.clone(), NONE, neck)) > worn(&bare);
+            assert_eq!(more, seen, "{neck} with {top} and {over}");
+        }
+    }
+    // A scarf goes with everything.
+    for (top, over) in [("sweater", NONE), ("dress", "coat"), (NONE, "robe")] {
+        let bare = person(0.0, [top, over, "jeans", "boots"], |_| {});
+        assert_ne!(worn(&also(bare.clone(), NONE, "scarf")), worn(&bare));
+    }
+}
+
+/// Every finger of a glove moves with the finger in it, and not with the next.
+#[test]
+fn a_glove_follows_the_fingers() {
+    for hands in ["gloves", "gauntlets"] {
+        let avatar =
+            Avatar::build_with(&also(person(0.0, [NONE; 4], |_| {}), hands, NONE), &small())
+                .unwrap();
+        let mesh = cloth(&avatar).unwrap();
+        for finger in 0..5 {
+            // The last joint but one of each finger of the left hand.
+            let tip = 37 + 4 * finger + 2;
+            let own = |skin: &crate::mesh::VertexSkin| -> f32 {
+                let on = |joint: u16| (tip..=tip + 1).contains(&usize::from(joint));
+                let held = skin.iter().filter(|by| on(by.joint));
+                held.map(|by| by.weight).sum()
+            };
+            let firm = mesh.skin.iter().filter(|skin| own(skin) > 0.85).count();
+            assert!(
+                firm >= 4,
+                "{hands}: {firm} points hold on to finger {finger}"
+            );
+        }
+    }
+}
+
+/// The paint of somebody without gloves or a scarf is what it always was, and
+/// a strip below it holds theirs.
+#[test]
+fn hands_and_neck_are_painted_below_the_rest() {
+    let plain = person(0.0, ["tee", "jacket", "jeans", "boots"], |_| {});
+    let size = |record: &AvatarRecord| {
+        let config = AvatarConfig {
+            atlas: 1024,
+            ..AvatarConfig::default()
+        };
+        let cloth = Avatar::build_with(record, &config).unwrap().cloth.unwrap();
+        (cloth.width, cloth.height)
+    };
+    let (wide, high) = size(&plain);
+    assert_eq!(wide, 2 * high);
+    assert_eq!(size(&also(plain, "gloves", "scarf")), (wide, high * 5 / 4));
+}
+
+/// A heel lifts the ankle, and the toes stay on the ground.
+#[test]
+fn heels_raise_the_ankle_and_leave_the_toes() {
+    let foot = |shoes: &str| {
+        let record = person(0.0, ["tee", NONE, "jeans", shoes], |_| {});
+        let avatar = Avatar::build_with(&record, &small()).unwrap();
+        let low = cloth(&avatar)
+            .unwrap()
+            .positions
+            .iter()
+            .fold(f32::MAX, |low, at| low.min(at.y));
+        let [ankle, ball] = [9, 21].map(|k| avatar.rig.joints[k].position.y - low);
+        ankle - ball
+    };
+    let (flat, heels, cowboy) = (foot("loafers"), foot("heels"), foot("cowboy"));
+    assert!(heels > flat + 0.025, "{heels} against {flat}");
+    assert!((flat + 0.008..heels).contains(&cowboy), "{cowboy}");
+}
+
+/// How far over and under both thighs the cloth is on somebody posed by a clip, at
+/// `share` of the way from the hip to the knee: the furthest of either.
+#[cfg(feature = "builtin-clips")]
+fn over_and_under(styles: [&str; 4], clip: &str, share: f32) -> [f32; 2] {
+    let library = crate::anim::ClipLibrary::builtin().unwrap();
+    let avatar = Avatar::build_with(&person(1.0, styles, |_| {}), &small()).unwrap();
+    let mut pose = library.get(clip).unwrap().pose(&avatar.rig, 1.0);
+    avatar.rig.drape(&mut pose);
+    let at = pose.forward(&avatar.rig).positions;
+    let drawn = avatar.posed(&pose, 0.0);
+    let cloth = drawn.iter().find(|d| d.kind == MeshKind::Cloth).unwrap();
+    [Vec3::Y, Vec3::NEG_Y].map(|way| {
+        avatar.rig.drapes[0]
+            .legs
+            .map(|[hip, knee, ..]| {
+                let thigh = at[hip].lerp(at[knee], share);
+                (0..60)
+                    .map(|k| 0.60 - 0.01 * k as f32)
+                    .find(|&far| meets(&cloth.mesh, thigh + way * far, -way, 0.0101))
+                    .unwrap_or(f32::MAX)
+            })
+            .into_iter()
+            .fold(0.0, f32::max)
+    })
+}
+
+/// Whoever sits has the front of what hangs free in the lap, and sits on its back;
+/// on whoever lies down it lies on the legs.
+#[cfg(feature = "builtin-clips")]
+#[test]
+fn a_skirt_lies_in_the_lap_and_on_the_legs() {
+    for styles in [
+        ["tank", NONE, "skirt", "boots"],
+        ["tank", NONE, "longskirt", "boots"],
+        ["tank", NONE, "pleated", "sneakers"],
+        ["tank", NONE, "kilt", "boots"],
+        ["dress", NONE, NONE, "sneakers"],
+        ["sundress", NONE, NONE, "sandals"],
+        ["gown", NONE, NONE, "heels"],
+    ] {
+        let [over, under] = over_and_under(styles, "Sitting_Idle", 0.5);
+        assert!(over < 0.16, "{styles:?} stands {over} m over the lap");
+        assert!(under < 0.26, "{styles:?}: {under} m to what is sat on");
+        let [over, _] = over_and_under(styles, "Sleeping", 0.8);
+        assert!(over < 0.16, "{styles:?} stands {over} m over who lies");
     }
 }

@@ -59,15 +59,31 @@ struct Garment {
     /// Whether it is a shoe: it grows with the foot, and lies on its sheet any
     /// way it fits.
     foot: bool,
+    /// Whether it is worn on the hand: it hangs on more points there than the
+    /// rest of the body has, so that every finger of it follows its own.
+    hand: bool,
     /// Whether its threads run along the sheet instead of down it: long legs
     /// lie better so.
     turned: bool,
     /// How often the sculpt is evened out before it is reduced.
     calm: usize,
+    /// Whether a piece it has on the left alone is larger than a button: the
+    /// cloth below is then painted as it is without that, for the other side.
+    lone: bool,
     /// How far in from its edges the inside of the cloth is there, in metres.
     /// The engine draws both sides of a triangle: it is needed where one
     /// looks into a garment and sees another colour or its thickness.
     lining: f32,
+    /// How far out to the side the cloth is the sleeve's alone, in metres:
+    /// sleeves that hang deep come nearer to the thigh than to the arm.
+    wings: f32,
+    /// How far past the edge of a chart its colours run, in texels: where a
+    /// pale part lies beside a dark one on the sheet, less than two let the
+    /// one shine through the seam of the other.
+    margin: f32,
+    /// A broad piece lies on the left alone, over cloth that is seen on the
+    /// right: it hides nothing of that, and does not shade it.
+    alone: bool,
 }
 
 /// How a garment is made unless it says otherwise.
@@ -87,9 +103,14 @@ const PLAIN: Garment = Garment {
     whole: false,
     inside: 0.45,
     foot: false,
+    hand: false,
     turned: false,
     calm: 12,
+    lone: false,
     lining: 0.022,
+    wings: f32::MAX,
+    margin: 1.2,
+    alone: false,
 };
 
 /// Everything the engine can wear. The order of a palette is the order of
@@ -476,6 +497,510 @@ const TABLE: &[Garment] = &[
         calm: 5,
         ..PLAIN
     },
+    // More for the legs, the feet, the hands and the neck.
+    Garment {
+        name: "wide",
+        of: &[("wide", 820)],
+        way: bind::Way {
+            soft: 0.026,
+            even: 4,
+            free: false,
+            arms: 0.0,
+        },
+        hem: Hem::Legs,
+        turned: true,
+        ..PLAIN
+    },
+    Garment {
+        name: "dungarees",
+        woman: false,
+        of: &[("dungarees", 1150)],
+        way: bind::Way {
+            soft: 0.022,
+            even: 3,
+            free: false,
+            arms: 0.1,
+        },
+        hem: Hem::Legs,
+        turned: true,
+        ..PLAIN
+    },
+    Garment {
+        name: "pleated",
+        of: &[("pleated", 820)],
+        way: bind::Way {
+            soft: 0.024,
+            even: 5,
+            free: true,
+            arms: 0.0,
+        },
+        hem: Hem::Legs,
+        turned: true,
+        calm: 5,
+        ..PLAIN
+    },
+    Garment {
+        name: "kilt",
+        woman: false,
+        of: &[("kilt", 980)],
+        way: bind::Way {
+            soft: 0.024,
+            even: 5,
+            free: true,
+            arms: 0.0,
+        },
+        hem: Hem::Legs,
+        turned: true,
+        calm: 5,
+        ..PLAIN
+    },
+    Garment {
+        name: "loafers",
+        woman: false,
+        of: &[("loafers", 640)],
+        sheet: [512, 128],
+        way: bind::Way {
+            soft: 0.010,
+            even: 3,
+            free: false,
+            arms: 0.0,
+        },
+        foot: true,
+        calm: 5,
+        ..PLAIN
+    },
+    Garment {
+        name: "heels",
+        of: &[("heels", 700)],
+        sheet: [512, 128],
+        way: bind::Way {
+            soft: 0.010,
+            even: 3,
+            free: false,
+            arms: 0.0,
+        },
+        foot: true,
+        calm: 4,
+        ..PLAIN
+    },
+    Garment {
+        name: "cowboy",
+        woman: false,
+        of: &[("cowboy", 760)],
+        sheet: [512, 128],
+        way: bind::Way {
+            soft: 0.014,
+            even: 3,
+            free: false,
+            arms: 0.0,
+        },
+        foot: true,
+        calm: 5,
+        ..PLAIN
+    },
+    Garment {
+        name: "greaves",
+        woman: false,
+        of: &[("greaves", 960)],
+        sheet: [512, 128],
+        way: bind::Way {
+            soft: 0.014,
+            even: 3,
+            free: false,
+            arms: 0.0,
+        },
+        foot: true,
+        calm: 4,
+        ..PLAIN
+    },
+    Garment {
+        name: "gloves",
+        woman: false,
+        of: &[("gloves", 780)],
+        sheet: [512, 128],
+        way: bind::Way {
+            soft: 0.005,
+            even: 1,
+            free: false,
+            arms: 1.0,
+        },
+        hand: true,
+        calm: 4,
+        lining: 0.022,
+        ..PLAIN
+    },
+    Garment {
+        name: "mittens",
+        woman: false,
+        of: &[("mittens", 520)],
+        sheet: [512, 128],
+        way: bind::Way {
+            soft: 0.010,
+            even: 2,
+            free: false,
+            arms: 1.0,
+        },
+        hand: true,
+        calm: 5,
+        lining: 0.022,
+        ..PLAIN
+    },
+    Garment {
+        name: "gauntlets",
+        woman: false,
+        of: &[("gauntlets", 840)],
+        sheet: [512, 128],
+        way: bind::Way {
+            soft: 0.006,
+            even: 1,
+            free: false,
+            arms: 1.0,
+        },
+        hand: true,
+        calm: 6,
+        lining: 9.0,
+        ..PLAIN
+    },
+    Garment {
+        name: "scarf",
+        woman: false,
+        of: &[("scarf", 560)],
+        sheet: [512, 128],
+        way: bind::Way {
+            soft: 0.030,
+            even: 4,
+            free: false,
+            arms: 0.05,
+        },
+        calm: 5,
+        ..PLAIN
+    },
+    Garment {
+        name: "tie",
+        woman: false,
+        of: &[("tie", 420)],
+        sheet: [512, 128],
+        way: bind::Way {
+            soft: 0.018,
+            even: 3,
+            free: false,
+            arms: 0.05,
+        },
+        calm: 5,
+        ..PLAIN
+    },
+    Garment {
+        name: "bow",
+        woman: false,
+        of: &[("bow", 420)],
+        sheet: [512, 128],
+        way: bind::Way {
+            soft: 0.018,
+            even: 3,
+            free: false,
+            arms: 0.05,
+        },
+        calm: 5,
+        ..PLAIN
+    },
+    // Everyday, the second rack.
+    Garment {
+        name: "biker",
+        woman: false,
+        of: &[("biker", 1300)],
+        sheet: [512, 384],
+        way: bind::Way {
+            soft: 0.022,
+            even: 3,
+            free: false,
+            arms: 1.0,
+        },
+        hem: Hem::Sleeves,
+        whole: true,
+        ..PLAIN
+    },
+    Garment {
+        name: "turtleneck",
+        of: &[("turtleneck", 860)],
+        way: bind::Way {
+            soft: 0.014,
+            even: 2,
+            free: false,
+            arms: 1.0,
+        },
+        hem: Hem::Sleeves,
+        ..PLAIN
+    },
+    Garment {
+        name: "denim",
+        lining: 9.0,
+        woman: false,
+        of: &[("denim", 1200)],
+        sheet: [512, 384],
+        way: bind::Way {
+            soft: 0.022,
+            even: 3,
+            free: false,
+            arms: 1.0,
+        },
+        hem: Hem::Sleeves,
+        ..PLAIN
+    },
+    Garment {
+        name: "trench",
+        lining: 9.0,
+        woman: false,
+        of: &[("trench", 1600)],
+        sheet: [512, 384],
+        way: bind::Way {
+            soft: 0.026,
+            even: 5,
+            free: true,
+            arms: 1.0,
+        },
+        hem: Hem::Legs,
+        turned: true,
+        lone: true,
+        ..PLAIN
+    },
+    Garment {
+        name: "polo",
+        woman: false,
+        of: &[("polo", 880)],
+        way: bind::Way {
+            soft: 0.020,
+            even: 3,
+            free: false,
+            arms: 1.0,
+        },
+        hem: Hem::Sleeves,
+        ..PLAIN
+    },
+    Garment {
+        name: "blazer",
+        woman: false,
+        of: &[("blazer", 1200)],
+        sheet: [512, 384],
+        way: bind::Way {
+            soft: 0.022,
+            even: 3,
+            free: false,
+            arms: 1.0,
+        },
+        hem: Hem::Sleeves,
+        lone: true,
+        ..PLAIN
+    },
+    Garment {
+        name: "parka",
+        woman: false,
+        of: &[("parka", 1350)],
+        sheet: [512, 384],
+        way: bind::Way {
+            soft: 0.030,
+            even: 5,
+            free: true,
+            arms: 1.0,
+        },
+        hem: Hem::Legs,
+        ..PLAIN
+    },
+    Garment {
+        name: "blouse",
+        of: &[("blouse", 1250)],
+        way: bind::Way {
+            soft: 0.016,
+            even: 3,
+            free: false,
+            arms: 1.0,
+        },
+        hem: Hem::Sleeves,
+        ..PLAIN
+    },
+    Garment {
+        name: "cardigan",
+        lining: 9.0,
+        of: &[("cardigan", 1250)],
+        sheet: [512, 384],
+        way: bind::Way {
+            soft: 0.026,
+            even: 5,
+            free: true,
+            arms: 1.0,
+        },
+        hem: Hem::Legs,
+        turned: true,
+        ..PLAIN
+    },
+    Garment {
+        name: "puffer",
+        woman: false,
+        of: &[("puffer", 1350)],
+        sheet: [512, 256],
+        way: bind::Way {
+            soft: 0.026,
+            even: 3,
+            free: false,
+            arms: 1.0,
+        },
+        hem: Hem::Sleeves,
+        calm: 8,
+        ..PLAIN
+    },
+    // Of other times and places, and for feasts.
+    Garment {
+        name: "kimono",
+        woman: false,
+        of: &[("kimono", 1250)],
+        sheet: [512, 288],
+        way: bind::Way {
+            soft: 0.026,
+            even: 5,
+            free: true,
+            arms: 1.0,
+        },
+        hem: Hem::Legs,
+        whole: true,
+        turned: true,
+        lining: 9.0,
+        wings: 0.28,
+        margin: 2.4,
+        ..PLAIN
+    },
+    Garment {
+        name: "gown",
+        of: &[("gown", 1150)],
+        way: bind::Way {
+            soft: 0.018,
+            even: 5,
+            free: true,
+            arms: 1.0,
+        },
+        hem: Hem::Legs,
+        turned: true,
+        margin: 2.4,
+        ..PLAIN
+    },
+    Garment {
+        name: "poncho",
+        woman: false,
+        of: &[("poncho", 1250)],
+        sheet: [448, 256],
+        way: bind::Way {
+            soft: 0.050,
+            even: 6,
+            free: false,
+            arms: 0.8,
+        },
+        lining: 9.0,
+        margin: 2.4,
+        ..PLAIN
+    },
+    Garment {
+        name: "mail",
+        woman: false,
+        of: &[("mail", 1250)],
+        sheet: [512, 320],
+        way: bind::Way {
+            soft: 0.024,
+            even: 4,
+            free: true,
+            arms: 1.0,
+        },
+        hem: Hem::Legs,
+        margin: 2.4,
+        ..PLAIN
+    },
+    Garment {
+        name: "tailcoat",
+        woman: false,
+        of: &[("tailcoat", 1250)],
+        sheet: [512, 320],
+        way: bind::Way {
+            soft: 0.022,
+            even: 4,
+            free: true,
+            arms: 1.0,
+        },
+        hem: Hem::Legs,
+        lining: 9.0,
+        margin: 2.4,
+        ..PLAIN
+    },
+    Garment {
+        name: "sundress",
+        of: &[("sundress", 1050)],
+        way: bind::Way {
+            soft: 0.018,
+            even: 5,
+            free: true,
+            arms: 1.0,
+        },
+        hem: Hem::Legs,
+        turned: true,
+        margin: 2.4,
+        ..PLAIN
+    },
+    Garment {
+        name: "pirate",
+        woman: false,
+        of: &[("pirate", 1050)],
+        way: bind::Way {
+            soft: 0.026,
+            even: 4,
+            free: false,
+            arms: 1.0,
+        },
+        hem: Hem::Sleeves,
+        margin: 2.4,
+        ..PLAIN
+    },
+    Garment {
+        name: "gi",
+        woman: false,
+        of: &[("gi", 1100)],
+        sheet: [512, 256],
+        way: bind::Way {
+            soft: 0.024,
+            even: 4,
+            free: true,
+            arms: 1.0,
+        },
+        hem: Hem::Legs,
+        whole: true,
+        margin: 2.4,
+        ..PLAIN
+    },
+    Garment {
+        name: "corset",
+        of: &[("corset", 700)],
+        sheet: [384, 256],
+        way: bind::Way {
+            soft: 0.022,
+            even: 3,
+            free: false,
+            arms: 0.2,
+        },
+        margin: 2.4,
+        ..PLAIN
+    },
+    Garment {
+        name: "sari",
+        of: &[("sari", 1250)],
+        sheet: [512, 288],
+        way: bind::Way {
+            soft: 0.022,
+            even: 5,
+            free: true,
+            arms: 1.0,
+        },
+        hem: Hem::Legs,
+        whole: true,
+        turned: true,
+        margin: 2.4,
+        alone: true,
+        ..PLAIN
+    },
 ];
 
 fn main() {
@@ -484,10 +1009,24 @@ fn main() {
     let mut next = |what: &str| args.next().unwrap_or_else(|| panic!("{what} is missing"));
     let sculpts = next("a folder of sculpts");
     let bodies = [Body::of(1.0, 1.70), Body::of(-1.0, 1.80)];
+    // Those who stand on a heel.
+    let raised = |name: &str| {
+        let woman = match name {
+            "heels" => true,
+            "cowboy" => false,
+            _ => return None,
+        };
+        Some(Body::in_shoes(
+            if woman { 1.0 } else { -1.0 },
+            if woman { 1.70 } else { 1.80 },
+            Some(name),
+        ))
+    };
     if what == "sculpt" {
         let only: Vec<String> = args.collect();
         let [woman, man] = [0, 1].map(|k| sculpt::Body::of(&bodies[k].figure, k == 1));
-        return sculpt::all(&sculpts, &only, [&woman, &man]);
+        let raised = |name: &str| Some(sculpt::Body::of(&raised(name)?.figure, name != "heels"));
+        return sculpt::all(&sculpts, &only, [&woman, &man], &raised);
     }
     assert_eq!(what, "sew", "what to do: sculpt or sew");
     let out = next("a file to write");
@@ -497,11 +1036,12 @@ fn main() {
     let half = bodies[0].half;
     file.u32(2);
     file.u32(half);
-    let anchors = bind::anchors(&bodies[0].figure);
+    let anchors = bind::anchors();
     // How far down the arm and the leg every point of the skin lies, and
     // which points hold cloth.
     let mut squeeze = file::Squeeze::new();
     let mut number = file::Number::default();
+    let mut on_hand = Vec::new();
     for limb in 0..2 {
         let mut last = 0;
         for i in 0..half {
@@ -510,6 +1050,9 @@ fn main() {
                 along[limb].map_or(-128, |t| (t * 100.0).round().clamp(-120.0, 120.0) as i32);
             number.put(&mut squeeze, steps - last);
             last = steps;
+            if limb == 0 {
+                on_hand.push(steps);
+            }
         }
     }
     let mut last = 0;
@@ -520,20 +1063,26 @@ fn main() {
     let limbs = squeeze.end();
     file.u32(limbs.len());
     file.0.extend(limbs);
+    let on_hand = bind::on_hand(&on_hand);
     file.u32(TABLE.len());
     let fine: f32 = std::env::var("FINE")
         .ok()
         .and_then(|x| x.parse().ok())
         .unwrap_or(FINE);
     for garment in TABLE {
+        let anchors = if garment.hand { &on_hand } else { &anchors };
         // What was sewn before is taken as it was, unless it is asked for.
         let kept = format!("{sculpts}/{}.sewn", garment.name);
-        let body = &bodies[usize::from(!garment.woman)];
+        // What stands on a heel hangs on a foot that does, in the file as well.
+        let raised = raised(garment.name);
+        let body = raised
+            .as_ref()
+            .unwrap_or(&bodies[usize::from(!garment.woman)]);
         if only.is_empty()
             || only.iter().any(|o| o == garment.name)
             || !std::fs::exists(&kept).unwrap_or(false)
         {
-            make(garment, &sculpts, body, &anchors).save(&kept);
+            make(garment, &sculpts, body, anchors).save(&kept);
         }
         let on: Vec<Vec3> = anchors
             .iter()
@@ -565,8 +1114,17 @@ struct Body {
 
 impl Body {
     fn of(femininity: f64, height: f64) -> Self {
-        let figure = bind::Figure::of(&[("femininity", femininity), ("height", height)]);
-        let others = bind::others(&figure, femininity);
+        Self::in_shoes(femininity, height, None)
+    }
+
+    /// The same, its feet as the shoes of a name hold them.
+    fn in_shoes(femininity: f64, height: f64, shoes: Option<&str>) -> Self {
+        let axes = [("femininity", femininity), ("height", height)];
+        let figure = shoes.map_or_else(
+            || bind::Figure::of(&axes),
+            |shoes| bind::Figure::in_shoes(&axes, shoes),
+        );
+        let others = bind::others(&figure, femininity, shoes);
         // The figure's own file says how many points its left half has.
         let human = include_bytes!("../../../assets/human.bin");
         let half = (2..6)
@@ -647,6 +1205,13 @@ impl Body {
     }
 }
 
+/// Whether a piece on the left has its image on the right.
+fn paired(spans: &[(Vec3, Vec3)], of: usize) -> bool {
+    let middle = |(low, high): (Vec3, Vec3)| (low + high) * 0.5;
+    let image = middle(spans[of]) * Vec3::new(-1.0, 1.0, 1.0);
+    spans.iter().any(|&own| middle(own).distance(image) < 0.004)
+}
+
 fn make(garment: &Garment, sculpts: &str, body: &Body, anchors: &[u16]) -> pack::Sewn {
     let open = |name: &str| {
         let mut mesh = Mesh::open(&format!("{sculpts}/{name}.raw"));
@@ -662,6 +1227,8 @@ fn make(garment: &Garment, sculpts: &str, body: &Body, anchors: &[u16]) -> pack:
     };
     let parts: Vec<Mesh> = garment.of.iter().map(|(name, _)| open(name)).collect();
     let (mut all, mut plain) = (Mesh::default(), Mesh::default());
+    // What both sides have.
+    let mut common = Mesh::default();
     for part in &parts {
         all.join(part);
         // What is not a button: cloth is painted as it is without them, for
@@ -675,7 +1242,12 @@ fn make(garment: &Garment, sculpts: &str, body: &Body, anchors: &[u16]) -> pack:
         }
         plain.join(&part.only(|t| {
             let (low, high) = spans[piece[t]];
-            (high - low).max_element() >= charts::SMALL
+            let alone = garment.lone && low.x > 0.0 && !paired(&spans, piece[t]);
+            (high - low).max_element() >= charts::SMALL && !alone
+        }));
+        common.join(&part.only(|t| {
+            let (low, high) = spans[piece[t]];
+            (high - low).max_element() >= charts::SMALL && !(garment.alone && low.x > -0.004)
         }));
     }
     let skin = &body.figure.skin;
@@ -707,7 +1279,9 @@ fn make(garment: &Garment, sculpts: &str, body: &Body, anchors: &[u16]) -> pack:
             }
             // A piece on the left alone has no twin on the right.
             let image = Vec3::new(-middles[k].x, middles[k].y, middles[k].z);
-            let twin = low < -0.004 && high > 0.03
+            // Only the left hand is sculpted, for both.
+            let twin = garment.hand
+                || low < -0.004 && high > 0.03
                 || (0..count).any(|o| o != k && middles[o].distance(image) < 0.004);
             shells.push((if low < 0.0 { mesh.left() } else { mesh }, twin));
         }
@@ -726,10 +1300,16 @@ fn make(garment: &Garment, sculpts: &str, body: &Body, anchors: &[u16]) -> pack:
             let small = mesh::span(&mesh) < charts::SMALL;
             let target = if small {
                 26
+            } else if garment.lone && !twin {
+                // A pocket or a belt's end is small against a coat as well.
+                ((target as f32 * share) as usize).max(32)
             } else {
                 (target as f32 * share) as usize
             };
-            let blocks: Vec<Tree> = vec![Tree::new(&plain), Tree::new(skin)];
+            let blocks = [
+                Tree::new(if twin { &common } else { &plain }),
+                Tree::new(skin),
+            ];
             let seen = mesh::seen(&mesh, &blocks, 96);
             let looked = if small {
                 vec![1; seen.len()]
@@ -737,7 +1317,10 @@ fn make(garment: &Garment, sculpts: &str, body: &Body, anchors: &[u16]) -> pack:
                 mesh::looked_at(&mesh, &blocks)
             };
             let near = mesh::neighbours(mesh.points.len(), &mesh.triangles);
-            let shown = if small {
+            let shown = if garment.hand {
+                // Between two fingers it is dark until they are spread.
+                vec![true; seen.len()]
+            } else if small {
                 spread(&mesh, &near, &seen, &looked, 0.045, 0.003, &|_| 0.0)
             } else {
                 // The inside of a sleeve is soon too dark to look at.
@@ -906,6 +1489,7 @@ fn make(garment: &Garment, sculpts: &str, body: &Body, anchors: &[u16]) -> pack:
         m
     };
     let (own, other) = (Tree::new(&plain), Tree::new(&mirrored));
+    let both = Tree::new(&common);
     let mut faces = charts::faces(&light, &charts);
     for k in (0..charts.len()).filter(|&k| twice[k]) {
         faces.push(faces[k].clone());
@@ -930,18 +1514,30 @@ fn make(garment: &Garment, sculpts: &str, body: &Body, anchors: &[u16]) -> pack:
             places: places(chart, at, &faces[k]),
             sculpt: if k >= charts.len() {
                 &other
-            } else if charts::is_small(&light, chart) {
+            } else if charts::is_small(&light, chart) || garment.lone && is_lone(chart.triangles[0])
+            {
                 &whole
-            } else {
+            } else if twice[k] || is_lone(chart.triangles[0]) {
                 &own
+            } else {
+                &both
             },
             palette: garment.palette,
         })
         .collect();
-    let texels = bake::paint(&jobs, garment.sheet);
+    let texels = bake::paint(&jobs, garment.sheet, garment.margin);
 
     // The hold.
-    let holds = bind::hold(&light, &body.figure, &body.others, &garment.way, anchors);
+    let about = if garment.hand { 0.007 } else { 0.022 };
+    let holds = bind::hold(
+        &light,
+        &body.figure,
+        &body.others,
+        &garment.way,
+        garment.wings,
+        anchors,
+        about,
+    );
     let mut worst = 0.0f32;
     for moved in &body.others {
         for (h, p) in holds.iter().zip(&light.points) {
@@ -1054,7 +1650,11 @@ fn make(garment: &Garment, sculpts: &str, body: &Body, anchors: &[u16]) -> pack:
         name: garment.name.to_owned(),
         marks: [
             hem,
-            u8::from(garment.foot),
+            if garment.hand {
+                2
+            } else {
+                u8::from(garment.foot)
+            },
             u8::from(garment.way.free),
             u8::from(garment.turned),
         ],

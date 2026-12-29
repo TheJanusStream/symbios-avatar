@@ -15,7 +15,7 @@ use self::kind::Goes;
 use super::shape::Shaped;
 use super::template::{MIRROR, Template};
 use super::wardrobe::{Garment, HELD, Hem, Wardrobe};
-use crate::dress::{NONE, OVERS, OutfitParams, SHOES, TOPS, TROUSERS};
+use crate::dress::{HANDS, NECKS, NONE, OVERS, OutfitParams, SHOES, TOPS, TROUSERS};
 use crate::mesh::{PolyMesh, VertexSkin};
 use crate::rig::Rig;
 use crate::rig::skin::{Influence, MAX_INFLUENCES};
@@ -52,29 +52,40 @@ impl Worn {
 struct Layer<'a> {
     garment: &'a Garment,
     slot: Slot,
+    /// Whether it is taken in toward the skin.
+    tight: bool,
     half: cut::Half,
     /// The points of the skin it hides, of the left half.
     hides: Vec<bool>,
 }
 
-/// The four places a garment is worn in, in the order they are painted.
+/// The six places a garment is worn in, in the order they are painted.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Slot {
     Top,
     Over,
     Trousers,
     Shoes,
+    Hands,
+    Neck,
 }
 
-/// The garments an outfit asks for, and how far each runs.
-fn picked(outfit: &OutfitParams) -> Vec<(Slot, &'static Garment, Option<f32>)> {
+/// Where down the leg what is worn over a ball gown ends.
+const SEAT: f32 = 0.12;
+
+/// The garments an outfit asks for, how far each runs and how it sits.
+fn picked(outfit: &OutfitParams) -> Vec<(Slot, &'static Garment, Option<f32>, f32)> {
     let wardrobe = Wardrobe::get();
     let alone = kind::of(outfit.top.worn(&TOPS)).goes == Goes::Alone;
+    let closed = closed(outfit);
+    let wide = outfit.top.worn(&TOPS) == "gown" && !closed;
     [
         (Slot::Top, &outfit.top, &TOPS[..]),
         (Slot::Over, &outfit.over, &OVERS[..]),
         (Slot::Trousers, &outfit.trousers, &TROUSERS[..]),
         (Slot::Shoes, &outfit.shoes, &SHOES[..]),
+        (Slot::Hands, &outfit.hands, &HANDS[..]),
+        (Slot::Neck, &outfit.neck, &NECKS[..]),
     ]
     .into_iter()
     .filter_map(|(slot, worn, styles)| {
@@ -83,10 +94,30 @@ fn picked(outfit: &OutfitParams) -> Vec<(Slot, &'static Garment, Option<f32>)> {
         if style == NONE || (alone && slot == Slot::Trousers) {
             return None;
         }
+        let (top, over) = (outfit.top.worn(&TOPS), outfit.over.worn(&OVERS));
+        if slot == Slot::Neck && !kind::suits(style, top, over) {
+            return None;
+        }
+        // Nor a skirt inside what is wrapped close round both legs.
+        if closed && slot == Slot::Trousers && kind::of(style).goes == Goes::Skirt {
+            return None;
+        }
         let garment = wardrobe.garment(style)?;
-        Some((slot, garment, end(garment, worn.length)))
+        let end = end(garment, worn.length);
+        // No coat hangs down over a ball gown: it ends where that spreads.
+        if wide && slot == Slot::Over && garment.free && garment.hem == Hem::Legs {
+            let end = Some(end.unwrap_or(1.0).min(SEAT));
+            return Some((slot, garment, end, worn.fit));
+        }
+        Some((slot, garment, end, worn.fit))
     })
     .collect()
+}
+
+/// Whether what is worn over the top is closed all round the legs: a kimono.
+fn closed(outfit: &OutfitParams) -> bool {
+    let over = outfit.over.worn(&OVERS);
+    over != NONE && kind::of(over).goes == Goes::Alone
 }
 
 /// Where along the limb a length ends a garment, if it is shorter than it was
@@ -114,7 +145,10 @@ fn end(garment: &Garment, length: f32) -> Option<f32> {
 /// Whether an outfit's top is cut so low or so bare that the painted vest
 /// under it would show.
 pub(crate) fn bares_neck(outfit: &OutfitParams) -> bool {
-    matches!(outfit.top.worn(&TOPS), "tank" | "dress" | "tunic" | "top")
+    matches!(
+        outfit.top.worn(&TOPS),
+        "tank" | "dress" | "tunic" | "top" | "polo" | "gown" | "sundress" | "pirate"
+    )
 }
 
 /// The least height, in metres, somebody is dressed at. What keeps two layers
@@ -143,13 +177,68 @@ fn at_size(shaped: &Shaped) -> (Cow<'_, Shaped>, f32) {
     (Cow::Owned(large), up)
 }
 
+/// Stands the feet as the shoes of an outfit hold them: turned down at the
+/// ankles, the toes level again, and the whole body as much higher as its
+/// ankles then are over the balls of its feet. This is the body everything
+/// else is built on, so a walk rolls over such a foot as over any other.
+pub(crate) fn stand(outfit: &OutfitParams, shaped: &mut Shaped) {
+    use crate::det::DetMath;
+    /// The left and the right foot: the ankle, what turns with it, and the ball
+    /// of the foot with what stays level.
+    const FEET: [(usize, [usize; 3], [usize; 2]); 2] =
+        [(9, [9, 14, 20], [21, 31]), (8, [8, 13, 18], [19, 30])];
+    let steep = kind::steep(outfit.shoes.worn(&SHOES));
+    if steep == 0.0 {
+        return;
+    }
+    let template = Template::get();
+    let (sin, cos) = (steep.det_sin(), steep.det_cos());
+    let mut moved: Vec<(usize, Vec3)> = Vec::new();
+    let mut rise = 0.0f32;
+    for (ankle, turns, level) in FEET {
+        let middle = shaped.joints[ankle];
+        let ball = shaped.joints[level[0]];
+        let fore = (ball - middle).with_y(0.0).normalize_or(Vec3::Z);
+        // Toes down, about the ankle.
+        let turned = |at: Vec3| {
+            let off = at - middle;
+            let (along, up) = (off.dot(fore), off.y);
+            let aside = off - fore * along - Vec3::Y * up;
+            middle + aside + fore * (along * cos + up * sin) + Vec3::Y * (up * cos - along * sin)
+        };
+        let drop = turned(ball) - ball;
+        rise = rise.max(-drop.y);
+        for (at, (point, skin)) in shaped.points.iter().zip(&template.skin).enumerate() {
+            let held = |by: &[usize]| -> f32 {
+                let own = skin
+                    .iter()
+                    .filter(|own| by.contains(&usize::from(own.joint)));
+                own.map(|own| own.weight).sum()
+            };
+            let by = (turned(*point) - *point) * held(&turns) + drop * held(&level);
+            if by != Vec3::ZERO {
+                moved.push((at, by));
+            }
+        }
+        for joint in turns {
+            shaped.joints[joint] = turned(shaped.joints[joint]);
+        }
+        for joint in level {
+            shaped.joints[joint] += drop;
+        }
+    }
+    shaped.pull(template, &moved);
+    let up = shaped.points.iter_mut().chain(&mut shaped.joints);
+    up.for_each(|at| at.y += rise);
+}
+
 /// How far the shoes of an outfit raise the person in them, in metres.
 pub(crate) fn lift(outfit: &OutfitParams, shaped: &Shaped) -> f32 {
     let (shaped, up) = at_size(shaped);
     let lift = picked(outfit)
         .into_iter()
         .filter(|(slot, ..)| *slot == Slot::Shoes)
-        .map(|(_, garment, _)| {
+        .map(|(_, garment, ..)| {
             let points = cut::hang(garment, &shaped);
             -points.iter().fold(0.0f32, |low, p| low.min(p.y))
         })
@@ -161,6 +250,18 @@ pub(crate) fn lift(outfit: &OutfitParams, shaped: &Shaped) -> f32 {
 /// a skirt, which folds under it with every step, in metres.
 const OFF: f32 = 0.0025;
 const FOLDED: f32 = 0.038;
+
+/// The least cloth stands off the skin that is pressed under another, and the
+/// least of a coat that is pressed under a scarf.
+const LEAST: f32 = 0.0015;
+const OVER_TOP: f32 = 0.010;
+
+/// How far under the skin cloth still belongs over it, in metres. A glove lies
+/// so close all round that further down there is only its own thick edge, which
+/// is not to be lifted.
+fn reach(slot: Slot) -> f32 {
+    if slot == Slot::Hands { 0.003 } else { 0.014 }
+}
 
 /// Dresses a person. `None` when the outfit is empty.
 pub(crate) fn dress(outfit: &OutfitParams, shaped: &Shaped, atlas: u32) -> Option<Worn> {
@@ -180,19 +281,20 @@ fn dressed(outfit: &OutfitParams, shaped: &Shaped, atlas: u32) -> Option<Worn> {
     let wardrobe = Wardrobe::get();
     let mut layers: Vec<Layer> = picked(outfit)
         .into_iter()
-        .map(|(slot, garment, end)| Layer {
+        .map(|(slot, garment, end, fit)| Layer {
             garment,
             slot,
-            half: cut::Half::of(garment, shaped, template, end),
+            tight: fit < 0.0,
+            half: cut::Half::of(garment, shaped, template, end, fit),
             hides: hides(garment, wardrobe, end),
         })
         .collect();
     if layers.is_empty() {
         return None;
     }
-    cuffs(&mut layers, wardrobe);
+    cuffs(&mut layers, wardrobe, shaped.joints[free::SHOULDER].y);
     waistband(&mut layers);
-    hems(&mut layers);
+    hems(&mut layers, shaped);
     // Behind, under a coat, nobody sees the hem of a shirt, and a seat that
     // sits would push it through.
     let ring = |layer: &Layer| layer.garment.free && layer.garment.name != "cloak";
@@ -207,6 +309,14 @@ fn dressed(outfit: &OutfitParams, shaped: &Shaped, atlas: u32) -> Option<Worn> {
             }
         }
     }
+    if closed(outfit) {
+        let hip = shaped.joints[free::LEGS[0][0]].y;
+        for layer in layers.iter_mut().filter(|on| on.slot == Slot::Top) {
+            for point in &mut layer.half.points {
+                point.lost |= point.at.y < hip;
+            }
+        }
+    }
     let mut hidden = vec![false; template.half];
     for layer in &layers {
         for (all, own) in hidden.iter_mut().zip(&layer.hides) {
@@ -215,7 +325,7 @@ fn dressed(outfit: &OutfitParams, shaped: &Shaped, atlas: u32) -> Option<Worn> {
     }
     let shown = shown(template, shaped, &hidden);
     for layer in &mut layers {
-        layer.half.clear(&shown, 0.014, OFF);
+        layer.half.clear(&shown, reach(layer.slot), OFF);
     }
     let images: Vec<bool> = template
         .image_of
@@ -224,8 +334,21 @@ fn dressed(outfit: &OutfitParams, shaped: &Shaped, atlas: u32) -> Option<Worn> {
         .collect();
     hidden.extend(images);
 
-    // What an outer layer hides of the ones below it.
-    for below in 0..layers.len() {
+    // What an outer layer hides of the ones below it. A coat or a bib that
+    // itself has something over it, a scarf or the cuff of a gauntlet, comes
+    // before the rest, which are then laid under it as it lies in the end.
+    let outer =
+        |layer: &Layer| layer.slot == Slot::Over || kind::of(layer.garment.name).goes == Goes::Bib;
+    let is_under = |below: usize| (0..layers.len()).any(|at| covers(&layers[at], &layers[below]));
+    let mut order: Vec<usize> = (0..layers.len()).collect();
+    order.sort_by_key(|&below| {
+        match (outer(&layers[below]) && is_under(below), layers[below].slot) {
+            (true, Slot::Over) => 0,
+            (true, _) => 1,
+            _ => 2,
+        }
+    });
+    for below in order {
         let over: Vec<usize> = (0..layers.len())
             .filter(|&at| at != below && covers(&layers[at], &layers[below]))
             .collect();
@@ -239,9 +362,12 @@ fn dressed(outfit: &OutfitParams, shaped: &Shaped, atlas: u32) -> Option<Worn> {
             .map(|point| {
                 point.lost
                     || over.iter().any(|&at| {
-                        point.hold.iter().all(|&(to, share)| {
-                            share < 0.04 || layers[at].hides[template.left(usize::from(to))]
-                        })
+                        // The collar of a coat may stand up beside a scarf.
+                        let beside = layers[at].slot == Slot::Neck && outer(&layers[below]);
+                        !beside
+                            && point.hold.iter().all(|&(to, share)| {
+                                share < 0.04 || layers[at].hides[template.left(usize::from(to))]
+                            })
                     })
             })
             .collect();
@@ -255,10 +381,16 @@ fn dressed(outfit: &OutfitParams, shaped: &Shaped, atlas: u32) -> Option<Worn> {
             for &at in &over {
                 // A cloak hangs from the shoulders.
                 let moves = moves && layers[at].garment.name != "cloak";
-                half.press(&layers[at].half, &gone, moves);
+                // Under a scarf a coat still lies on what is worn under it.
+                let least = if layers[at].slot == Slot::Neck && outer(&layers[below]) {
+                    OVER_TOP
+                } else {
+                    LEAST
+                };
+                half.press(&layers[at].half, &gone, moves, least);
             }
             // Pressed flat, a neckline would sink into the skin beside it.
-            half.clear(&shown, 0.014, OFF);
+            half.clear(&shown, reach(layers[below].slot), OFF);
         }
         let walls: Vec<&cut::Half> = over.iter().map(|&at| &layers[at].half).collect();
         half.drop_hidden(&gone, &walls);
@@ -268,7 +400,8 @@ fn dressed(outfit: &OutfitParams, shaped: &Shaped, atlas: u32) -> Option<Worn> {
         // Over a shirt it only has to miss the few points that would show.
         let tucked = kind::of(layers[below].garment.name).goes == Goes::Tucked;
         let shirt = layers[below].slot == Slot::Top && !swings;
-        if swings || tucked || shirt {
+        let tight = over.iter().any(|&at| layers[at].tight);
+        if swings || tucked || shirt || tight {
             let inner = layers[below].half.outside();
             for at in over {
                 let (deep, off) = if swings && layers[at].garment.free {
@@ -277,9 +410,21 @@ fn dressed(outfit: &OutfitParams, shaped: &Shaped, atlas: u32) -> Option<Worn> {
                     (0.050, OFF)
                 } else if shirt && layers[at].slot == Slot::Over {
                     (0.012, OFF)
+                } else if layers[at].tight {
+                    // Taken in, it lies on what it was sewn to hang over.
+                    (0.030, OFF)
                 } else {
                     continue;
                 };
+                // Only what swings folds; the sleeves of these stay close.
+                if swings && matches!(layers[at].garment.name, "mail" | "tailcoat" | "gi") {
+                    let bend = shaped.joints[free::LEGS[0][0]].y + 0.08;
+                    let (low, high): (Vec<_>, Vec<_>) =
+                        inner.iter().copied().partition(|(place, _)| place.y < bend);
+                    layers[at].half.clear(&high, 0.012, OFF);
+                    layers[at].half.clear(&low, deep, off);
+                    continue;
+                }
                 layers[at].half.clear(&inner, deep, off);
             }
         }
@@ -294,14 +439,15 @@ fn dressed(outfit: &OutfitParams, shaped: &Shaped, atlas: u32) -> Option<Worn> {
         }
     }
 
-    // Cloth that is longer than the leg lies on the floor, not in it.
-    let floor = layers
-        .iter()
-        .filter(|layer| layer.slot == Slot::Shoes)
-        .flat_map(|layer| &layer.half.points)
-        .fold(0.0f32, |low, point| low.min(point.at.y));
-    for layer in layers.iter_mut().filter(|layer| layer.slot != Slot::Shoes) {
-        layer.half.rest_on(floor);
+    // Cloth that is longer than the leg lies on the floor, not in it, and a
+    // sole that a broad foot has pushed down is flat on it.
+    for layer in &mut layers {
+        let above = if layer.slot == Slot::Shoes {
+            0.0
+        } else {
+            0.010
+        };
+        layer.half.stay_above(above);
     }
 
     let slots: Vec<paint::Paint> = layers
@@ -312,15 +458,18 @@ fn dressed(outfit: &OutfitParams, shaped: &Shaped, atlas: u32) -> Option<Worn> {
                 Slot::Over => &outfit.over,
                 Slot::Trousers => &outfit.trousers,
                 Slot::Shoes => &outfit.shoes,
+                Slot::Hands => &outfit.hands,
+                Slot::Neck => &outfit.neck,
             };
             paint::Paint::of(layer.garment, layer.slot, worn)
         })
         .collect();
+    let high = paint::height(&slots);
     let mut mesh = PolyMesh::default();
     let mut over = over::Over::of(shaped, template);
     let mut linings = Vec::new();
     for (layer, paint) in layers.iter().zip(&slots) {
-        let part = layer.half.whole(&|at| paint.place(at));
+        let part = layer.half.whole(&|at| paint.place(at, high));
         over.lay(&part, layer.garment.free, layer.garment.name == "cloak");
         mesh.append(&part);
         if ring(layer)
@@ -385,14 +534,40 @@ fn shown(template: &Template, shaped: &Shaped, hidden: &[bool]) -> Vec<(Vec3, Ve
 fn covers(outer: &Layer, inner: &Layer) -> bool {
     let [over, under] = [outer, inner].map(|layer| kind::of(layer.garment.name).goes);
     match (outer.slot, inner.slot) {
+        // A gauntlet's cuff goes over the sleeve, a glove into it.
+        (Slot::Hands, Slot::Over | Slot::Top) => over == Goes::Boot,
+        (Slot::Over | Slot::Top, Slot::Hands) => under != Goes::Boot,
+        // A scarf goes over every collar but into a hood, a tie under what is
+        // worn open.
+        (Slot::Neck, Slot::Top) => true,
+        (Slot::Neck, Slot::Over) => over == Goes::Boot && inner.garment.name != "hoodie",
+        (Slot::Over, Slot::Neck) => under != Goes::Boot || outer.garment.name == "hoodie",
         (Slot::Over, _) => true,
+        // The straps of dungarees run under a scarf, and over a tie.
+        (Slot::Neck, Slot::Trousers) => over == Goes::Boot && under == Goes::Bib,
+        (Slot::Trousers, Slot::Neck) => over == Goes::Bib && under == Goes::Collar,
         // A tucked top goes into the waistband, a loose one over it.
-        (Slot::Top, Slot::Trousers) => over != Goes::Tucked,
-        (Slot::Trousers, Slot::Top) => under == Goes::Tucked,
+        // Dungarees go over it either way, but for a tunic.
+        (Slot::Top, Slot::Trousers) => {
+            over != Goes::Tucked && (under != Goes::Bib || outer.garment.free)
+        }
+        (Slot::Trousers, Slot::Top) => {
+            under == Goes::Tucked || (over == Goes::Bib && !inner.garment.free)
+        }
         // Slim legs go into boots; every other leg falls over the shoe.
-        (Slot::Shoes, Slot::Trousers) => over == Goes::Boot && under == Goes::Slim,
-        (Slot::Trousers, Slot::Shoes) => !(over == Goes::Slim && under == Goes::Boot),
+        (Slot::Shoes, Slot::Trousers) => goes_into(inner, outer),
+        (Slot::Trousers, Slot::Shoes) => !goes_into(outer, inner),
         (Slot::Top, Slot::Shoes) => true,
+        _ => false,
+    }
+}
+
+/// Whether the legs of a pair of trousers go into a pair of shoes.
+fn goes_into(legs: &Layer, shoes: &Layer) -> bool {
+    let [legs_go, shoes_go] = [legs, shoes].map(|layer| kind::of(layer.garment.name).goes);
+    match shoes_go {
+        Goes::Boot => legs_go == Goes::Slim,
+        Goes::Greave => !legs.garment.free && legs.garment.name != "wide",
         _ => false,
     }
 }
@@ -401,13 +576,19 @@ fn covers(outer: &Layer, inner: &Layer) -> bool {
 /// and a sleeve the longer sleeve worn over it: a hand's breadth
 /// up from that one's cuff nobody sees it, and at the cuff itself the two
 /// would come through each other and through the hand.
-fn cuffs(layers: &mut [Layer], wardrobe: &Wardrobe) {
+fn cuffs(layers: &mut [Layer], wardrobe: &Wardrobe, shoulder: f32) {
     /// How far inside, as a share of the arm.
     const INSIDE: f32 = 0.15;
     /// How far a hem may hang below another and still be hidden, and how far
     /// up inside it the hidden cloth ends, in metres.
     const PEEP: f32 = 0.11;
     const INSIDE_HEM: f32 = 0.09;
+    /// How steeply a poncho's edge runs up to the sides, how far above it a shirt
+    /// ends, its fringe and a little more, and how far below the shoulders it begins,
+    /// in metres.
+    const RISE: f32 = 0.86;
+    const FRINGE: f32 = 0.10;
+    const NECK: f32 = 0.05;
     let down = |point: &cut::Point| -> Option<f32> {
         let template = Template::get();
         let (sum, share) = point
@@ -432,10 +613,20 @@ fn cuffs(layers: &mut [Layer], wardrobe: &Wardrobe) {
     let top_low = lowest(top);
     // Under what is closed in front a top that ends at the same hem would
     // only show as a thread below it.
-    if matches!(over_name, "suit" | "hoodie") && top_low > low - PEEP {
+    if matches!(over_name, "suit" | "hoodie" | "biker" | "parka" | "puffer") && top_low > low - PEEP
+    {
         for point in &mut top.half.points {
             point.lost = point.at.y < low + INSIDE_HEM;
         }
+    }
+    // A poncho folds in between the arms and the body, and a shirt would stand out
+    // of that fold: there is none of it between the neck and the fringe.
+    if over_name == "poncho" {
+        for point in &mut top.half.points {
+            let edge = low + RISE * point.at.x.abs() + FRINGE;
+            point.lost |= point.at.y > edge && point.at.y < shoulder - NECK;
+        }
+        return;
     }
     // A sleeve that is longer by more is meant to be seen.
     if end < 0.3 || longest(top) > end + 0.12 {
@@ -455,15 +646,16 @@ fn cuffs(layers: &mut [Layer], wardrobe: &Wardrobe) {
 fn waistband(layers: &mut [Layer]) {
     /// How far below the band's upper edge, in metres.
     const TUCKED: f32 = 0.05;
-    let band = layers
-        .iter()
-        .find(|layer| layer.slot == Slot::Trousers)
-        .map(|layer| {
-            layer
-                .half
-                .drawn()
-                .fold(f32::MIN, |high, p| high.max(p.at.y))
-        });
+    // The highest of a pair of dungarees is a strap, not the waist.
+    let waisted = |layer: &&Layer| {
+        layer.slot == Slot::Trousers && kind::of(layer.garment.name).goes != Goes::Bib
+    };
+    let band = layers.iter().find(waisted).map(|layer| {
+        layer
+            .half
+            .drawn()
+            .fold(f32::MIN, |high, p| high.max(p.at.y))
+    });
     let top = layers
         .iter_mut()
         .find(|layer| layer.slot == Slot::Top && kind::of(layer.garment.name).goes == Goes::Tucked);
@@ -476,7 +668,7 @@ fn waistband(layers: &mut [Layer]) {
 
 /// Takes a skirt up a little that would end a finger's breadth below the coat
 /// over it: a strip that narrow looks torn, not worn.
-fn hems(layers: &mut [Layer]) {
+fn hems(layers: &mut [Layer], shaped: &Shaped) {
     /// How far below the coat's hem a skirt is meant to be seen, in metres.
     const SEEN: f32 = 0.09;
     /// How far above that hem it ends otherwise.
@@ -503,6 +695,10 @@ fn hems(layers: &mut [Layer]) {
         if point.at.y < from {
             point.at.y = to + (point.at.y - low) * (from - to) / OVER;
         }
+    }
+    // The legs it no longer reaches are seen again.
+    for (hides, at) in skirt.hides.iter_mut().zip(&shaped.points) {
+        *hides &= at.y > to + ABOVE;
     }
 }
 

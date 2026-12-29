@@ -4,10 +4,17 @@
 mod body;
 mod cloth;
 mod costume;
+mod everyday;
+mod everyday_coats;
+mod far;
+mod feet;
+mod festive;
 mod form;
 mod legs;
+mod lower;
 mod overs;
 mod shoes;
+mod small;
 mod tops;
 
 pub use body::Body;
@@ -41,17 +48,61 @@ const SCULPTS: &[Sculpt] = &[
     ("tallboots", false, shoes::tall_boots),
     ("sandals", true, shoes::sandals),
     ("techboots", false, shoes::tech_boots),
+    // More for the legs, the feet, the hands and the neck.
+    ("wide", true, lower::wide),
+    ("dungarees", false, lower::dungarees),
+    ("pleated", true, lower::pleated),
+    ("kilt", false, lower::kilt),
+    ("loafers", false, feet::loafers),
+    ("heels", true, feet::heels),
+    ("cowboy", false, feet::cowboy),
+    ("greaves", false, feet::greaves),
+    ("gloves", false, small::gloves),
+    ("mittens", false, small::mittens),
+    ("gauntlets", false, small::gauntlets),
+    ("scarf", false, small::scarf),
+    ("tie", false, small::tie),
+    ("bow", false, small::bow),
+    // Everyday, the second rack.
+    ("biker", false, everyday::biker),
+    ("turtleneck", true, everyday::turtleneck),
+    ("denim", false, everyday::denim),
+    ("trench", false, everyday_coats::trench),
+    ("polo", false, everyday::polo),
+    ("blazer", false, everyday::blazer),
+    ("parka", false, everyday_coats::parka),
+    ("blouse", true, everyday::blouse),
+    ("cardigan", true, everyday_coats::cardigan),
+    ("puffer", false, everyday_coats::puffer),
+    // Of other times and places, and for feasts.
+    ("kimono", false, far::kimono),
+    ("gown", true, festive::gown),
+    ("poncho", false, far::poncho),
+    ("mail", false, far::mail),
+    ("tailcoat", false, festive::tailcoat),
+    ("sundress", true, festive::sundress),
+    ("pirate", false, festive::pirate),
+    ("gi", false, far::gi),
+    ("corset", true, festive::corset),
+    ("sari", true, far::sari),
 ];
 
 /// Sculpts what is asked for, or everything, into a folder.
-pub fn all(folder: &str, only: &[String], bodies: [&Body; 2]) {
+/// `raised` is the body in the shoes of a name, if those have a heel.
+pub fn all(
+    folder: &str,
+    only: &[String],
+    bodies: [&Body; 2],
+    raised: &dyn Fn(&str) -> Option<Body>,
+) {
     for (name, woman, make) in SCULPTS {
         if !only.is_empty() && !only.iter().any(|o| o == name) {
             continue;
         }
         let since = std::time::Instant::now();
         let mut mesh = Mesh::default();
-        for form in make(bodies[usize::from(!woman)]) {
+        let raised = raised(name);
+        for form in make(raised.as_ref().unwrap_or(bodies[usize::from(!woman)])) {
             mesh.join(&form.mesh());
         }
         mesh.save(&format!("{folder}/{name}.raw"));

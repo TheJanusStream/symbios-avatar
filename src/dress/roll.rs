@@ -13,7 +13,10 @@
 //! **Everyday clothes, as a rule.** Tunics, robes, cloaks, armour and the
 //! suits of another century are drawn as whole looks ([`Look`]), a few times
 //! in a hundred on ordinary people and mostly on those who have something
-//! about them already: horns, wings, a mark that glows.
+//! about them already: horns, wings, a mark that glows. So is what somebody
+//! puts on for a feast or brings from elsewhere, a gown, a kimono, a kilt:
+//! each with what belongs to it, for alone among everyday things it reads as
+//! a mistake.
 //!
 //! **Culture, not anatomy**, with one gentle lean: how often a skirt or a
 //! dress is drawn reads the frame axis, as the haircut does since #486. The
@@ -27,7 +30,7 @@ use rand::Rng as _;
 use serde_json::Value;
 
 use super::dye;
-use super::params::{GarmentParams, NONE, OutfitParams};
+use super::params::{FIT_RANGE, GarmentParams, NONE, OutfitParams};
 use super::surface::{GarmentTexture, SurfaceConfig};
 use crate::extras::Extra;
 use crate::plan::Rolls;
@@ -191,6 +194,22 @@ const DENIMS: [([f32; 3], f32); 5] = [
     ([0.36, 0.36, 0.37], 10.0), // grey
 ];
 
+/// The leather of a biker's jacket.
+const HIDES: [([f32; 3], f32); 4] = [
+    ([0.10, 0.10, 0.11], 62.0), // black
+    ([0.24, 0.15, 0.11], 20.0), // dark brown
+    ([0.33, 0.10, 0.11], 12.0), // oxblood
+    ([0.80, 0.75, 0.66], 6.0),  // cream
+];
+
+/// What a trench coat is cut from.
+const GABARDINES: [([f32; 3], f32); 4] = [
+    ([0.74, 0.63, 0.45], 52.0), // sand
+    (NAVY, 20.0),
+    (BLACK, 16.0),
+    ([0.36, 0.37, 0.27], 12.0), // olive
+];
+
 /// Boots and belts: leathers.
 const LEATHERS: [([f32; 3], f32); 5] = [
     ([0.44, 0.27, 0.17], 30.0), // tan
@@ -240,6 +259,23 @@ const SHIRTS: &Cuts = &[
     ((0.36, 0.44), 14.0),
 ];
 const COATS: &Cuts = &[((1.0, 1.0), 65.0), ((0.55, 0.80), 35.0)];
+const TRENCHES: &Cuts = &[((1.0, 1.0), 55.0), ((0.75, 0.95), 45.0)];
+const PARKAS: &Cuts = &[((1.0, 1.0), 70.0), ((0.70, 0.95), 30.0)];
+/// A sleeve or none: a vest.
+const VESTS: &Cuts = &[((1.0, 1.0), 90.0), ((0.18, 0.18), 10.0)];
+const PADDED: &Cuts = &[((1.0, 1.0), 86.0), ((0.0, 0.0), 14.0)];
+const POLOS: &Cuts = &[((0.24, 0.40), 88.0), ((1.0, 1.0), 12.0)];
+const SUNDRESSES: &Cuts = &[((0.80, 1.0), 1.0)];
+const GOWNS: &Cuts = &[((1.0, 1.0), 70.0), ((0.85, 0.95), 30.0)];
+const KIMONOS: &Cuts = &[((1.0, 1.0), 72.0), ((0.30, 0.75), 28.0)];
+const TAILS: &Cuts = &[((1.0, 1.0), 60.0), ((0.80, 0.95), 40.0)];
+const JUDOKA: &Cuts = &[((1.0, 1.0), 50.0), ((0.60, 0.90), 50.0)];
+const MAIL: &Cuts = &[((1.0, 1.0), 60.0), ((0.50, 0.85), 40.0)];
+/// Above the knee, all of them: a pleated skirt and a kilt.
+const PLEATS: &Cuts = &[((0.45, 0.70), 60.0), ((0.80, 1.0), 40.0)];
+const KILTS: &Cuts = &[((1.0, 1.0), 1.0)];
+/// No sleeve at all, as under a sari.
+const BARE: &Cuts = &[((0.0, 0.0), 1.0)];
 const WHOLE: &Cuts = &[((1.0, 1.0), 1.0)];
 
 /// How often a rolled garment is a visible weave rather than plain cloth.
@@ -273,6 +309,8 @@ enum Loud {
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Look {
     Everyday,
+    /// Dressed for a feast, or as people dress elsewhere.
+    Feast,
     /// A tunic, armour, a cloak: somebody on the way somewhere.
     Wanderer,
     /// A robe to the ankle.
@@ -284,6 +322,9 @@ enum Look {
 /// How often a look that is not everyday is drawn: on anybody, and on
 /// somebody who has extras.
 const FABULOUS: [f64; 2] = [0.045, 0.62];
+
+/// How often one that is everyday is a feast's instead.
+const FEAST: f64 = 0.10;
 
 /// Draws a fresh outfit. `frame` is the record's femininity, -1 to 1;
 /// `extras` are this person's horns, wings and the like: people who have some
@@ -305,20 +346,31 @@ pub(crate) fn reroll_outfit(
         [rolls.pick("outfit.fabulous", &[44.0, 26.0, 30.0])];
     let look = if rolls.chance("outfit.look", FABULOUS[usize::from(!extras.is_empty())]) {
         fabulous
+    } else if rolls.chance("outfit.feast", FEAST) {
+        Look::Feast
     } else {
         Look::Everyday
     };
     let [top, over, trousers, shoes] = pieces(rolls, look, frame);
     let over = match over {
-        "cloak" | "hoodie" if extras.iter().any(Extra::on_the_back) => NONE,
+        "cloak" | "hoodie" | "parka" if extras.iter().any(Extra::on_the_back) => NONE,
         _ => over,
     };
+    let [hands, neck] = small(rolls, look, top, over);
+    let tied = matches!(neck, "tie" | "bow");
     let colours = match look {
-        Look::Everyday => &EVERYDAY[rolls.pick("outfit.palette", &[1.0; EVERYDAY.len()])],
+        Look::Everyday | Look::Feast => {
+            &EVERYDAY[rolls.pick("outfit.palette", &[1.0; EVERYDAY.len()])]
+        }
         Look::Wanderer | Look::Mage => &FABLED[rolls.pick("outfit.fabled", &[1.0; FABLED.len()])],
         Look::Traveller => &DISTANT[rolls.pick("outfit.distant", &[1.0; DISTANT.len()])],
     };
     let loud = match look {
+        _ if over == "puffer" || over == "mail" => Loud::Over,
+        // What has a dye of its own leaves the loud one to another.
+        Look::Everyday if matches!(over, "denim" | "biker" | "trench") => {
+            [Loud::Top, Loud::Trousers, Loud::None][rolls.pick("outfit.loud", &[62.0, 6.0, 32.0])]
+        }
         Look::Everyday if over == NONE => {
             [Loud::Top, Loud::Trousers, Loud::None][rolls.pick("outfit.loud", &[66.0, 12.0, 22.0])]
         }
@@ -344,7 +396,7 @@ pub(crate) fn reroll_outfit(
         weighted(rolls, "outfit.trousers.colour", &DENIMS),
     );
     let trousers_colour = {
-        let own = if trousers == "jeans" {
+        let own = if matches!(trousers, "jeans" | "dungarees") {
             denim
         } else if loud == Loud::Trousers {
             main
@@ -354,25 +406,34 @@ pub(crate) fn reroll_outfit(
         settle(own, |colour| clear_of(colour, tone))
     };
     let top_colour = {
-        let own = if loud == Loud::Top {
+        let own = if tied {
+            // A tie is worn on a shirt, and that is a light one.
+            quiet("outfit.top", [1.0, 0.0, 0.0])
+        } else if loud == Loud::Top {
             main
         } else {
             quiet("outfit.top", [58.0, 18.0, 24.0])
         };
         settle(own, |colour| {
             clear_of(colour, tone)
-                && (top == "dress"
+                && (matches!(top, "dress" | "sundress" | "gown")
                     || (lightness(colour) - lightness(trousers_colour)).abs() >= PAIR_CONTRAST)
         })
     };
     let plate = weighted(rolls, "outfit.over.plate", &PLATES);
     let over_colour = {
-        let own = if over == "breastplate" {
-            plate
-        } else if loud == Loud::Over {
-            main
-        } else {
-            quiet("outfit.over", [16.0, 40.0, 44.0])
+        let own = match over {
+            "breastplate" | "mail" => plate,
+            "denim" => shaded(
+                rolls,
+                "outfit.over.denim",
+                weighted(rolls, "outfit.over.denim.colour", &DENIMS),
+            ),
+            "biker" => weighted(rolls, "outfit.over.hide", &HIDES),
+            "trench" => weighted(rolls, "outfit.over.gabardine", &GABARDINES),
+            "gi" => quiet("outfit.over", [80.0, 0.0, 20.0]),
+            _ if loud == Loud::Over => main,
+            _ => quiet("outfit.over", [16.0, 40.0, 44.0]),
         };
         settle(own, |colour| {
             (lightness(colour) - lightness(top_colour)).abs() >= PAIR_CONTRAST
@@ -380,6 +441,7 @@ pub(crate) fn reroll_outfit(
         })
     };
 
+    let heeled = rolls.chance("outfit.shoes.heeled", 0.6);
     let leather = shaded(
         rolls,
         "outfit.leather",
@@ -396,6 +458,9 @@ pub(crate) fn reroll_outfit(
                 colours.loud
             },
         ),
+        // Of the same metal as what is worn with them.
+        "greaves" => plate,
+        "heels" if heeled => shaded(rolls, "outfit.shoes", colours.loud),
         _ => leather,
     };
     // A small second colour picks up the loud piece, now and then.
@@ -406,16 +471,17 @@ pub(crate) fn reroll_outfit(
         Loud::None => mate,
     };
     let lined = rolls.chance("outfit.over.lined", 0.45);
-    let heeled = rolls.chance("outfit.shoes.heeled", 0.6);
     let banded = rolls.chance("outfit.top.banded", 0.25);
 
     outfit.top = GarmentParams {
         style: top.to_owned(),
         colour: top_colour,
         accent: match top {
-            "tunic" | "dress" => Some(mate),
+            "tunic" | "dress" | "gown" | "sundress" => Some(mate),
             // Seldom, and never on wool.
             "sweater" => None,
+            // Its sash is red, or answers the rest.
+            "pirate" => lined.then_some(mate),
             _ => banded.then_some(if loud == Loud::Top { mate } else { echo }),
         },
         length: length(
@@ -423,21 +489,37 @@ pub(crate) fn reroll_outfit(
             "outfit.top",
             match (top, over) {
                 ("dress", _) => DRESSES,
+                ("sundress", _) => SUNDRESSES,
+                ("gown", _) => GOWNS,
                 ("tunic", _) => TUNICS,
-                // Bare arms out of armour or a waistcoat look half dressed.
-                ("sweater", _) | (_, "waistcoat" | "breastplate") => WHOLE,
+                ("polo", _) => POLOS,
+                (_, "sari") => BARE,
+                // Bare arms out of armour or a waistcoat look half dressed,
+                // and a tie wants a sleeve.
+                ("sweater" | "turtleneck" | "blouse" | "pirate", _)
+                | (_, "waistcoat" | "breastplate" | "mail") => WHOLE,
+                _ if tied => WHOLE,
                 _ => SLEEVES,
             },
         ),
+        fit: match top {
+            "gown" | "sundress" | "dress" => 0.0,
+            // Nothing baggy goes under what is close itself.
+            _ if over != NONE => sits(rolls, "outfit.top", 0.0),
+            _ => sits(rolls, "outfit.top", 0.24),
+        },
         texture: texture(rolls, "outfit.top"),
     };
     outfit.over = GarmentParams {
         style: over.to_owned(),
         colour: over_colour,
         accent: match over {
-            "robe" | "cloak" | "suit" => Some(mate),
+            "robe" | "cloak" | "suit" | "kimono" | "sari" => Some(mate),
+            // The cloth over the rings is what is looked at.
+            "mail" => Some(main),
             "breastplate" => lined.then_some(GOLD),
-            "hoodie" | "shirt" => None,
+            // These have a second colour of their own that goes with the first.
+            "hoodie" | "shirt" | "biker" | "denim" | "parka" | "trench" | "puffer" => None,
             "waistcoat" => Some(shaded(rolls, "outfit.lining", colours.quiet[2])),
             _ => lined.then_some(mate),
         },
@@ -447,18 +529,42 @@ pub(crate) fn reroll_outfit(
             match over {
                 "shirt" => SHIRTS,
                 "coat" | "overcoat" => COATS,
-                "jacket" => JACKETS,
+                "trench" => TRENCHES,
+                "parka" | "cardigan" => PARKAS,
+                "jacket" | "blazer" => JACKETS,
+                "denim" | "biker" => VESTS,
+                "puffer" => PADDED,
+                "kimono" => KIMONOS,
+                "tailcoat" => TAILS,
+                "gi" => JUDOKA,
+                "mail" => MAIL,
                 _ => WHOLE,
             },
         ),
-        // Metal and shells are what they are.
-        texture: texture(rolls, "outfit.over").filter(|_| !matches!(over, "breastplate" | "suit")),
+        fit: match over {
+            "jacket" | "shirt" | "hoodie" | "coat" | "overcoat" | "denim" | "cardigan"
+            | "puffer" | "parka" => sits(rolls, "outfit.over", 0.24),
+            _ => 0.0,
+        },
+        // Metal, leather and shells are what they are.
+        texture: texture(rolls, "outfit.over").filter(|_| {
+            !matches!(
+                over,
+                "breastplate" | "suit" | "mail" | "biker" | "puffer" | "kimono" | "sari"
+            )
+        }),
     };
-    let long = matches!(over, "coat" | "overcoat" | "robe" | "cloak");
+    let long = matches!(
+        over,
+        "coat" | "overcoat" | "robe" | "cloak" | "trench" | "parka"
+    );
     let legs = match trousers {
         "skirt" => SKIRTS,
         "longskirt" => LONG_SKIRTS,
-        _ if look != Look::Everyday || shoes == "tallboots" => WHOLE,
+        "pleated" => PLEATS,
+        "kilt" => KILTS,
+        "wide" | "dungarees" => WHOLE,
+        _ if look != Look::Everyday || tied || shoes == "tallboots" => WHOLE,
         _ => TROUSER_LEGS,
     };
     let leg = length(rolls, "outfit.trousers", legs);
@@ -473,9 +579,14 @@ pub(crate) fn reroll_outfit(
         },
         // Nobody wears shorts under a coat, and a skirt ends above its hem.
         length: match (long, trousers) {
-            (true, "skirt") => leg.min(0.75),
+            (true, "skirt" | "pleated") => leg.min(0.75),
             (true, _) => leg.max(0.86),
             _ => leg,
+        },
+        fit: match trousers {
+            "jeans" | "cargo" | "dungarees" => sits(rolls, "outfit.trousers", 0.30),
+            "slims" => sits(rolls, "outfit.trousers", 0.0),
+            _ => 0.0,
         },
         texture: texture(rolls, "outfit.trousers"),
     };
@@ -488,8 +599,110 @@ pub(crate) fn reroll_outfit(
             _ => None,
         },
         length: 1.0,
+        fit: 0.0,
         texture: None,
     };
+    let whole = |style: &str, colour: [f32; 3], accent: Option<[f32; 3]>| GarmentParams {
+        style: style.to_owned(),
+        colour,
+        accent,
+        length: 1.0,
+        fit: 0.0,
+        texture: None,
+    };
+    // What nobody wears keeps the colours a record leaves unsaid.
+    let bare = OutfitParams::default();
+    let wool = if loud == Loud::None { main } else { mate };
+    outfit.hands = match hands {
+        NONE => bare.hands,
+        "gauntlets" => whole(hands, plate, None),
+        "mittens" => whole(hands, wool, None),
+        _ => whole(hands, leather, None),
+    };
+    outfit.neck = match neck {
+        NONE => bare.neck,
+        // Black to a tailcoat; else what answers the rest.
+        "bow" if over == "tailcoat" => whole(neck, BLACK, None),
+        _ => whole(neck, wool, None),
+    };
+}
+
+/// One of a table of names, each as often as it says.
+fn drawn(rolls: &Rolls, axis: &str, table: &[(&'static str, f32)]) -> &'static str {
+    let weights: Vec<f32> = table.iter().map(|(_, weight)| weight.max(0.0)).collect();
+    table[rolls.pick(axis, &weights)].0
+}
+
+/// How a garment sits: as it was sewn on most people, too large on `loose` of
+/// them, and close on a few.
+fn sits(rolls: &Rolls, garment: &str, loose: f32) -> f32 {
+    let far = rolls.range(&format!("{garment}.fit"), 0.0, 1.0);
+    let way = rolls.pick(&format!("{garment}.sits"), &[0.86 - loose, loose, 0.14]);
+    let fit: f32 = [0.0, 0.15 + 0.60 * far * far, -0.2 - 0.6 * far][way];
+    fit.clamp(FIT_RANGE.0, FIT_RANGE.1)
+}
+
+/// What somebody dressed like that has on their hands and round their neck:
+/// nothing, mostly.
+fn small(rolls: &Rolls, look: Look, top: &str, over: &str) -> [&'static str; 2] {
+    let warm = matches!(over, "coat" | "overcoat" | "trench" | "parka" | "puffer");
+    let light = matches!(over, "jacket" | "denim" | "biker" | "blazer" | "cardigan");
+    let armed = rolls.chance(
+        "outfit.gauntlets",
+        match over {
+            "breastplate" => 0.60,
+            "mail" => 0.35,
+            _ => 0.0,
+        },
+    );
+    // A tie closes on a tee and on nothing else.
+    let [tie, bow] = match over {
+        "tailcoat" => [0.0, 0.80],
+        "blazer" => [0.40, 0.08],
+        "waistcoat" => [0.26, 0.14],
+        "jacket" | "coat" | "overcoat" | "trench" => [0.10, 0.02],
+        _ => [0.0, 0.0],
+    };
+    let tied = drawn(
+        rolls,
+        "outfit.tie",
+        &[("tie", tie), ("bow", bow), (NONE, 1.0 - tie - bow)],
+    );
+    let scarf = match (top, over) {
+        // One thing round a neck is enough.
+        ("turtleneck" | "blouse", _) => 0.0,
+        _ if warm => 0.24,
+        _ if light => 0.10,
+        ("sweater", NONE) => 0.10,
+        _ => 0.0,
+    };
+    let scarf = rolls.chance("outfit.scarf", scarf);
+    let mittens = rolls.chance("outfit.mittens", 0.30);
+    let gloves = rolls.chance(
+        "outfit.gloves",
+        match look {
+            Look::Wanderer => 0.20,
+            Look::Traveller => 0.35,
+            _ if warm => 0.15,
+            _ if over == "biker" || over == "jacket" => 0.07,
+            _ => 0.0,
+        },
+    );
+    let neck = match (top, tied) {
+        ("tee", "tie" | "bow") => tied,
+        _ if scarf && matches!(look, Look::Everyday) => "scarf",
+        _ => NONE,
+    };
+    let hands = if armed {
+        "gauntlets"
+    } else if neck == "scarf" && mittens && (warm || over == NONE) {
+        "mittens"
+    } else if gloves {
+        "gloves"
+    } else {
+        NONE
+    };
+    [hands, neck]
 }
 
 /// The garments of a look: a top, what goes over it, trousers and shoes that
@@ -497,71 +710,236 @@ pub(crate) fn reroll_outfit(
 fn pieces(rolls: &Rolls, look: Look, frame: f32) -> [&'static str; 4] {
     let gown = rolls.chance("outfit.gown", 0.35 + 0.35 * f64::from(frame));
     match look {
-        Look::Everyday => {
-            let top = ["tee", "top", "sweater", "tank", "dress"][rolls.pick(
-                "outfit.top.style",
-                &[36.0, 25.0, 17.0, 8.0, 7.5 + 7.5 * frame],
-            )];
-            let over = [NONE, "jacket", "shirt", "coat", "hoodie", "waistcoat"]
-                [rolls.pick("outfit.over.style", &[36.0, 20.0, 13.0, 11.0, 12.0, 8.0])];
-            // Two cuts of coat, and either on anyone.
-            let straight = rolls.chance("outfit.over.straight", 0.5 - 0.3 * f64::from(frame));
-            let over = match (top, over) {
-                // One thick thing is enough.
-                ("sweater", "shirt" | "hoodie" | "jacket") => NONE,
-                ("dress", "shirt" | "hoodie" | "waistcoat") => NONE,
-                (_, "coat") if straight => "overcoat",
-                (_, over) => over,
-            };
-            let trousers = ["jeans", "slims", "cargo", "skirt", "longskirt"][rolls.pick(
-                "outfit.trousers.style",
-                &[44.0, 29.0, 13.0, 8.0 + 8.0 * frame, 4.0 + 4.0 * frame],
-            )];
-            // A skirt goes with something that ends at the waist.
-            let over = match (trousers, over) {
-                ("longskirt", "coat" | "overcoat" | "hoodie") => NONE,
-                (_, over) => over,
-            };
-            let weights = match (top, trousers) {
-                ("dress", _) | (_, "skirt" | "longskirt") => [24.0, 40.0, 14.0, 22.0],
-                (_, "slims") => [38.0, 34.0, 24.0, 4.0],
-                (_, "cargo") => [62.0, 34.0, 0.0, 4.0],
-                _ => [66.0, 28.0, 0.0, 6.0],
-            };
-            let shoes = ["sneakers", "boots", "tallboots", "sandals"]
-                [rolls.pick("outfit.shoes.style", &weights)];
-            // No one wears sandals under a winter coat.
-            let shoes = match (over, shoes) {
-                ("coat" | "overcoat", "sandals") => "boots",
-                (_, shoes) => shoes,
-            };
-            [top, over, trousers, shoes]
-        }
+        Look::Everyday => everyday(rolls, frame),
+        Look::Feast => feast(rolls, frame),
         Look::Wanderer => {
-            let over = [NONE, "cloak", "breastplate"]
-                [rolls.pick("outfit.wanderer.over", &[22.0, 40.0, 38.0])];
+            let over = drawn(
+                rolls,
+                "outfit.wanderer.over",
+                &[
+                    (NONE, 20.0),
+                    ("cloak", 36.0),
+                    ("breastplate", 24.0),
+                    ("mail", 20.0),
+                ],
+            );
             let shoes = ["tallboots", "boots", "sandals"]
                 [rolls.pick("outfit.wanderer.shoes", &[64.0, 26.0, 10.0])];
-            [
-                if gown && over != "breastplate" {
-                    "dress"
-                } else {
-                    "tunic"
+            // Armour on the shins, where there is some on the chest.
+            let shod = rolls.chance(
+                "outfit.wanderer.greaves",
+                match over {
+                    "breastplate" => 0.60,
+                    "mail" => 0.30,
+                    _ => 0.0,
                 },
-                over,
-                "slims",
-                shoes,
-            ]
+            );
+            let laced = rolls.chance("outfit.wanderer.laced", 0.22);
+            let top = match over {
+                NONE | "cloak" if gown => "dress",
+                NONE | "cloak" if laced => "pirate",
+                _ => "tunic",
+            };
+            [top, over, "slims", if shod { "greaves" } else { shoes }]
         }
         Look::Mage => {
             let shoes = ["boots", "sandals"][rolls.pick("outfit.mage.shoes", &[62.0, 38.0])];
-            ["top", "robe", "slims", shoes]
+            let over = drawn(
+                rolls,
+                "outfit.mage.over",
+                &[("robe", 84.0), ("kimono", 16.0)],
+            );
+            ["top", over, "slims", shoes]
         }
         Look::Traveller => {
             let trousers =
                 ["slims", "cargo"][rolls.pick("outfit.traveller.trousers", &[70.0, 30.0])];
             ["top", "suit", trousers, "techboots"]
         }
+    }
+}
+
+/// What people wear on a day like any other: each piece drawn by itself, and
+/// what does not go with the others left at home.
+fn everyday(rolls: &Rolls, frame: f32) -> [&'static str; 4] {
+    let top = drawn(
+        rolls,
+        "outfit.top.style",
+        &[
+            ("tee", 33.0),
+            ("top", 22.0),
+            ("sweater", 14.0),
+            ("tank", 7.0),
+            ("dress", 6.0 + 6.0 * frame),
+            ("turtleneck", 9.0),
+            ("polo", 8.0),
+            ("blouse", 4.0 + 5.0 * frame),
+            ("sundress", 3.0 + 3.0 * frame),
+        ],
+    );
+    let over = drawn(
+        rolls,
+        "outfit.over.style",
+        &[
+            (NONE, 34.0),
+            ("jacket", 13.0),
+            ("shirt", 10.0),
+            ("coat", 9.0),
+            ("hoodie", 10.0),
+            ("waistcoat", 6.0),
+            ("denim", 10.0),
+            ("biker", 7.0),
+            ("blazer", 8.0),
+            ("cardigan", 5.0 + 4.0 * frame),
+            ("trench", 5.0),
+            ("puffer", 5.0),
+            ("parka", 4.0),
+        ],
+    );
+    let over = match (top, over) {
+        // One thick thing is enough.
+        (
+            "sweater",
+            "shirt" | "hoodie" | "jacket" | "denim" | "biker" | "blazer" | "cardigan" | "puffer",
+        ) => NONE,
+        (
+            "dress" | "sundress",
+            "shirt" | "hoodie" | "waistcoat" | "puffer" | "parka" | "blazer",
+        ) => NONE,
+        // Its bow wants to be seen.
+        ("blouse", "shirt" | "hoodie" | "puffer" | "parka") => NONE,
+        // Two cuts of coat, and either on anyone.
+        (_, "coat") if rolls.chance("outfit.over.straight", 0.5 - 0.3 * f64::from(frame)) => {
+            "overcoat"
+        }
+        (_, over) => over,
+    };
+    let trousers = drawn(
+        rolls,
+        "outfit.trousers.style",
+        &[
+            ("jeans", 40.0),
+            ("slims", 26.0),
+            ("cargo", 12.0),
+            ("skirt", 6.0 + 6.0 * frame),
+            ("longskirt", 3.5 + 3.5 * frame),
+            ("wide", 5.0 + 3.0 * frame),
+            ("dungarees", 5.0),
+            ("pleated", 2.5 + 2.5 * frame),
+        ],
+    );
+    let trousers = match (top, trousers) {
+        // A bib over a bow, or a skirt under a polo's hem.
+        ("blouse", "dungarees") => "slims",
+        (_, trousers) => trousers,
+    };
+    // A skirt goes with something that ends at the waist, and a bib is not
+    // buttoned into a waistcoat.
+    let over = match (trousers, over) {
+        ("longskirt", "coat" | "overcoat" | "hoodie" | "trench" | "cardigan") => NONE,
+        ("dungarees", "waistcoat" | "blazer") => NONE,
+        (_, over) => over,
+    };
+    let shod = |[sneakers, boots, tallboots, sandals, loafers, heels, cowboy]: [f32; 7]| {
+        drawn(
+            rolls,
+            "outfit.shoes.style",
+            &[
+                ("sneakers", sneakers),
+                ("boots", boots),
+                ("tallboots", tallboots),
+                ("sandals", sandals),
+                ("loafers", loafers),
+                ("heels", heels),
+                ("cowboy", cowboy),
+            ],
+        )
+    };
+    let shoes = match (top, trousers) {
+        ("dress" | "sundress", _) | (_, "skirt" | "longskirt" | "pleated") => {
+            shod([20.0, 32.0, 13.0, 18.0, 5.0, 4.0 + 9.0 * frame, 4.0])
+        }
+        (_, "slims") => shod([32.0, 28.0, 21.0, 4.0, 8.0, 2.0 + 6.0 * frame, 4.0]),
+        (_, "cargo" | "dungarees") => shod([60.0, 32.0, 0.0, 5.0, 0.0, 0.0, 3.0]),
+        (_, "wide") => shod([32.0, 22.0, 0.0, 10.0, 16.0, 8.0 + 8.0 * frame, 2.0]),
+        _ => shod([56.0, 24.0, 0.0, 6.0, 8.0, 1.0 + 2.0 * frame, 5.0]),
+    };
+    let shoes = match (over, shoes) {
+        // No one wears sandals under a winter coat.
+        ("coat" | "overcoat" | "trench" | "parka" | "puffer", "sandals") => "boots",
+        ("blazer", "sneakers") => "loafers",
+        (_, shoes) => shoes,
+    };
+    [top, over, trousers, shoes]
+}
+
+/// A whole outfit of somebody dressed up, or dressed as people are elsewhere:
+/// one piece says which, and the others are what goes with it.
+fn feast(rolls: &Rolls, frame: f32) -> [&'static str; 4] {
+    let which = drawn(
+        rolls,
+        "outfit.feast.which",
+        &[
+            ("gown", 13.0 + 12.0 * frame),
+            ("kimono", 14.0),
+            ("sari", 9.0 + 9.0 * frame),
+            ("gi", 7.0),
+            ("tailcoat", 11.0 - 5.0 * frame),
+            ("poncho", 14.0),
+            ("corset", 9.0 + 9.0 * frame),
+            ("kilt", 9.0 - 8.0 * frame),
+            ("pirate", 11.0),
+        ],
+    );
+    let one = |axis: &str, table: &[&'static str]| {
+        table[rolls.pick(&format!("outfit.feast.{axis}"), &vec![1.0; table.len()])]
+    };
+    match which {
+        // Under it no trousers are worn.
+        "gown" => ["gown", NONE, "slims", one("shoes", &["heels", "boots"])],
+        "kimono" => [
+            "top",
+            "kimono",
+            "slims",
+            one("shoes", &["sandals", "boots"]),
+        ],
+        "sari" => ["top", "sari", "slims", "sandals"],
+        "gi" => [
+            one("top", &["tank", "tee"]),
+            "gi",
+            "cargo",
+            one("shoes", &["sandals", "sneakers"]),
+        ],
+        "tailcoat" => [
+            one("top", &["tee", "tee", "pirate"]),
+            "tailcoat",
+            "slims",
+            one("shoes", &["loafers", "boots", "tallboots"]),
+        ],
+        "poncho" => [
+            one("top", &["tee", "sweater", "pirate"]),
+            "poncho",
+            one("legs", &["jeans", "cargo", "slims"]),
+            one("shoes", &["cowboy", "boots"]),
+        ],
+        "corset" => [
+            one("top", &["dress", "pirate", "blouse", "top"]),
+            "corset",
+            one("legs", &["longskirt", "pleated", "slims"]),
+            one("shoes", &["tallboots", "boots", "heels"]),
+        ],
+        "kilt" => [
+            one("top", &["sweater", "turtleneck", "top"]),
+            one("over", &[NONE, NONE, "waistcoat", "blazer"]),
+            "kilt",
+            one("shoes", &["boots", "loafers"]),
+        ],
+        _ => [
+            "pirate",
+            one("over", &[NONE, NONE, "waistcoat"]),
+            one("legs", &["slims", "cargo", "longskirt"]),
+            one("shoes", &["tallboots", "tallboots", "boots"]),
+        ],
     }
 }
 
@@ -714,7 +1092,7 @@ fn clear_of(colour: [f32; 3], tone: [f32; 3]) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::dress::{OVERS, SHOES, SHORTS, TOPS, TROUSERS};
+    use crate::dress::{HANDS, NECKS, OVERS, SHOES, SHORTS, TOPS, TROUSERS};
 
     fn rolled(seed: i64) -> OutfitParams {
         let mut outfit = OutfitParams::default();
@@ -770,7 +1148,9 @@ mod tests {
         assert!((4..=40).contains(&shorts), "{shorts} in shorts");
         assert!((100..=180).contains(&full), "{full} full-length");
 
-        // Every piece of the wardrobe is worn by somebody.
+        // Every piece of the wardrobe is worn by somebody, the rarest by one in
+        // some hundreds.
+        let outfits: Vec<OutfitParams> = (0..3000).map(rolled).collect();
         for (styles, worn) in [
             (
                 &TOPS[..],
@@ -782,13 +1162,16 @@ mod tests {
                 outfits.iter().map(|o| &o.trousers.style).collect(),
             ),
             (&SHOES[..], outfits.iter().map(|o| &o.shoes.style).collect()),
+            (&HANDS[..], outfits.iter().map(|o| &o.hands.style).collect()),
+            (&NECKS[..], outfits.iter().map(|o| &o.neck.style).collect()),
         ] {
             for style in styles.iter().filter(|style| **style != NONE) {
                 assert!(worn.iter().any(|own| own == style), "nobody wears {style}");
             }
         }
 
-        let textured = outfits.iter().filter(|o| o.is_textured()).count();
+        let some = outfits.iter().take(200);
+        let textured = some.filter(|o| o.is_textured()).count();
         assert!(
             (30..=110).contains(&textured),
             "{textured} of 200 rolled bodies carry a texture"
@@ -811,7 +1194,9 @@ mod tests {
         // Under a dress no trousers are worn.
         for (seed, outfit) in (0..300)
             .map(|seed| (seed, rolled(seed)))
-            .filter(|(_, outfit)| outfit.top.style != "dress")
+            .filter(|(_, outfit)| {
+                !matches!(outfit.top.style.as_str(), "dress" | "sundress" | "gown")
+            })
         {
             let apart = (lightness(outfit.top.colour) - lightness(outfit.trousers.colour)).abs();
             let distance = outfit

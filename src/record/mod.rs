@@ -2679,6 +2679,33 @@ mod tests {
     }
 
     #[test]
+    fn gloves_and_a_scarf_change_neither_the_share_code_nor_a_record_without_them() {
+        // A code carries a body and its skin, and has never carried a thread of
+        // what is worn: it needs no version for two more garments.
+        let plain = AvatarRecord::new("Plain", Archetype::default());
+        let mut warm = plain.clone();
+        warm.outfit.hands.style = "mittens".into();
+        warm.outfit.neck.style = "scarf".into();
+        assert_eq!(warm.share_code(), plain.share_code());
+        // Applied to somebody in gloves it leaves them on.
+        warm.apply_share_code(&plain.share_code()).expect("applies");
+        assert_eq!(warm.outfit.hands.style, "mittens");
+
+        let written = serde_json::to_value(&plain).expect("writes");
+        let slots: Vec<&String> = written["outfit"]
+            .as_object()
+            .expect("an outfit")
+            .keys()
+            .collect();
+        assert_eq!(slots, ["over", "shoes", "top", "trousers"]);
+        // And back again: the one outfit is the other with the two added.
+        let mut both = serde_json::to_value(&warm).expect("writes");
+        let outfit = both["outfit"].as_object_mut().expect("an outfit");
+        assert!(outfit.remove("hands").is_some() && outfit.remove("neck").is_some());
+        assert_eq!(both["outfit"], written["outfit"]);
+    }
+
+    #[test]
     fn a_reroll_dresses_the_body_and_a_lock_keeps_the_outfit() {
         let mut record = AvatarRecord::new("Dressed", Archetype::default());
         record.reroll(5);

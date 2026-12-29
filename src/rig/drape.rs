@@ -10,6 +10,10 @@
 //! A panel's first joint stands at the height and depth of the hips' and its
 //! second at the knees', so cloth in front of a leg that swings forward moves
 //! exactly as that leg does and is never passed by it.
+//!
+//! Whoever sits, both thighs lifted, has the front of a skirt lying in the lap
+//! and sits on its back: that goes along under the thighs and hangs down at the
+//! knees. Whoever lies down has the side that looks up lying on the legs.
 
 use glam::{Quat, Vec3};
 
@@ -34,7 +38,8 @@ pub struct Drape {
         serde(default, skip_serializing_if = "Option::is_none")
     )]
     pub arms: Option<[[usize; 3]; 2]>,
-    /// How far below the lower joints the longest hem reaches, in metres.
+    /// How far below the lower joints the longest hem reaches, in metres: below
+    /// `0` it ends above them, as a short skirt does.
     pub below: f32,
 }
 
@@ -56,6 +61,10 @@ pub struct Panel {
     #[cfg_attr(feature = "serde-avatar", serde(default))]
     pub behind: [f32; 3],
 }
+
+/// How far off the skin cloth lies in a lap, in metres on a grown person: there may
+/// be trousers under it, and the inside of its own folds.
+const LAP: f32 = 0.058;
 
 /// The larger of two angles, without a corner where they pass each other;
 /// where both are equal it is exactly that.
@@ -163,14 +172,19 @@ impl Drape {
             }
             // It lies beside its own thigh, and goes more with that than with
             // the other leg.
-            let [hip, knee, ..] = self.legs[usize::from(side < 0.0)];
-            let thigh = forward(seen.at(knee) - seen.at(hip)) - forward(seen.rest(hip, knee));
+            let thigh = Self::lifted(self.legs[usize::from(side < 0.0)], seen);
             let turn = &mut turns[at][0][0];
             *turn += (thigh - *turn) * WITH;
         }
-        if seen.pressed > 0.0 {
-            for (turn, panel) in turns.iter_mut().zip(&self.panels) {
-                let [upper, lower] = self.clings(panel, seen).map(|by| by * seen.pressed);
+        for (turn, panel) in turns.iter_mut().zip(&self.panels) {
+            // On somebody who lies down, the side that looks up lies on the legs.
+            let lies = ramp(0.60, 0.95, seen.up.z * panel.face);
+            let pressed = seen.pressed.max(lies);
+            if pressed > 0.0 {
+                let over = LAP * (1.0 - seen.pressed);
+                let [upper, lower] = self.clings(panel, seen, over).map(|by| by * pressed);
+                // In a lap it lies on the legs already.
+                let upper = upper * (1.0 - self.sat(seen));
                 let (at, way) = if panel.face == 0.0 {
                     (1, panel.side)
                 } else {
@@ -183,20 +197,36 @@ impl Drape {
         turns
     }
 
+    /// How far a thigh is lifted forward from how it stands, in radians.
+    fn lifted([hip, knee, ..]: [usize; 4], seen: &Seen) -> f32 {
+        forward(seen.at(knee) - seen.at(hip)) - forward(seen.rest(hip, knee))
+    }
+
+    /// Whether the body sits, `0` to `1`: both thighs are lifted.
+    fn sat(&self, seen: &Seen) -> f32 {
+        let [left, right] = self.legs.map(|leg| Self::lifted(leg, seen));
+        ramp(0.70, 1.20, left.min(right))
+    }
+
     /// How far each link of a skirt's panel swings in until its cloth lies on the leg
-    /// in it, in radians.
-    fn clings(&self, panel: &Panel, seen: &Seen) -> [f32; 2] {
+    /// in it, `over` off its skin in metres, in radians.
+    fn clings(&self, panel: &Panel, seen: &Seen, over: f32) -> [f32; 2] {
         /// How thick a leg is there, off its joints: at the knee and at the hem, in
         /// metres on somebody whose shank is [`SHANK`] long.
         const LEG: [f32; 2] = [0.078, 0.066];
         const SHANK: f32 = 0.42;
+        /// How much thicker it is at the hip than at the knee.
+        const THIGH: f32 = 0.45;
         /// The most it swings in.
         const MOST: f32 = 0.50;
         let [_, knee, ankle, _] = self.legs[0];
         let size = seen.rest(knee, ankle).length() / SHANK;
         let long = -seen.rest(panel.joints[0], panel.joints[1]).y;
         let [_, at_knee, at_hem] = panel.behind;
-        let upper = ((at_knee - LEG[0] * size) / long.max(0.05)).clamp(0.0, MOST);
+        // What ends above the knee was measured there, and lies on the thigh.
+        let ends = (long + self.below.min(0.0)).max(long * 0.4);
+        let thick = (LEG[0] * (1.0 + THIGH * (1.0 - ends / long.max(0.05))) + over) * size;
+        let upper = ((at_knee - thick) / ends.max(0.05)).clamp(0.0, MOST);
         let below = self.below.max(0.12 * size);
         let lower = ((at_hem - LEG[1] * size - upper * long) / below).clamp(0.0, MOST);
         [upper, lower]
@@ -241,10 +271,11 @@ impl Drape {
             let still = aside(rest(hip, own));
             legs.map(|leg| aside(seen.at(leg[low]) - seen.at(hip)) - still)
         };
-        let upper = [
+        let mut upper = [
             both(
-                legs.map(|[hip, knee, _, heel]| {
-                    let thigh = forward(seen.at(knee) - seen.at(hip)) - forward(rest(hip, knee));
+                legs.map(|leg| {
+                    let [hip, _, _, heel] = leg;
+                    let thigh = Self::lifted(leg, seen);
                     // A heel kicked up behind holds the cloth off the thigh.
                     let kicked = forward(seen.at(heel) - seen.at(hip)) - forward(rest(hip, heel));
                     beyond(face, thigh, kicked)
@@ -268,6 +299,25 @@ impl Drape {
                 out + (aside(now) - aside(then) - out) * lifted
             },
         ];
+        let sat = self.sat(seen);
+        if sat > 0.0 {
+            // In front it comes down on that; behind it is sat on.
+            let [inward, _] = self.clings(panel, seen, LAP);
+            let thighs = legs.map(|leg| {
+                let [hip, knee, ..] = leg;
+                let out = aside(seen.at(knee) - seen.at(hip)) - aside(rest(hip, knee));
+                [Self::lifted(leg, seen), out]
+            });
+            let along: [f32; 2] = if panel.side == 0.0 {
+                std::array::from_fn(|k| (thighs[0][k] + thighs[1][k]) * 0.5)
+            } else {
+                thighs[0]
+            };
+            let lies = [along[0] - face * inward, along[1]];
+            for (own, lies) in upper.iter_mut().zip(lies) {
+                *own += (lies - *own) * sat;
+            }
+        }
         let long = rest(panel.joints[0], panel.joints[1]);
         let low = top + swung(upper) * long;
         let shin = |[_, knee, ankle, _]: [usize; 4]| -> [f32; 2] {

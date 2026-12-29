@@ -33,14 +33,14 @@ pub struct Job<'a> {
 }
 
 /// Paints every texel the triangles cover, a margin around them included.
-pub fn paint(jobs: &[Job], size: [usize; 2]) -> Vec<Option<Texel>> {
+pub fn paint(jobs: &[Job], size: [usize; 2], margin: f32) -> Vec<Option<Texel>> {
     let [w, h] = size;
     // Which triangle each texel belongs to: the one it lies in, else the nearest within the margin.
-    let mut owner: Vec<(f32, u32, u32)> = vec![(1.2, u32::MAX, 0); w * h];
+    let mut owner: Vec<(f32, u32, u32)> = vec![(margin, u32::MAX, 0); w * h];
     for (j, job) in jobs.iter().enumerate() {
         for (i, (_, q, _)) in job.places.iter().enumerate() {
-            let low = q[0].min(q[1]).min(q[2]) - 1.5;
-            let high = q[0].max(q[1]).max(q[2]) + 1.5;
+            let low = q[0].min(q[1]).min(q[2]) - margin - 0.3;
+            let high = q[0].max(q[1]).max(q[2]) + margin + 0.3;
             for y in low.y.max(0.0) as usize..=(high.y.max(0.0) as usize).min(h - 1) {
                 for x in low.x.max(0.0) as usize..=(high.x.max(0.0) as usize).min(w - 1) {
                     let far = crate::charts::apart(Vec2::new(x as f32 + 0.5, y as f32 + 0.5), *q);

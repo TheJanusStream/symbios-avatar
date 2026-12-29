@@ -86,6 +86,8 @@ pub(crate) struct Wardrobe {
     pub along: [Vec<Option<f32>>; 2],
     /// The points of the skin that hold cloth.
     anchors: Vec<u16>,
+    /// The points that hold what is worn on a hand.
+    on_hand: Vec<u16>,
     pub garments: Vec<Shelf>,
 }
 
@@ -122,6 +124,12 @@ impl Reader {
 /// How many points of the skin hold all the cloth there is.
 const ANCHORS: usize = 1024;
 
+/// From how far down the arm on every point of the skin holds what is worn on
+/// a hand: from the middle of the lower arm. The common ones are too few there
+/// to tell one finger from the next. The tailor finds the same list by the same
+/// rule, in hundredths.
+const ON_HAND: f32 = 0.615;
+
 /// What a squeezed part of the file ends in, if all of it was read as it was
 /// written.
 const END: i32 = 1905;
@@ -149,7 +157,12 @@ impl Wardrobe {
     pub fn garment(&self, name: &str) -> Option<&Garment> {
         let shelf = self.garments.iter().find(|shelf| shelf.name == name)?;
         Some(shelf.garment.get_or_init(|| {
-            Garment::parse(shelf.name, shelf.bytes, &self.anchors, self.along[0].len())
+            // What it is worn on is its second mark: 2 is the hand.
+            let anchors = match shelf.bytes[1] {
+                2 => &self.on_hand,
+                _ => &self.anchors,
+            };
+            Garment::parse(shelf.name, shelf.bytes, anchors, self.along[0].len())
                 .expect("the shipped garment reads")
         }))
     }
@@ -196,9 +209,16 @@ impl Wardrobe {
                 })
             })
             .collect::<Option<_>>()?;
+        let on_hand = along[0]
+            .iter()
+            .enumerate()
+            .filter(|(_, at)| at.is_some_and(|at| at > ON_HAND))
+            .filter_map(|(k, _)| u16::try_from(k).ok())
+            .collect();
         Some(Self {
             along,
             anchors,
+            on_hand,
             garments,
         })
     }

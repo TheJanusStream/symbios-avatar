@@ -16,8 +16,16 @@ use crate::dress::cloth::Tile;
 use crate::dress::surface::SurfaceConfig;
 use crate::human::wardrobe::{Garment, STEPS};
 
-/// The atlas the four garments share, in texels, when the skin's is 1024.
+/// The atlas the garments share, in texels, when the skin's is 1024, and how
+/// much higher it is for whoever wears something on the hands or the neck.
 const FULL: [usize; 2] = [1024, 512];
+const MORE: usize = 128;
+
+/// How high the atlas of what is worn is.
+fn high(slots: impl IntoIterator<Item = Slot>) -> usize {
+    let more = |slot| matches!(slot, Slot::Hands | Slot::Neck);
+    FULL[1] + if slots.into_iter().any(more) { MORE } else { 0 }
+}
 
 /// Where each slot's sheet goes on it: a corner and a size.
 fn room(slot: Slot) -> [usize; 4] {
@@ -26,6 +34,8 @@ fn room(slot: Slot) -> [usize; 4] {
         Slot::Shoes => [0, 384, 512, 128],
         Slot::Top => [512, 0, 512, 256],
         Slot::Trousers => [512, 256, 512, 256],
+        Slot::Hands => [0, 512, 512, 128],
+        Slot::Neck => [512, 512, 512, 128],
     }
 }
 
@@ -64,11 +74,13 @@ pub(super) enum Stuff {
     Leather,
     Plate,
     Shell,
+    Mail,
 }
 
 /// One garment about to be painted.
 pub(super) struct Paint {
     garment: &'static Garment,
+    slot: Slot,
     room: [usize; 4],
     stuff: Stuff,
     parts: Vec<(Vec3, Part)>,
@@ -89,6 +101,7 @@ impl Paint {
         let kind = kind::of(garment.name);
         Self {
             garment,
+            slot,
             room: room(slot),
             stuff: kind.stuff,
             parts: kind
@@ -111,13 +124,14 @@ impl Paint {
         }
     }
 
-    /// Where a place on the garment's sheet lies on the shared atlas.
-    pub fn place(&self, at: Vec2) -> Vec2 {
+    /// Where a place on the garment's sheet lies on the shared atlas, which is
+    /// so many texels high.
+    pub fn place(&self, at: Vec2, high: usize) -> Vec2 {
         let [x, y, ..] = self.room.map(|n| n as f32);
         let [w, h] = self.garment.size.map(|n| n as f32);
         Vec2::new(
             (x + at.x * w) / FULL[0] as f32,
-            (y + at.y * h) / FULL[1] as f32,
+            (y + at.y * h) / high as f32,
         )
     }
 
@@ -196,7 +210,13 @@ impl Paint {
                     finish.y,
                 );
             }
-            _ if part.metallic > 0.5 && self.stuff != Stuff::Plate => {}
+            _ if part.metallic > 0.5 && !matches!(self.stuff, Stuff::Plate | Stuff::Mail) => {}
+            // The rings are of steel; the tabard over them is cloth.
+            _ if part.metallic < 0.5 && self.stuff == Stuff::Mail => {
+                let (fleck, bump) = weave(Stuff::Wool, x as i32, y as i32);
+                colour *= 1.0 + fleck;
+                lean += bump;
+            }
             _ => {
                 let on = [x as i32, y as i32];
                 let [x, y] = if self.garment.turned {
@@ -270,6 +290,22 @@ fn weave(stuff: Stuff, x: i32, y: i32) -> (f32, Vec2) {
                 blow * 0.07,
             )
         }
+        // Rows of rings, each hung in two of the row above it.
+        Stuff::Mail => {
+            let row = y.div_euclid(3);
+            let across = (x + 2 * row.rem_euclid(2)).rem_euclid(4);
+            let down = y.rem_euclid(3);
+            let hole = across == 2 && down == 1;
+            let edge = if down == 2 { -0.30 } else { 0.10 };
+            let worn = cloud(x, y, 20, 30) * 0.14;
+            (
+                if hole { -0.62 } else { edge } + worn,
+                Vec2::new(
+                    [-0.34, -0.10, 0.10, 0.34][across as usize],
+                    [-0.30, 0.0, 0.30][down as usize],
+                ),
+            )
+        }
         Stuff::Shell => (
             cloud(x, y, 30, 27) * 0.03,
             Vec2::new(grain(x, y, 28), grain(x, y, 29)) * 0.02,
@@ -309,11 +345,16 @@ fn cloud(x: i32, y: i32, step: i32, salt: i32) -> f32 {
     a + (b - a) * fy
 }
 
+/// How high the atlas of all of these is, in texels.
+pub(super) fn height(worn: &[Paint]) -> usize {
+    high(worn.iter().map(|paint| paint.slot))
+}
+
 /// The atlas of everything worn, `side` being that of the skin's.
 pub(super) fn atlas(worn: &[Paint], side: u32) -> TextureMap {
     // A sheet has no more to give past its own size.
     let shrink = (FULL[0] / (side as usize).clamp(16, FULL[0])).max(1);
-    let [w, h] = FULL.map(|n| n / shrink);
+    let [w, h] = [FULL[0], height(worn)].map(|n| n / shrink);
     let mut albedo = [96u8, 96, 96, 255].repeat(w * h);
     let mut normal = [128u8, 128, 255, 255].repeat(w * h);
     let mut orm = [255u8, 235, 0, 255].repeat(w * h);
@@ -409,6 +450,7 @@ mod tests {
             colour: [1.0; 3],
             accent,
             length: 1.0,
+            fit: 0.0,
             texture: Some(wool),
         };
         let garment = Wardrobe::get().garment("tunic").unwrap();

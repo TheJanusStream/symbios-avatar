@@ -1845,7 +1845,7 @@
     },
     "outfit": {
       "type": "object",
-      "description": "What a body is wearing, in four slots: a top, what is worn over it, trousers, and shoes. Each names a style, an open list: a reader keeps a name it does not know as it was written and draws the slot's first known style; none leaves the slot empty. A record that names a top or trousers and no over is worn without one; every other absent slot takes its default. Records written before symbios-avatar 0.10 carried the fields sleeve and leg (cut names) and topHue, topShade, legHue and legShade (thousandths) instead; a reader of such a record should read the cut names bare, forearm and wrist as sleeve lengths 0, 600 and 1000, shorts, calf and ankle as trouser lengths 175, 775 and 1000 (an unknown name as the garment's default length), and the hue and shade as the colour the reference implementation's dye function makes of them. Nothing writes those fields any more.",
+      "description": "What a body is wearing, in six slots: a top, what is worn over it, trousers, and shoes, and what is worn on the hands and round the neck. Each names a style, an open list: a reader keeps a name it does not know as it was written and draws the slot's first known style; none leaves the slot empty. A record that names a top or trousers and no over is worn without one; every other absent slot takes its default, which for the hands and the neck is to wear nothing there: a record that wears nothing there does not write them, and a reader from before they existed passes over them. Records written before symbios-avatar 0.10 carried the fields sleeve and leg (cut names) and topHue, topShade, legHue and legShade (thousandths) instead; a reader of such a record should read the cut names bare, forearm and wrist as sleeve lengths 0, 600 and 1000, shorts, calf and ankle as trouser lengths 175, 775 and 1000 (an unknown name as the garment's default length), and the hue and shade as the colour the reference implementation's dye function makes of them. Nothing writes those fields any more.",
       "properties": {
         "top": {
           "type": "ref",
@@ -1866,6 +1866,16 @@
           "type": "ref",
           "ref": "network.symbios.avatar.defs#shoes",
           "description": "The shoes. Whoever wears them stands as much higher as their soles are thick."
+        },
+        "hands": {
+          "type": "ref",
+          "ref": "network.symbios.avatar.defs#hands",
+          "description": "What is worn on the hands. Absent for bare hands."
+        },
+        "neck": {
+          "type": "ref",
+          "ref": "network.symbios.avatar.defs#neck",
+          "description": "What is worn round the neck. Absent for a bare one."
         }
       }
     },
@@ -1883,6 +1893,12 @@
             "tank",
             "tunic",
             "dress",
+            "turtleneck",
+            "polo",
+            "blouse",
+            "gown",
+            "sundress",
+            "pirate",
             "none"
           ],
           "maxLength": 64,
@@ -1917,10 +1933,17 @@
         },
         "length": {
           "type": "integer",
-          "description": "How far down the limbs it runs, in thousandths of the limb: 0 the limb's root, 500 its middle joint, 1000 its end. Each half is a share of that segment's own bone, so a value names the same landmark on every body, and the hem is a ring square to the limb. For a top: 0 is sleeveless, 500 to the elbow, 1000 to the wrist. For a dress it is how far down the skirt hangs: 0 half way down the thigh, 1000 the ankle. A tank top has one length.",
+          "description": "How far down the limbs it runs, in thousandths of the limb: 0 the limb's root, 500 its middle joint, 1000 its end. Each half is a share of that segment's own bone, so a value names the same landmark on every body, and the hem is a ring square to the limb. For a top: 0 is sleeveless, 500 to the elbow, 1000 to the wrist. For a dress it is how far down the skirt hangs: 0 half way down the thigh, 1000 the ankle, and for a sundress the knee. A tank top has one length.",
           "minimum": 0,
           "maximum": 1000,
           "default": 280
+        },
+        "fit": {
+          "type": "integer",
+          "description": "How it sits, in thousandths: -1000 close to the skin, 0 as it was sewn, 1000 far too large. What it covers and where it ends stay as they are. Absent for 0.",
+          "minimum": -1000,
+          "maximum": 1000,
+          "default": 0
         },
         "texture": {
           "type": "ref",
@@ -1931,7 +1954,7 @@
     },
     "over": {
       "type": "object",
-      "description": "What is worn over a top: a jacket, an open shirt, a hoodie, a waistcoat, a coat, a robe, a cloak, a breastplate, or the upper half of a flight suit.",
+      "description": "What is worn over a top: a jacket, an open shirt, a hoodie, a waistcoat, a coat, a robe, a cloak, a breastplate, the upper half of a flight suit, a kimono, a poncho, a shirt of mail with a tabard, a tailcoat, the jacket of a martial art, a laced corset or a sari.",
       "properties": {
         "style": {
           "type": "string",
@@ -1947,6 +1970,20 @@
             "cloak",
             "breastplate",
             "suit",
+            "biker",
+            "denim",
+            "trench",
+            "blazer",
+            "parka",
+            "cardigan",
+            "puffer",
+            "kimono",
+            "poncho",
+            "mail",
+            "tailcoat",
+            "gi",
+            "corset",
+            "sari",
             "none"
           ],
           "maxLength": 64,
@@ -1981,10 +2018,17 @@
         },
         "length": {
           "type": "integer",
-          "description": "For a jacket or a shirt how far its sleeves run, as a top's. For a coat, a robe or a cloak how far down its hem hangs: 0 is its shortest, from the seat for a coat to just above the knee for a robe, 1000 its longest, the knee for a coat and the ankle for the others. A waistcoat and a breastplate have one length. Thousandths.",
+          "description": "For a jacket or a shirt how far its sleeves run, as a top's. For a coat, a robe or a cloak how far down its hem hangs: 0 is its shortest, from the seat for a coat to just above the knee for a robe, 1000 its longest, the knee for a coat and the ankle for the others. A kimono and a sari run as a robe does, the tails of a tailcoat as a coat; mail ends between the hip and above the knee, the jacket of a martial art at the thigh. A waistcoat, a breastplate, a poncho and a corset have one length. Over a ball gown everything ends at the seat. Thousandths.",
           "minimum": 0,
           "maximum": 1000,
           "default": 1000
+        },
+        "fit": {
+          "type": "integer",
+          "description": "How it sits, in thousandths: -1000 close to what is under it, 0 as it was sewn, 1000 far too large. Absent for 0.",
+          "minimum": -1000,
+          "maximum": 1000,
+          "default": 0
         },
         "texture": {
           "type": "ref",
@@ -1995,7 +2039,7 @@
     },
     "trousers": {
       "type": "object",
-      "description": "What is worn on the legs: jeans with a belt, slim or cargo trousers, or a skirt to the knee or the ankle. A dress leaves no room for any.",
+      "description": "What is worn on the legs: jeans with a belt, slim or cargo trousers, or a skirt to the knee or the ankle; wide trousers with a high waist, dungarees, a pleated skirt or a kilt. A dress leaves no room for any.",
       "properties": {
         "style": {
           "type": "string",
@@ -2006,6 +2050,10 @@
             "cargo",
             "skirt",
             "longskirt",
+            "wide",
+            "dungarees",
+            "pleated",
+            "kilt",
             "none"
           ],
           "maxLength": 64,
@@ -2045,6 +2093,13 @@
           "maximum": 1000,
           "default": 1000
         },
+        "fit": {
+          "type": "integer",
+          "description": "How they sit, in thousandths: -1000 close to the legs, 0 as they were sewn, 1000 far too large. Absent for 0.",
+          "minimum": -1000,
+          "maximum": 1000,
+          "default": 0
+        },
         "texture": {
           "type": "ref",
           "ref": "network.symbios.avatar.defs#garmentTexture",
@@ -2065,6 +2120,10 @@
             "tallboots",
             "sandals",
             "techboots",
+            "loafers",
+            "heels",
+            "cowboy",
+            "greaves",
             "none"
           ],
           "maxLength": 64,
@@ -2103,6 +2162,141 @@
           "minimum": 0,
           "maximum": 1000,
           "default": 1000
+        },
+        "fit": {
+          "type": "integer",
+          "description": "Nothing yet: shoes have the size of the foot. In thousandths, as for the other slots, and absent for 0.",
+          "minimum": -1000,
+          "maximum": 1000,
+          "default": 0
+        },
+        "texture": {
+          "type": "ref",
+          "ref": "network.symbios.avatar.defs#garmentTexture",
+          "description": "What it is made of, if not plain dyed cloth. Absent for plain cloth."
+        }
+      }
+    },
+    "hands": {
+      "type": "object",
+      "description": "What is worn on the hands: leather gloves, mittens, or gauntlets with an armoured cuff.",
+      "properties": {
+        "style": {
+          "type": "string",
+          "description": "Which garment it is. Unknown names are kept and drawn as the first of these.",
+          "knownValues": [
+            "none",
+            "gloves",
+            "mittens",
+            "gauntlets"
+          ],
+          "maxLength": 64,
+          "default": "none"
+        },
+        "colour": {
+          "type": "array",
+          "description": "The colour it is dyed, in sRGB thousandths. Free rather than a point on a ramp, as hair colours are. A texture is multiplied by it, so white shows a texture as its generator paints it.",
+          "items": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 1000
+          },
+          "minLength": 3,
+          "maxLength": 3,
+          "default": [
+            300,
+            190,
+            120
+          ]
+        },
+        "accent": {
+          "type": "array",
+          "description": "The colour of the cuff and the trim. In sRGB thousandths. Absent for one that goes with the colour.",
+          "items": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 1000
+          },
+          "minLength": 3,
+          "maxLength": 3
+        },
+        "length": {
+          "type": "integer",
+          "description": "Not used yet: they have one length. Thousandths.",
+          "minimum": 0,
+          "maximum": 1000,
+          "default": 1000
+        },
+        "fit": {
+          "type": "integer",
+          "description": "How they sit, in thousandths: -1000 close to the hand, 0 as they were sewn, 1000 far too large. Absent for 0.",
+          "minimum": -1000,
+          "maximum": 1000,
+          "default": 0
+        },
+        "texture": {
+          "type": "ref",
+          "ref": "network.symbios.avatar.defs#garmentTexture",
+          "description": "What it is made of, if not plain dyed cloth. Absent for plain cloth."
+        }
+      }
+    },
+    "neck": {
+      "type": "object",
+      "description": "What is worn round the neck: a scarf wound once, a tie, or a bow tie. A tie and a bow bring a collar of their own, which closes on the round neck of a tee: with any other top, and under a hoodie, a suit or a breastplate, they are not drawn.",
+      "properties": {
+        "style": {
+          "type": "string",
+          "description": "Which garment it is. Unknown names are kept and drawn as the first of these.",
+          "knownValues": [
+            "none",
+            "scarf",
+            "tie",
+            "bow"
+          ],
+          "maxLength": 64,
+          "default": "none"
+        },
+        "colour": {
+          "type": "array",
+          "description": "The colour it is dyed, in sRGB thousandths. Free rather than a point on a ramp, as hair colours are. A texture is multiplied by it, so white shows a texture as its generator paints it.",
+          "items": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 1000
+          },
+          "minLength": 3,
+          "maxLength": 3,
+          "default": [
+            550,
+            160,
+            150
+          ]
+        },
+        "accent": {
+          "type": "array",
+          "description": "The colour of the fringe, the stripes or the knot. In sRGB thousandths. Absent for one that goes with the colour.",
+          "items": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 1000
+          },
+          "minLength": 3,
+          "maxLength": 3
+        },
+        "length": {
+          "type": "integer",
+          "description": "Not used yet: they have one length. Thousandths.",
+          "minimum": 0,
+          "maximum": 1000,
+          "default": 1000
+        },
+        "fit": {
+          "type": "integer",
+          "description": "How it sits, in thousandths: -1000 close to the neck, 0 as it was sewn, 1000 thick and loose. Absent for 0.",
+          "minimum": -1000,
+          "maximum": 1000,
+          "default": 0
         },
         "texture": {
           "type": "ref",

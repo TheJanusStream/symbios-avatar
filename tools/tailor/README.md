@@ -35,7 +35,8 @@ folder is `exports/humanoid/wear-sculpts`.
 
 - The step the relief is rounded in, `FINE`, stands in `src/main.rs` and in `src/human/wardrobe.rs` and must be the
   same in both. A larger one makes the file smaller and blurs knitting first.
-- The points of the skin are what a garment is hung on. When the skin's points or their order change, everything has
-  to be sewn again: `sew` without names.
+- The points of the skin are what a garment is hung on: 1,024 of them, listed in `anchors.bin`, and a `.sewn` names
+  them by their place in that list. Leave the list alone. When the skin's points or their order change, pick a new one
+  and sew everything again: `sew` without names, which needs every `.raw`.
 - `sew` prints the state of each mesh: edges with more or less than two triangles, open borders, handles. A garment
   with many of them comes out with holes.

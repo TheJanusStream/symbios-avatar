@@ -8,7 +8,7 @@
 //! is never a stale one: `cargo test --release --test integration budget:: --
 //! --nocapture`.
 
-use symbios_avatar::dress::{OVERS, SHOES, TOPS, TROUSERS};
+use symbios_avatar::dress::{HANDS, NECKS, NONE, OVERS, SHOES, TOPS, TROUSERS};
 use symbios_avatar::hair::{
     BrowStyle, ChinStyle, Cut, FlankStyle, HairRecord, MoustacheStyle, ScalpStyle, Tress,
 };
@@ -314,7 +314,7 @@ fn a_person_fits_the_budget_in_the_dearest_hair_and_clothes() {
         for over in OVERS {
             for trousers in TROUSERS {
                 for shoes in SHOES {
-                    let styles = [top, over, trousers, shoes];
+                    let styles = [top, over, trousers, shoes, NONE, NONE];
                     let mut record = base.clone();
                     wear(&mut record, styles);
                     outfits.push((styles, record));
@@ -328,8 +328,30 @@ fn a_person_fits_the_budget_in_the_dearest_hair_and_clothes() {
             .budget
             .tris
     });
+    // What is worn on the hands and round the neck hides hardly any of the
+    // rest: it is tried on the dearest outfits, not on every one.
+    let mut order: Vec<usize> = (0..costs.len()).collect();
+    order.sort_by_key(|&at| std::cmp::Reverse(costs[at]));
+    let mut whole = Vec::new();
+    for &at in order.iter().take(40) {
+        for hands in HANDS {
+            for neck in NECKS {
+                let [top, over, trousers, shoes, ..] = outfits[at].0;
+                let styles = [top, over, trousers, shoes, hands, neck];
+                let mut record = base.clone();
+                wear(&mut record, styles);
+                whole.push((styles, record));
+            }
+        }
+    }
+    let costs = shared(&whole, |(_, record)| {
+        Avatar::build_for_shape(record)
+            .expect("a person builds")
+            .budget
+            .tris
+    });
     let most = (0..costs.len()).max_by_key(|&at| costs[at]);
-    let dressed = outfits[most.expect("an outfit")].0;
+    let dressed = whole[most.expect("an outfit")].0;
     println!("the dearest clothes: {dressed:?}");
     let mut worn = bodies();
     for (_, record) in &mut worn {
@@ -342,15 +364,17 @@ fn a_person_fits_the_budget_in_the_dearest_hair_and_clothes() {
     assert!(most <= TRIANGLES, "{who} costs {most} triangles");
 }
 
-/// Dresses `record` in a top, what is over it, trousers and shoes, each at its
-/// full length.
-fn wear(record: &mut AvatarRecord, styles: [&str; 4]) {
+/// Dresses `record` in a top, what is over it, trousers, shoes, and what is on
+/// the hands and round the neck, each at its full length.
+fn wear(record: &mut AvatarRecord, styles: [&str; 6]) {
     let outfit = &mut record.outfit;
     for (garment, style) in [
         &mut outfit.top,
         &mut outfit.over,
         &mut outfit.trousers,
         &mut outfit.shoes,
+        &mut outfit.hands,
+        &mut outfit.neck,
     ]
     .into_iter()
     .zip(styles)

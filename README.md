@@ -8,7 +8,7 @@ ours, `assets/hide.bin`, stretched over its page; a bird and whatever has scales
 is woven by code from its own. People grow from one human figure
 the crate carries, `assets/human.bin`: half a megabyte of shape data derived
 from Google's free scan model, and some seventy directions that move it from as
-real as a scan to a cartoon. `assets/wear.bin` holds the cut of 26 garments,
+real as a scan to a cartoon. `assets/wear.bin` holds the cut of 60 garments,
 sculpted for that figure by a tool of ours and fitted to every body it can take.
 Hair, eyes, paint, dyes, weaves and ornaments are generated.
 
@@ -199,15 +199,19 @@ let shoulders = marks.span(
 );
 ```
 
-A person wears a top, something over it, trousers and shoes, each a style of its
-own, an sRGB colour, an accent, a length and optionally a texture. `dress::TOPS`
-and its neighbours name the styles: a tee, a sweater, a tunic or a dress; a jacket,
-a hoodie, a coat, a robe, a cloak, a breastplate or a space suit; jeans, cargo
-trousers or a skirt; sneakers, sandals or tall boots; and `none`. A length is a
-share of the limb: `0` its root, `0.5` the elbow or knee, `1` the wrist or ankle.
-The skin a garment hides is not drawn. What hangs free, a skirt, a robe, a coat's
-tails or a cloak, has joints of its own (`Rig::drapes`) that a driver turns with the
-legs; a body posed by hand calls `Rig::drape` last. A texture is one of `symbios-texture`'s tileable
+A person wears a top, something over it, trousers and shoes, and may wear gloves
+and something round the neck: each a style of its own, an sRGB colour, an accent, a
+length, a fit and optionally a texture. `dress::TOPS` and its neighbours name the
+styles: a tee, a blouse, a tunic or a ball gown; a denim jacket, a hoodie, a kimono,
+a poncho, a tailcoat, ring mail or a space suit; jeans, dungarees, a kilt or a pleated
+skirt; sneakers, heels or greaves; mittens or gauntlets; a scarf, a tie or a bow; and
+`none`. `dress::is_everyday` tells what is worn every day from what is for feasts,
+other times and other places. A length is a share of the limb: `0` its root, `0.5` the
+elbow or knee, `1` the wrist or ankle. A fit runs from `-1`, skin-tight, by `0`, as it
+was sewn, to `1`, far too large. The skin a garment hides is not drawn. What hangs
+free, a skirt, a robe, a coat's tails, a poncho or a cloak, has joints of its own
+(`Rig::drapes`) that a driver turns with the legs, lays in the lap of whoever sits and
+on the legs of whoever lies; a body posed by hand calls `Rig::drape` last. A texture is one of `symbios-texture`'s tileable
 surfaces, multiplied by the garment's colour and painted with the rest of the
 outfit into one cloth atlas, so an outfit draws in one call:
 

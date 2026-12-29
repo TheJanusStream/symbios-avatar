@@ -21,7 +21,7 @@ pub(super) const LEGS: [[usize; 4]; 2] = [[3, 6, 9, 14], [2, 5, 8, 13]];
 const ARMS: [[usize; 3]; 2] = [[29, 34, 36], [28, 33, 35]];
 
 /// The left shoulder.
-const SHOULDER: usize = 17;
+pub(super) const SHOULDER: usize = 17;
 
 /// The joints a skirt and a cloak hang from: the pelvis and the upper chest.
 const PELVIS: usize = 0;
@@ -380,7 +380,7 @@ impl Free {
                 panels,
                 legs: LEGS,
                 arms: None,
-                below: (knee.y - low).max(0.0),
+                below: knee.y - low,
             });
         }
         if let Some((low, behind)) = self.cloak {

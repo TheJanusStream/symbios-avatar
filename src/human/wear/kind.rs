@@ -29,8 +29,15 @@ pub(super) enum Goes {
     Slim,
     /// Closed round both legs.
     Skirt,
+    /// Trousers with a bib and straps, worn over any top but one that hangs
+    /// free itself.
+    Bib,
     /// Shoes that slim legs go into.
     Boot,
+    /// Boots of plate that every leg goes into but a wide one.
+    Greave,
+    /// A collar of its own with what is tied round it.
+    Collar,
     /// Shoes that keep their shape whatever falls over them.
     Stiff,
 }
@@ -280,6 +287,397 @@ const SNEAKERS: Kind = Kind {
     ..BOOTS
 };
 
+// More for the legs, the feet, the hands and the neck.
+const WIDE: Kind = Kind {
+    stuff: Stuff::Cotton,
+    parts: &[
+        cloth(Dye::Main(1.0)),
+        cloth(Dye::Main(0.62)),
+        horn([0.050, 0.032, 0.022]),
+    ],
+    ..JEANS
+};
+const DUNGAREES: Kind = Kind {
+    parts: &[
+        cloth(Dye::Main(1.0)),
+        cloth(Dye::AccentOr([0.30, 0.34, 0.38])),
+        cloth(Dye::Main(0.66)),
+        UNUSED,
+        BRASS,
+    ],
+    goes: Goes::Bib,
+    ..JEANS
+};
+const PLEATED: Kind = Kind {
+    parts: &[
+        cloth(Dye::Main(1.0)),
+        cloth(Dye::Main(0.60)),
+        cloth(Dye::AccentOr([0.62, 0.58, 0.50])),
+        UNUSED,
+        STEEL,
+    ],
+    ..SKIRT
+};
+const KILT: Kind = Kind {
+    parts: &[
+        cloth(Dye::Main(1.0)),
+        cloth(Dye::Main(0.50)),
+        cloth(Dye::Main(0.24)),
+        cloth(Dye::AccentOr([0.42, 0.35, 0.21])),
+        hide(Dye::Always([0.075, 0.042, 0.026])),
+        STEEL,
+    ],
+    // The pouch is to hang on cloth.
+    least: 0.36,
+    ..SKIRT
+};
+
+const LOAFERS: Kind = Kind {
+    parts: &[
+        hide(Dye::Main(1.0)),
+        hide(Dye::Main(0.45)),
+        horn([0.050, 0.032, 0.022]),
+    ],
+    goes: Goes::Stiff,
+    ..BOOTS
+};
+const HEELS: Kind = Kind {
+    parts: &[
+        part(Dye::Main(1.0), 0.42, 0.0, false),
+        hide(Dye::AccentOr([0.33, 0.22, 0.15])),
+        hide(Dye::Main(0.55)),
+        GOLD,
+    ],
+    ..LOAFERS
+};
+const COWBOY: Kind = Kind {
+    parts: &[
+        hide(Dye::Main(1.0)),
+        hide(Dye::Main(0.42)),
+        horn([0.050, 0.032, 0.022]),
+        hide(Dye::AccentOr([0.52, 0.36, 0.18])),
+    ],
+    ..BOOTS
+};
+const GREAVES: Kind = Kind {
+    stuff: Stuff::Plate,
+    parts: &[
+        part(Dye::Main(1.0), 0.34, 0.92, false),
+        hide(Dye::Always([0.05, 0.034, 0.026])),
+        horn([0.040, 0.028, 0.022]),
+        part(Dye::AccentOr([0.55, 0.41, 0.20]), 0.34, 0.92, false),
+    ],
+    goes: Goes::Greave,
+    ..BOOTS
+};
+
+const GLOVES: Kind = Kind {
+    stuff: Stuff::Leather,
+    parts: &[
+        part(Dye::Main(1.0), 0.55, 0.0, false),
+        hide(Dye::AccentOr([0.050, 0.030, 0.022])),
+        UNUSED,
+        UNUSED,
+        GOLD,
+    ],
+    goes: Goes::Plainly,
+    least: 0.0,
+};
+const MITTENS: Kind = Kind {
+    stuff: Stuff::Knit,
+    parts: &[
+        cloth(Dye::Main(1.0)),
+        cloth(Dye::AccentOr([0.72, 0.68, 0.60])),
+    ],
+    ..GLOVES
+};
+const GAUNTLETS: Kind = Kind {
+    stuff: Stuff::Plate,
+    parts: &[
+        part(Dye::Main(1.0), 0.34, 0.92, false),
+        hide(Dye::Always([0.05, 0.034, 0.026])),
+        part(Dye::AccentOr([0.55, 0.41, 0.20]), 0.34, 0.92, false),
+    ],
+    goes: Goes::Boot,
+    ..GLOVES
+};
+const SCARF: Kind = Kind {
+    stuff: Stuff::Knit,
+    parts: &[
+        cloth(Dye::Main(1.0)),
+        cloth(Dye::Main(0.70)),
+        cloth(Dye::AccentOr([0.70, 0.64, 0.52])),
+    ],
+    goes: Goes::Boot,
+    least: 0.0,
+};
+const TIE: Kind = Kind {
+    stuff: Stuff::Cotton,
+    parts: &[
+        silk(Dye::Main(1.0)),
+        cloth(Dye::Always([0.74, 0.72, 0.68])),
+        silk(Dye::Accent(0.45)),
+    ],
+    goes: Goes::Collar,
+    least: 0.0,
+};
+
+/// Whether something worn round the neck goes with a top and what is over it.
+/// A tie and a bow have a collar of their own, which closes on the round neck
+/// of a tee and nowhere else: a deeper neck would show the chest between, a
+/// roll neck stands higher. A hood and a closed suit leave no room for it.
+pub(super) fn suits(neck: &str, top: &str, over: &str) -> bool {
+    of(neck).goes != Goes::Collar
+        || top == "tee" && !matches!(over, "hoodie" | "suit" | "breastplate")
+}
+
+/// How steeply the foot stands in a shoe, in radians: a heel holds the ankle
+/// up while the toes stay flat. The shoe is sculpted on a foot that stands so.
+pub(super) fn steep(name: &str) -> f32 {
+    match name {
+        "heels" => 0.31,
+        "cowboy" => 0.13,
+        _ => 0.0,
+    }
+}
+
+// Everyday, the second rack.
+const BIKER: Kind = Kind {
+    stuff: Stuff::Leather,
+    parts: &[
+        hide(Dye::Main(1.0)),
+        cloth(Dye::Lining(0.55)),
+        hide(Dye::Accent(0.92)),
+        hide(Dye::Main(0.80)),
+        STEEL,
+    ],
+    ..JACKET
+};
+
+const TURTLENECK: Kind = Kind {
+    // Its ribs are the sheet's: finer stitches would swim between them.
+    stuff: Stuff::Wool,
+    parts: &[
+        cloth(Dye::Main(1.0)),
+        cloth(Dye::Main(0.78)),
+        cloth(Dye::Accent(1.0)),
+    ],
+    goes: Goes::Tucked,
+    ..TEE
+};
+const DENIM: Kind = Kind {
+    stuff: Stuff::Denim,
+    parts: &[
+        cloth(Dye::Main(1.0)),
+        cloth(Dye::Main(1.25)),
+        // The thread is copper on every denim that does not say otherwise.
+        cloth(Dye::AccentOr([0.52, 0.29, 0.05])),
+        UNUSED,
+        metal([0.42, 0.26, 0.14]),
+    ],
+    ..JACKET
+};
+
+const TRENCH: Kind = Kind {
+    stuff: Stuff::Cotton,
+    parts: &[
+        cloth(Dye::Main(1.0)),
+        cloth(Dye::Lining(0.55)),
+        horn([0.060, 0.034, 0.020]),
+        cloth(Dye::Main(0.86)),
+    ],
+    ..COAT
+};
+const POLO: Kind = Kind {
+    parts: &[
+        cloth(Dye::Main(1.0)),
+        cloth(Dye::Main(0.78)),
+        cloth(Dye::Accent(0.72)),
+        horn([0.60, 0.50, 0.36]),
+    ],
+    ..TEE
+};
+
+const BLAZER: Kind = Kind {
+    parts: &[
+        cloth(Dye::Main(1.0)),
+        cloth(Dye::Lining(0.60)),
+        horn([0.045, 0.028, 0.018]),
+        // The cloth in its breast pocket.
+        silk(Dye::AccentOr([0.70, 0.68, 0.62])),
+    ],
+    ..JACKET
+};
+const PARKA: Kind = Kind {
+    stuff: Stuff::Cotton,
+    parts: &[
+        cloth(Dye::Main(1.0)),
+        cloth(Dye::Main(0.62)),
+        // The fur on its hood.
+        cloth(Dye::AccentOr([0.42, 0.31, 0.20])),
+        UNUSED,
+        STEEL,
+    ],
+    least: 0.05,
+    ..JACKET
+};
+const BLOUSE: Kind = Kind {
+    parts: &[
+        silk(Dye::Main(1.0)),
+        silk(Dye::Main(0.78)),
+        silk(Dye::Accent(0.88)),
+    ],
+    ..TOP
+};
+
+const CARDIGAN: Kind = Kind {
+    parts: &[
+        cloth(Dye::Main(1.0)),
+        cloth(Dye::Main(0.72)),
+        cloth(Dye::Accent(0.80)),
+    ],
+    least: 0.05,
+    ..JACKET
+};
+const PUFFER: Kind = Kind {
+    stuff: Stuff::Shell,
+    parts: &[
+        part(Dye::Main(1.0), 0.66, 0.0, true),
+        cloth(Dye::Lining(0.60)),
+        // The tape of its zip.
+        part(Dye::Accent(0.35), 0.70, 0.0, false),
+    ],
+    ..JACKET
+};
+
+/// What is worn beneath a kimono shows at its neck, and is white.
+const KIMONO: Kind = Kind {
+    parts: &[
+        silk(Dye::Main(1.0)),
+        silk(Dye::Lining(0.62)),
+        cloth(Dye::Always([0.72, 0.70, 0.65])),
+        silk(Dye::Accent(0.40)),
+        silk(Dye::Always([0.62, 0.16, 0.10])),
+        silk(Dye::Main(0.52)),
+    ],
+    goes: Goes::Alone,
+    least: 0.40,
+    ..SHIRT
+};
+
+/// Its band and what shows below its swags are of the second colour.
+const GOWN: Kind = Kind {
+    parts: &[
+        silk(Dye::Main(1.0)),
+        silk(Dye::Main(0.60)),
+        silk(Dye::Accent(0.62)),
+    ],
+    goes: Goes::Alone,
+    least: 0.45,
+    ..SHIRT
+};
+
+/// Striped in its second colour, undyed wool and a darker shade of its own.
+const PONCHO: Kind = Kind {
+    parts: &[
+        cloth(Dye::Main(1.0)),
+        cloth(Dye::Main(0.60)),
+        cloth(Dye::AccentOr([0.46, 0.13, 0.05])),
+        cloth(Dye::Always([0.62, 0.54, 0.42])),
+        cloth(Dye::Main(0.38)),
+    ],
+    ..JACKET
+};
+
+/// The mail is what its colour dyes; the tabard over it has the second.
+const MAIL: Kind = Kind {
+    stuff: Stuff::Mail,
+    parts: &[
+        part(Dye::Main(1.0), 0.44, 0.88, false),
+        hide(Dye::Always([0.045, 0.034, 0.028])),
+        cloth(Dye::AccentOr([0.30, 0.030, 0.026])),
+        hide(Dye::Always(BROWN)),
+        STEEL,
+        cloth(Dye::Always([0.55, 0.40, 0.14])),
+    ],
+    least: 0.10,
+    ..JACKET
+};
+
+/// Faced with silk, and buttoned in brass.
+const TAILCOAT: Kind = Kind {
+    parts: &[
+        cloth(Dye::Main(1.0)),
+        silk(Dye::Lining(0.62)),
+        silk(Dye::Accent(0.45)),
+        UNUSED,
+        GOLD,
+    ],
+    least: 0.12,
+    ..JACKET
+};
+
+/// Its dots are pale on every colour.
+const SUNDRESS: Kind = Kind {
+    parts: &[
+        cloth(Dye::Main(1.0)),
+        cloth(Dye::Main(0.72)),
+        cloth(Dye::Accent(0.60)),
+        cloth(Dye::Always([0.72, 0.69, 0.62])),
+    ],
+    goes: Goes::Alone,
+    least: 0.30,
+    ..SHIRT
+};
+
+/// The sash is red, or of the second colour; the lace is leather.
+const PIRATE: Kind = Kind {
+    parts: &[
+        cloth(Dye::Main(1.0)),
+        cloth(Dye::Main(0.76)),
+        cloth(Dye::AccentOr([0.34, 0.035, 0.030])),
+        hide(Dye::Always(BROWN)),
+    ],
+    ..SHIRT
+};
+
+/// One colour throughout, with a black belt or one of the second colour.
+const GI: Kind = Kind {
+    parts: &[
+        cloth(Dye::Main(1.0)),
+        cloth(Dye::Main(0.74)),
+        cloth(Dye::Main(0.88)),
+        cloth(Dye::AccentOr([0.018, 0.017, 0.018])),
+    ],
+    least: 0.10,
+    ..SHIRT
+};
+
+/// Bound and laced in its second colour, over a dark gap down the front.
+const CORSET: Kind = Kind {
+    parts: &[
+        silk(Dye::Main(1.0)),
+        cloth(Dye::Lining(0.55)),
+        silk(Dye::AccentOr([0.55, 0.47, 0.34])),
+        cloth(Dye::Main(0.22)),
+        GOLD,
+    ],
+    ..SHIRT
+};
+
+/// Its borders are woven in the second colour, with a line beside them.
+const SARI: Kind = Kind {
+    parts: &[
+        silk(Dye::Main(1.0)),
+        silk(Dye::Main(0.72)),
+        silk(Dye::AccentOr([0.52, 0.34, 0.09])),
+        silk(Dye::Always([0.60, 0.44, 0.18])),
+    ],
+    goes: Goes::Alone,
+    least: 0.45,
+    ..SHIRT
+};
+
 /// The ways of the garment of a name.
 pub(super) fn of(name: &str) -> &'static Kind {
     match name {
@@ -306,6 +704,42 @@ pub(super) fn of(name: &str) -> &'static Kind {
         "sandals" => &SANDALS,
         "techboots" => &TECH_BOOTS,
         "sneakers" => &SNEAKERS,
+        // More for the legs, the feet, the hands and the neck.
+        "wide" => &WIDE,
+        "dungarees" => &DUNGAREES,
+        "pleated" => &PLEATED,
+        "kilt" => &KILT,
+        "loafers" => &LOAFERS,
+        "heels" => &HEELS,
+        "cowboy" => &COWBOY,
+        "greaves" => &GREAVES,
+        "gloves" => &GLOVES,
+        "mittens" => &MITTENS,
+        "gauntlets" => &GAUNTLETS,
+        "scarf" => &SCARF,
+        "tie" | "bow" => &TIE,
+        // Everyday, the second rack.
+        "biker" => &BIKER,
+        "turtleneck" => &TURTLENECK,
+        "denim" => &DENIM,
+        "trench" => &TRENCH,
+        "polo" => &POLO,
+        "blazer" => &BLAZER,
+        "parka" => &PARKA,
+        "blouse" => &BLOUSE,
+        "cardigan" => &CARDIGAN,
+        "puffer" => &PUFFER,
+        // Of other times and places, and for feasts.
+        "kimono" => &KIMONO,
+        "gown" => &GOWN,
+        "poncho" => &PONCHO,
+        "mail" => &MAIL,
+        "tailcoat" => &TAILCOAT,
+        "sundress" => &SUNDRESS,
+        "pirate" => &PIRATE,
+        "gi" => &GI,
+        "corset" => &CORSET,
+        "sari" => &SARI,
         _ => &TEE,
     }
 }

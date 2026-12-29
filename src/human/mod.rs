@@ -47,6 +47,9 @@ pub(crate) fn build(
         .dressed
         .then(|| extras::fitted(&record.extras, &record.outfit));
     let outfit = outfit.as_ref();
+    if let Some(outfit) = outfit {
+        wear::stand(outfit, &mut shaped);
+    }
     // Shoes raise whoever stands in them.
     let lift = outfit.map_or(0.0, |outfit| wear::lift(outfit, &shaped));
     shaped

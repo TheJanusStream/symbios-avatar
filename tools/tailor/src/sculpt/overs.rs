@@ -314,7 +314,7 @@ fn tailored(b: &Body, cut: &Cut) -> Vec<Form> {
 /// What the notch between a lapel and its collar looks onto: without it one
 /// sees into the dark under the collar. `y` is the height of the lapel's tip,
 /// and it reaches from the front edge, at `x` at the neck, out to `wide`.
-fn gorge(f: &mut Form, w: &Field, edge: &dyn Fn(f32) -> f32, [x, wide]: [f32; 2], y: f32) {
+pub fn gorge(f: &mut Form, w: &Field, edge: &dyn Fn(f32) -> f32, [x, wide]: [f32; 2], y: f32) {
     f.sheet(MAIN, 0.0030, 0.0032, [16, 16], |u, v| {
         let y = y - 0.030 + 0.062 * v;
         let inner = edge(y).min(x + 0.004) + 0.004;
@@ -325,7 +325,7 @@ fn gorge(f: &mut Form, w: &Field, edge: &dyn Fn(f32) -> f32, [x, wide]: [f32; 2]
 
 /// A front edge rolled over on itself, from the height `lo` up to the neck:
 /// `out` is its outer edge, `puff` how high the roll stands.
-fn lapel(
+pub fn lapel(
     f: &mut Form,
     w: &Field,
     [lo, hi]: [f32; 2],

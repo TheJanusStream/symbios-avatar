@@ -8,9 +8,10 @@
 
 use std::collections::{HashMap, HashSet};
 
+use symbios_avatar::dress::SHOES;
 use symbios_avatar::face::eye::Iris;
 use symbios_avatar::{
-    Archetype, Avatar, AvatarConfig, AvatarRecord, HumanoidParams, Limb, Vec3, Zone,
+    Archetype, Avatar, AvatarConfig, AvatarRecord, HumanoidParams, Limb, MeshKind, Vec3, Zone,
 };
 
 /// Builds a person bare, so that no skin is missing under their clothes, and
@@ -220,6 +221,49 @@ fn a_person_stands_on_the_ground_shod_or_bare() {
             .map(|drawn| drawn.mesh.bounds().0.y)
             .fold(f32::MAX, f32::min);
         assert!(lowest.abs() < 2e-3, "{who}: dressed on y = {lowest}");
+    }
+}
+
+#[test]
+fn every_shoe_stands_on_its_toe_and_its_heel() {
+    // A heel that ends above the floor passes the test above on its toe alone.
+    for (femininity, mass) in [(0.0, 0.0), (1.0, -1.0), (-1.0, 2.0)] {
+        for style in SHOES.iter().filter(|style| **style != "none") {
+            let mut record = build(femininity, mass, 0.2);
+            for garment in [
+                &mut record.outfit.top,
+                &mut record.outfit.over,
+                &mut record.outfit.trousers,
+            ] {
+                garment.style = "none".into();
+            }
+            record.outfit.shoes.style = (*style).into();
+            record.sanitize();
+            let avatar = Avatar::build_for_shape(&record).expect("a person builds");
+            let shoe: Vec<Vec3> = avatar
+                .meshes
+                .iter()
+                .filter(|drawn| drawn.kind == MeshKind::Cloth)
+                .flat_map(|drawn| &drawn.mesh.positions)
+                .copied()
+                .filter(|at| at.x > 0.0)
+                .collect();
+            let back = shoe.iter().fold(f32::MAX, |low, at| low.min(at.z));
+            let front = shoe.iter().fold(f32::MIN, |high, at| high.max(at.z));
+            let lowest = |from: f32, to: f32| {
+                let part = |at: &&Vec3| (from..=to).contains(&((at.z - back) / (front - back)));
+                shoe.iter()
+                    .filter(part)
+                    .map(|at| at.y)
+                    .fold(f32::MAX, f32::min)
+            };
+            let (heel, ball) = (lowest(0.0, 0.3), lowest(0.5, 0.8));
+            println!("{style}: heel {heel}, ball {ball}");
+            assert!(
+                heel.max(ball) < 8e-3,
+                "{style} on {femininity} {mass}: heel at {heel}, ball at {ball}"
+            );
+        }
     }
 }
 

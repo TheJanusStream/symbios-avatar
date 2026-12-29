@@ -811,7 +811,7 @@ fn the_outfit_matches_its_schema_in_every_direction() {
     // declared, what is declared is written, the promised defaults are the
     // written ones, and the declared bounds are the ones `sanitize` enforces.
     use symbios_avatar::dress::surface::{ROTATION_RANGE, SCALE_RANGE};
-    use symbios_avatar::dress::{SLEEVE_RANGE, TROUSER_RANGE};
+    use symbios_avatar::dress::{FIT_RANGE, SLEEVE_RANGE, TROUSER_RANGE};
     use symbios_avatar::{GarmentTexture, OutfitParams, SurfaceConfig};
 
     let defs = lexicon("defs");
@@ -826,9 +826,12 @@ fn the_outfit_matches_its_schema_in_every_direction() {
         &mut dressed.over,
         &mut dressed.trousers,
         &mut dressed.shoes,
+        &mut dressed.hands,
+        &mut dressed.neck,
     ] {
         garment.texture = woven();
         garment.accent = Some([0.5; 3]);
+        garment.fit = 0.4;
     }
     let written = serde_json::to_value(&dressed).expect("serialises");
     for (fragment, value) in [
@@ -837,6 +840,8 @@ fn the_outfit_matches_its_schema_in_every_direction() {
         ("over", &written["over"]),
         ("trousers", &written["trousers"]),
         ("shoes", &written["shoes"]),
+        ("hands", &written["hands"]),
+        ("neck", &written["neck"]),
         ("garmentTexture", &written["top"]["texture"]),
     ] {
         let declared = property_names(&defs["defs"][fragment]);
@@ -866,10 +871,42 @@ fn the_outfit_matches_its_schema_in_every_direction() {
         }
     }
 
+    // The names a slot's style can have are those the crate can draw.
+    {
+        use symbios_avatar::dress::{HANDS, NECKS, OVERS, SHOES, TOPS, TROUSERS};
+        for (fragment, styles) in [
+            ("top", &TOPS[..]),
+            ("over", &OVERS[..]),
+            ("trousers", &TROUSERS[..]),
+            ("shoes", &SHOES[..]),
+            ("hands", &HANDS[..]),
+            ("neck", &NECKS[..]),
+        ] {
+            let known = &defs["defs"][fragment]["properties"]["style"]["knownValues"];
+            let mut known: Vec<&str> = known
+                .as_array()
+                .expect("a list of names")
+                .iter()
+                .map(|name| name.as_str().expect("a name"))
+                .collect();
+            let mut styles = styles.to_vec();
+            known.sort_unstable();
+            styles.sort_unstable();
+            assert_eq!(known, styles, "{fragment}: the lexicon lists other styles");
+        }
+    }
+
     // The scalar defaults a reader that omits a field is promised.
     let plain = serde_json::to_value(OutfitParams::default()).expect("serialises");
-    for fragment in ["top", "over", "trousers", "shoes"] {
-        for (field, value) in plain[fragment].as_object().expect("an object") {
+    // Bare hands and a bare neck are not written, and are what is promised.
+    let own = OutfitParams::default();
+    let bare = [("hands", &own.hands), ("neck", &own.neck)].map(|(name, own)| {
+        assert!(plain.get(name).is_none(), "an empty `{name}` is written");
+        (name, serde_json::to_value(own).expect("serialises"))
+    });
+    let every = ["top", "over", "trousers", "shoes"].map(|name| (name, plain[name].clone()));
+    for (fragment, garment) in every.into_iter().chain(bare) {
+        for (field, value) in garment.as_object().expect("an object") {
             assert_eq!(
                 &defs["defs"][fragment]["properties"][field]["default"], value,
                 "{fragment}#{field}: the lexicon promises a different default"
@@ -889,6 +926,12 @@ fn the_outfit_matches_its_schema_in_every_direction() {
     for (fragment, field, range) in [
         ("top", "length", SLEEVE_RANGE),
         ("trousers", "length", TROUSER_RANGE),
+        ("top", "fit", FIT_RANGE),
+        ("over", "fit", FIT_RANGE),
+        ("trousers", "fit", FIT_RANGE),
+        ("shoes", "fit", FIT_RANGE),
+        ("hands", "fit", FIT_RANGE),
+        ("neck", "fit", FIT_RANGE),
         ("garmentTexture", "scale", SCALE_RANGE),
         ("garmentTexture", "rotation", ROTATION_RANGE),
     ] {

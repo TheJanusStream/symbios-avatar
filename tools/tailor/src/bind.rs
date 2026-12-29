@@ -19,6 +19,42 @@ pub struct Figure {
 }
 
 impl Figure {
+    /// The figure standing as the shoes of a name hold its feet: the ankles as
+    /// high as their heels lift them, and the balls of the feet where they are
+    /// without.
+    pub fn in_shoes(axes: &[(&str, f64)], shoes: &str) -> Self {
+        let mut own = Self::of(axes);
+        let mut wire = serde_like(axes);
+        for garment in [
+            &mut wire.outfit.top,
+            &mut wire.outfit.over,
+            &mut wire.outfit.trousers,
+        ] {
+            garment.style = "none".into();
+        }
+        wire.outfit.shoes.style = shoes.into();
+        wire.sanitize();
+        let config = AvatarConfig {
+            atlas: 16,
+            ..Default::default()
+        };
+        let avatar = Avatar::build_with(&wire, &config).expect("a person builds");
+        // Whatever sole it was sewn with last is not part of the figure.
+        let lift = avatar.rig.joints[21].position.y - own.joints[21].y;
+        let down = |at: Vec3| at - Vec3::Y * lift;
+        own.skin.points = avatar
+            .parts
+            .body
+            .positions
+            .iter()
+            .copied()
+            .map(down)
+            .collect();
+        own.skin.shade();
+        own.joints = avatar.rig.joints.iter().map(|j| down(j.position)).collect();
+        own
+    }
+
     /// `axes` are paths of the record's wire form, and values.
     pub fn of(axes: &[(&str, f64)]) -> Self {
         let mut wire = serde_like(axes);
@@ -86,7 +122,7 @@ fn serde_like(axes: &[(&str, f64)]) -> AvatarRecord {
 
 /// Bodies the binding is made to follow: how every point of each differs from
 /// the garment's own body, both as tall as that one.
-pub fn others(base: &Figure, femininity: f64) -> Vec<Vec<Vec3>> {
+pub fn others(base: &Figure, femininity: f64, shoes: Option<&str>) -> Vec<Vec<Vec3>> {
     let mut asked: Vec<Vec<(&str, f64)>> =
         vec![vec![("femininity", -femininity)], vec![("femininity", 0.0)]];
     for (axis, low, high) in [
@@ -108,7 +144,8 @@ pub fn others(base: &Figure, femininity: f64) -> Vec<Vec<Vec3>> {
     asked
         .par_iter()
         .map(|axes| {
-            let other = Figure::of(axes);
+            let other =
+                shoes.map_or_else(|| Figure::of(axes), |shoes| Figure::in_shoes(axes, shoes));
             let scale = base.height / other.height;
             other
                 .skin
@@ -124,32 +161,30 @@ pub fn others(base: &Figure, femininity: f64) -> Vec<Vec<Vec3>> {
 /// How many points of the skin hold all the cloth there is.
 pub const ANCHORS: usize = 1024;
 
-/// Those points: spread evenly over the left half and a little beyond, closer
-/// together on the feet, where shoes are small.
-pub fn anchors(body: &Figure) -> Vec<u16> {
-    let points = &body.skin.points;
-    let neck = body.joints[15].y;
-    let own: Vec<usize> = (0..points.len())
-        .filter(|&i| {
-            points[i].x > -0.13 && points[i].y < neck && points[i].x < body.joints[34].x + 0.03
-        })
+/// Those points, as they were picked for the first wardrobe: spread evenly over
+/// the left half and a little beyond, closer together on the feet, where shoes
+/// are small. What is sewn names them by their place in this list, so they stay
+/// what they are as long as the skin's points do: picked anew on a body that had
+/// changed a little, every garment kept from before hung on its neighbour's.
+pub fn anchors() -> Vec<u16> {
+    let kept = include_bytes!("../anchors.bin").as_chunks::<2>().0;
+    let kept: Vec<u16> = kept.iter().map(|two| u16::from_le_bytes(*two)).collect();
+    assert_eq!(kept.len(), ANCHORS, "as many as the engine reads");
+    kept
+}
+
+/// The points that hold what is worn on a hand: all there are from the middle
+/// of the lower arm down, by how far down the arm each point of the left half
+/// lies, in hundredths as the file has it. The common ones are too few there to
+/// tell one finger from the next. The engine finds the same list by the same
+/// rule, so the file says no more than that a garment hangs on it.
+pub fn on_hand(along: &[i32]) -> Vec<u16> {
+    let on: Vec<u16> = (0..along.len())
+        .filter(|&k| along[k] >= 62)
+        .map(|k| k as u16)
         .collect();
-    let size = |i: usize| if points[i].y < 0.12 { 1.9 } else { 1.0 };
-    let mut far = vec![f32::MAX; own.len()];
-    let mut picked = Vec::with_capacity(ANCHORS);
-    let mut next = 0;
-    while picked.len() < ANCHORS {
-        picked.push(own[next] as u16);
-        let from = points[own[next]];
-        for (far, &i) in far.iter_mut().zip(&own) {
-            *far = far.min(points[i].distance(from) * size(i));
-        }
-        next = (0..own.len())
-            .max_by(|&a, &b| far[a].total_cmp(&far[b]))
-            .unwrap();
-    }
-    picked.sort_unstable();
-    picked
+    assert!(on.len() <= ANCHORS, "a place in the list is ten bits");
+    on
 }
 
 /// One cloth point's hold: which anchors, and their shares.
@@ -178,7 +213,9 @@ pub fn hold(
     body: &Figure,
     others: &[Vec<Vec3>],
     way: &Way,
+    wings: f32,
     anchors: &[u16],
+    about: f32,
 ) -> Vec<Hold> {
     let count = body.skin.points.len();
     let near = crate::mesh::neighbours(cloth.points.len(), &cloth.triangles);
@@ -209,6 +246,20 @@ pub fn hold(
             1.0 - (1.0 - way.arms) * arm
         })
         .collect();
+    // The arm's own skin, for the deep end of a hanging sleeve.
+    let of_arm: Vec<bool> = body
+        .hold
+        .iter()
+        .map(|hold| {
+            hold.iter()
+                .filter(|(j, _)| matches!(j, 16 | 17 | 28 | 29 | 33..77))
+                .map(|(_, w)| w)
+                .sum::<f32>()
+                > 0.6
+        })
+        .collect();
+    // Below the knees nothing is a sleeve's.
+    let knee = body.joints[6].y + 0.10;
     let skin = Tree::new(&body.skin);
     let mut shares: Vec<Vec<f32>> = cloth
         .points
@@ -216,9 +267,11 @@ pub fn hold(
         .zip(&cloth.normals)
         .map(|(&p, &n)| {
             let far: Vec<f32> = body.skin.points.iter().map(|q| q.distance(p)).collect();
+            let wing = p.x.abs() > wings && p.y > knee;
+            let of = |i: usize| !wing || of_arm[i];
             let nearest = |fits: &dyn Fn(usize) -> bool| {
                 (0..count)
-                    .filter(|&i| !of_head[i] && weight[i] > 0.3 && fits(i))
+                    .filter(|&i| !of_head[i] && weight[i] > 0.3 && of(i) && fits(i))
                     .min_by(|&a, &b| far[a].total_cmp(&far[b]))
             };
             let closest = nearest(&|_| true).unwrap();
@@ -244,7 +297,7 @@ pub fn hold(
             let wide = (least * 0.7).max(way.soft);
             // Below the hips a skirt is held by both thighs, more and more.
             let hips = body.joints[3].y + 0.03;
-            let loose = way.free && p.y < hips;
+            let loose = way.free && p.y < hips && !wing;
             let wide = if loose {
                 wide.max((hips - p.y) * 0.45).min(0.13)
             } else {
@@ -253,10 +306,10 @@ pub fn hold(
             let mut row: Vec<f32> = (0..count)
                 .map(|i| {
                     let d = (far[i] - least) / wide;
-                    if of_head[i] || d > 2.2 {
+                    if of_head[i] || d > 2.2 || !of(i) {
                         return 0.0;
                     }
-                    let faces = if loose {
+                    let faces = if loose || wing {
                         1.0
                     } else {
                         smooth(-0.3, 0.4, out.dot(body.skin.normals[i]))
@@ -331,7 +384,7 @@ pub fn hold(
         .points
         .par_iter()
         .zip(&shares)
-        .map(|(&p, row)| few(p, row, body, others, anchors))
+        .map(|(&p, row)| few(p, row, body, others, anchors, about))
         .collect()
 }
 
@@ -342,14 +395,22 @@ pub fn smooth(a: f32, b: f32, x: f32) -> f32 {
 
 /// The few anchors that do what the many points would: spread over the patch,
 /// and weighted so that they move and turn the cloth as the whole patch does.
-fn few(p: Vec3, row: &[f32], body: &Figure, others: &[Vec<Vec3>], anchors: &[u16]) -> Hold {
+/// `reach` is how far about itself an anchor speaks for the skin, in metres.
+fn few(
+    p: Vec3,
+    row: &[f32],
+    body: &Figure,
+    others: &[Vec<Vec3>],
+    anchors: &[u16],
+    reach: f32,
+) -> Hold {
     let points = &body.skin.points;
     let own: Vec<usize> = (0..row.len()).filter(|&i| row[i] > 1e-4).collect();
     // How much of the patch lies about each anchor.
     let mut about = vec![0.0f32; anchors.len()];
     for &i in &own {
         for (sum, &a) in about.iter_mut().zip(anchors) {
-            let d = points[i].distance(points[usize::from(a)]) / 0.022;
+            let d = points[i].distance(points[usize::from(a)]) / reach;
             if d < 3.0 {
                 *sum += row[i] * (-d * d).exp();
             }

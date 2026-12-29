@@ -11,14 +11,14 @@ use super::form::{Field, Form, Grid, edge, field, join, meet};
 
 /// A shoe's own frame: from the ankle to the toes, outward, and up.
 #[derive(Clone, Copy)]
-struct Foot {
-    ankle: Vec3,
-    fore: Vec3,
-    out: Vec3,
+pub(super) struct Foot {
+    pub(super) ankle: Vec3,
+    pub(super) fore: Vec3,
+    pub(super) out: Vec3,
 }
 
 impl Foot {
-    fn new(b: &Body) -> Self {
+    pub(super) fn new(b: &Body) -> Self {
         let (a, t) = (b.ankle(), b.toe());
         let fore = Vec3::new(t.x - a.x, 0.0, t.z - a.z).normalize();
         Self {
@@ -27,7 +27,7 @@ impl Foot {
             out: Vec3::new(fore.z, 0.0, -fore.x),
         }
     }
-    fn to(&self, p: Vec3) -> (f32, f32, f32) {
+    pub(super) fn to(&self, p: Vec3) -> (f32, f32, f32) {
         let q = Vec3::new(p.x.abs(), p.y, p.z) - self.ankle;
         (q.dot(self.fore), q.dot(self.out), p.y)
     }
@@ -35,14 +35,14 @@ impl Foot {
 
 /// The distance to a closed outline on the floor, held on a millimetre grid.
 #[derive(Clone)]
-struct Plan {
+pub(super) struct Plan {
     low: Vec2,
     size: [usize; 2],
     d: Arc<Vec<f32>>,
 }
 
 impl Plan {
-    fn new(k: &[[f32; 2]]) -> Self {
+    pub(super) fn new(k: &[[f32; 2]]) -> Self {
         let n = k.len();
         let at = |i: usize| Vec2::from(k[i % n]);
         let mut line = Vec::new();
@@ -86,7 +86,7 @@ impl Plan {
         }
     }
     /// Without the ridge down the middle, for what swells over the outline.
-    fn soft(&self) -> Self {
+    pub(super) fn soft(&self) -> Self {
         let mut d = (*self.d).clone();
         let [n, m] = self.size;
         for _ in 0..70 {
@@ -102,7 +102,7 @@ impl Plan {
             ..self.clone()
         }
     }
-    fn at(&self, s: f32, u: f32) -> f32 {
+    pub(super) fn at(&self, s: f32, u: f32) -> f32 {
         let g = (Vec2::new(s, u) - self.low) * 1000.0;
         let q = g.clamp(
             Vec2::ZERO,
@@ -115,17 +115,17 @@ impl Plan {
     }
 }
 
-type Keys = Vec<(f32, f32)>;
+pub(super) type Keys = Vec<(f32, f32)>;
 
 /// The upper drawn over a last: an outline, the heights it starts and ends at
 /// over the length, and how square its shoulders are.
-struct Last {
-    plan: Plan,
-    base: Keys,
-    top: Keys,
-    square: Keys,
-    wide: f32,
-    lean: f32,
+pub(super) struct Last {
+    pub(super) plan: Plan,
+    pub(super) base: Keys,
+    pub(super) top: Keys,
+    pub(super) square: Keys,
+    pub(super) wide: f32,
+    pub(super) lean: f32,
 }
 
 impl Last {
@@ -137,7 +137,7 @@ impl Last {
         let a = (1.0 + (self.plan.at(s, u) + self.lean * (y - base).max(0.0)) / self.wide).max(0.0);
         (a.powf(e) + v.powf(e)).powf(1.0 / e) - 1.0
     }
-    fn at(&self, s: f32, u: f32, y: f32) -> f32 {
+    pub(super) fn at(&self, s: f32, u: f32, y: f32) -> f32 {
         const H: f32 = 0.0015;
         let slope = Vec3::new(
             self.raw(s + H, u, y) - self.raw(s - H, u, y),
@@ -150,7 +150,11 @@ impl Last {
 
 /// The shaft of a boot as a tube over the calf: the skin there, eased and
 /// evened out.
-fn shaft(b: &Body, top: f32, ease: impl Fn(f32) -> f32 + Send + Sync + 'static) -> Field {
+pub(super) fn shaft(
+    b: &Body,
+    top: f32,
+    ease: impl Fn(f32) -> f32 + Send + Sync + 'static,
+) -> Field {
     let bare = Wrap::of(&b.skin, 0.06, top + 0.05, true)
         .drop(0.13)
         .smooth(6);
@@ -158,7 +162,7 @@ fn shaft(b: &Body, top: f32, ease: impl Fn(f32) -> f32 + Send + Sync + 'static) 
 }
 
 /// The box round a pair of shoes as high as `top`.
-fn room(lift: f32, top: f32, cell: f32) -> Form {
+pub(super) fn room(lift: f32, top: f32, cell: f32) -> Form {
     Form::new(
         Vec3::new(-0.21, -lift - 0.008, -0.14),
         Vec3::new(0.21, top + 0.02, 0.27),
@@ -166,13 +170,21 @@ fn room(lift: f32, top: f32, cell: f32) -> Form {
     )
 }
 
-const HIDE: usize = 0;
-const DARK: usize = 1;
-const SOLE: usize = 2;
-const METAL: usize = 3;
+pub(super) const HIDE: usize = 0;
+pub(super) const DARK: usize = 1;
+pub(super) const SOLE: usize = 2;
+pub(super) const METAL: usize = 3;
 
 /// A sole that follows the seat, and a heel if there is one.
-fn sole(f: &mut Form, foot: Foot, plan: &Plan, seat: Keys, lift: f32, thick: f32, heel: bool) {
+pub(super) fn sole(
+    f: &mut Form,
+    foot: Foot,
+    plan: &Plan,
+    seat: Keys,
+    lift: f32,
+    thick: f32,
+    heel: bool,
+) {
     let (own, line) = (plan.clone(), seat.clone());
     f.add(SOLE, 0.0, move |p| {
         let (s, u, y) = foot.to(p);
@@ -196,7 +208,7 @@ fn sole(f: &mut Form, foot: Foot, plan: &Plan, seat: Keys, lift: f32, thick: f32
 }
 
 /// A buckle: a frame and its pin at `a` along the strap and `v` across it.
-fn buckle(a: f32, v: f32, half: Vec2) -> f32 {
+pub(super) fn buckle(a: f32, v: f32, half: Vec2) -> f32 {
     let hole = half - 0.0043;
     let ring = edge(a.abs() - half.x, v.abs() - half.y, 0.003).max(-edge(
         a.abs() - hole.x,

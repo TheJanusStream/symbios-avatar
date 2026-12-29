@@ -189,7 +189,13 @@ pub(super) fn hang(garment: &Garment, shaped: &Shaped) -> Vec<Vec3> {
 }
 
 impl Half {
-    pub fn of(garment: &Garment, shaped: &Shaped, template: &Template, end: Option<f32>) -> Self {
+    pub fn of(
+        garment: &Garment,
+        shaped: &Shaped,
+        template: &Template,
+        end: Option<f32>,
+        fit: f32,
+    ) -> Self {
         let size = scale(garment, shaped);
         let cloak = garment.name == "cloak";
         let lies = matches!(garment.name, "waistcoat" | "breastplate");
@@ -258,13 +264,18 @@ impl Half {
             scale: size,
             free: garment.free,
         };
+        if fit != 0.0 && !garment.foot {
+            half.fitted(fit, shaped);
+        }
         half.shade();
         half.tuck();
         if matches!(
             super::kind::of(garment.name).goes,
             super::Goes::Skirt | super::Goes::Alone
-        ) || matches!(garment.name, "robe" | "coat" | "overcoat")
-        {
+        ) || matches!(
+            garment.name,
+            "robe" | "coat" | "overcoat" | "trench" | "cardigan"
+        ) {
             half.unline(None);
             half.supple(shaped);
         } else if cloak {
@@ -364,15 +375,14 @@ impl Half {
     }
 
     /// Presses the cloth to the skin where `over`, worn over it, leaves less
-    /// room than it takes, and lets it go `along` with that if asked.
-    pub fn press(&mut self, over: &Half, gone: &[bool], along: bool) {
+    /// room than it takes, and lets it go `along` with that if asked. It stays
+    /// at least `least` metres off the skin.
+    pub fn press(&mut self, over: &Half, gone: &[bool], along: bool, least: f32) {
         /// How far one cloth stays inside another: the light mesh of either
         /// strays from its sculpt by about as much.
         const APART: f32 = 0.005;
         /// How thick the outer cloth is, met from outside.
         const THICK: f32 = 0.007;
-        /// The least any cloth stands off the skin.
-        const LEAST: f32 = 0.0015;
         /// The least of a point whose triangle would come through, under an
         /// outer layer that hides the skin there.
         const SUNK: f32 = -0.006;
@@ -432,7 +442,7 @@ impl Half {
                 mixed
             };
         }
-        press(&mut self.points, deep, &|_| LEAST);
+        press(&mut self.points, deep, &|_| least);
         // Points that lie inside can still span a hollow: so do the middles
         // of their sides.
         let mut deep = vec![0.0f32; self.points.len()];
@@ -454,7 +464,7 @@ impl Half {
             buried[b] &= gone[a];
         }
         press(&mut self.points, deep, &|k| {
-            if buried[k] { SUNK } else { LEAST }
+            if buried[k] { SUNK } else { least }
         });
         self.tuck();
     }
@@ -567,6 +577,10 @@ impl Half {
                         .or_insert_with(|| {
                             let ends = [pa, pb].map(|k| &self.points[k as usize]);
                             let mut new = between(ends[0], ends[1], 0.5);
+                            // As far down as it is: a shorter cut would leave
+                            // its triangles hanging below the hem as shards.
+                            let along = ends[0].along.zip(ends[1].along);
+                            new.along = along.map(|(a, b)| (a + b) * 0.5);
                             new.skin = free::held(new.skin, new.at, false, free::FOLD, shaped);
                             self.points.push(new);
                             self.points.len() as u32 - 1
@@ -695,6 +709,131 @@ impl Half {
         sides.sort_unstable();
         sides.dedup();
         sides
+    }
+
+    /// Takes the cloth in toward the skin (`fit` below 0) or lets it out.
+    ///
+    /// It goes the way it already hangs off the skin, so that what was sewn
+    /// close - a collar, a waistband - stays close, and what is loose gets
+    /// looser, folds and all.
+    fn fitted(&mut self, fit: f32, shaped: &Shaped) {
+        /// How far off the skin the tightest cloth still lies, in metres.
+        const LEAST: f32 = 0.0045;
+        /// How much of the rest is taken in at the tight end.
+        const IN: f32 = 0.88;
+        /// How far the cloth is let out at the wide end, in metres, and by
+        /// how much of what it hung off the skin.
+        const OUT: f32 = 0.034;
+        const MORE: f32 = 1.1;
+        /// From where to where below the neck it is let out, and below the
+        /// upper edge of what begins at the waist.
+        const NECK: [f32; 2] = [0.06, 0.24];
+        const BAND: [f32; 2] = [0.035, 0.16];
+        /// How often the ways of neighbours are evened out.
+        const EVEN: usize = 6;
+        let ease = |[from, to]: [f32; 2], at: f32| {
+            let t = ((at - from) / (to - from)).clamp(0.0, 1.0);
+            t * t * (3.0 - 2.0 * t)
+        };
+        let size = self.scale;
+        let shoulder = shaped.joints[free::SHOULDER];
+        let neck = Vec3::new(0.0, shoulder.y + 0.05 * size, shoulder.z);
+        let high = self
+            .points
+            .iter()
+            .fold(f32::MIN, |high, p| high.max(p.at.y));
+        let below_waist = high < neck.y - 0.20 * size;
+        let mut moves: Vec<Vec3> = self
+            .points
+            .iter()
+            .map(|point| {
+                let more = if fit < 0.0 {
+                    // A skirt still has to let the legs stride, and a trouser
+                    // leg to go over the shoe.
+                    let kept = point.along.map_or(0.0, |along| {
+                        if self.free {
+                            0.75 * ease([-0.15, 0.10], along)
+                        } else if below_waist {
+                            0.60 * ease([0.76, 0.96], along)
+                        } else {
+                            0.0
+                        }
+                    });
+                    fit * IN * (1.0 - kept) * (point.gap - LEAST * size).max(0.0)
+                } else {
+                    let off = if below_waist {
+                        ease(BAND, (high - point.at.y) / size)
+                    } else {
+                        ease(NECK, point.at.distance(neck) / size)
+                    };
+                    // Cloth lies on what is under it and hangs from there.
+                    let hangs = 1.0 - 0.8 * ease([0.15, 0.85], point.out.y);
+                    fit * off * hangs * (OUT * size + MORE * point.gap.clamp(0.0, 0.026 * size))
+                };
+                point.out * more
+            })
+            .collect();
+        let sides = self.sides(&|_| true);
+        // What is let out hangs in one: each point goes as those round it do.
+        if fit > 0.0 {
+            for _ in 0..EVEN {
+                let mut sums = vec![(Vec3::ZERO, 0.0f32); moves.len()];
+                for &[a, b] in &sides {
+                    for (one, two) in [(a, b), (b, a)] {
+                        sums[one].0 += moves[two];
+                        sums[one].1 += 1.0;
+                    }
+                }
+                for (own, (sum, count)) in moves.iter_mut().zip(sums) {
+                    if count > 0.0 {
+                        *own = own.lerp(sum / count, 0.5);
+                    }
+                }
+            }
+        }
+        // What is sewn on - a button, a buckle - goes with the cloth it is on.
+        let cloth = self.largest(&sides);
+        for at in (0..moves.len()).filter(|&at| !cloth[at]) {
+            let own = &self.points[at];
+            let near = (0..moves.len())
+                .filter(|&k| cloth[k] && self.points[k].out.dot(own.out) > 0.5)
+                .map(|k| (self.points[k].at.distance_squared(own.at), k))
+                .min_by(|a, b| a.0.total_cmp(&b.0));
+            if let Some((_, near)) = near {
+                moves[at] = moves[near];
+            }
+        }
+        for (at, (point, way)) in self.points.iter_mut().zip(moves).enumerate() {
+            point.at += way;
+            point.gap += way.dot(point.out);
+            // The two halves meet in the middle.
+            point.at.x = if at < self.middle {
+                0.0
+            } else {
+                point.at.x.max(0.0005)
+            };
+        }
+    }
+
+    /// Which points belong to the largest piece that hangs together.
+    fn largest(&self, sides: &[[usize; 2]]) -> Vec<bool> {
+        let mut piece: Vec<usize> = (0..self.points.len()).collect();
+        fn head(piece: &mut [usize], mut at: usize) -> usize {
+            while piece[at] != at {
+                piece[at] = piece[piece[at]];
+                at = piece[at];
+            }
+            at
+        }
+        for &[a, b] in sides {
+            let (a, b) = (head(&mut piece, a), head(&mut piece, b));
+            piece[a.max(b)] = a.min(b);
+        }
+        let heads: Vec<usize> = (0..piece.len()).map(|at| head(&mut piece, at)).collect();
+        let mut count = vec![0usize; heads.len()];
+        heads.iter().for_each(|&at| count[at] += 1);
+        let most = (0..count.len()).max_by_key(|&at| (count[at], count.len() - at));
+        heads.iter().map(|&at| Some(at) == most).collect()
     }
 
     /// Keeps the inside of the cloth, seen at hems and openings, behind its
@@ -854,9 +993,10 @@ impl Half {
             .map(|&k| &self.points[self.corners[k as usize].point as usize])
     }
 
-    /// Keeps everything a little above the floor the shoes stand on.
-    pub fn rest_on(&mut self, floor: f32) {
-        let least = floor + 0.010 * self.scale;
+    /// Keeps everything this far above the floor, which is at nought, in metres
+    /// of the wearer's own size.
+    pub fn stay_above(&mut self, floor: f32) {
+        let least = floor * self.scale;
         for point in &mut self.points {
             point.at.y = point.at.y.max(least);
         }

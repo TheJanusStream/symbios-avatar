@@ -336,6 +336,13 @@ fn main() {
             record.reroll(record.seed);
         }
         let mut wire = serde_json::to_value(&record).expect("a record writes");
+        // Written only when they hold something, and still to be asked for.
+        for (slot, own) in [
+            ("hands", &record.outfit.hands),
+            ("neck", &record.outfit.neck),
+        ] {
+            wire["outfit"][slot] = serde_json::to_value(own).expect("a garment writes");
+        }
         let (mut dressed, mut arms, mut saved) = (true, 0.0f32, false);
         let mut hat = None;
         let mut extras = Vec::new();
@@ -395,6 +402,9 @@ fn main() {
                         }
                         if key == "accent" && at.get(key).is_none() {
                             at[key] = serde_json::json!([0, 0, 0]);
+                        }
+                        if key == "fit" && at.get(key).is_none() {
+                            at[key] = serde_json::json!(0);
                         }
                         at.get_mut(key)
                     });

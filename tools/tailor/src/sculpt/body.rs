@@ -10,6 +10,7 @@ use rayon::prelude::*;
 
 use super::form::{Field, Form, Grid, field};
 use crate::bind::Figure;
+use crate::mesh::Mesh;
 
 /// From 0 at `a` to 1 at `b`, eased.
 pub fn ss(a: f32, b: f32, x: f32) -> f32 {
@@ -47,6 +48,9 @@ pub struct Body {
     pub soft: Arc<Grid>,
     pub arm: Arc<Arm>,
     joints: Vec<Vec3>,
+    /// The left arm from the middle of its lower half on, to measure the hand
+    /// by when somebody asks.
+    hand: Mesh,
 }
 
 impl Body {
@@ -60,7 +64,25 @@ impl Body {
             soft,
             arm,
             joints: figure.joints.clone(),
+            hand: {
+                let from = figure.joints[34] * 0.55 + figure.joints[29] * 0.45;
+                let way = (figure.joints[34] - figure.joints[29]).normalize();
+                let skin = &figure.skin;
+                skin.only(|t| {
+                    skin.corners(t)
+                        .iter()
+                        .all(|p| (*p - from).dot(way) > 0.0 && p.x > 0.3)
+                })
+            },
         }
+    }
+    /// The distance to the skin of the left hand, finely enough for fingers.
+    pub fn hand(&self) -> Arc<Grid> {
+        Arc::new(Grid::of(&self.hand, 0.0018, 0.05, 0))
+    }
+    /// A joint of the figure's rig.
+    pub fn joint(&self, k: usize) -> Vec3 {
+        self.joints[k]
     }
     pub fn neck(&self) -> Vec3 {
         self.joints[10]
@@ -447,6 +469,29 @@ impl Wrap {
         for (own, other) in self.rows.iter_mut().zip(&other.rows) {
             for i in 0..N {
                 own[i] = own[i].max(other[i] + least);
+            }
+        }
+        self
+    }
+    /// Widens a leg toward what the hips wrap, wholly from `full` up and not at
+    /// all below `none`: one half of that is then what the leg grows out of,
+    /// and nobody sees where the one cloth ends and the other begins.
+    pub fn meets(mut self, hips: &Self, none: f32, full: f32) -> Self {
+        let last = hips.rows.len() - 1;
+        for k in 0..self.rows.len() {
+            let y = self.y(k);
+            let t = ss(none, full, y);
+            let row =
+                &hips.rows[(((y - hips.low) / hips.step).round().max(0.0) as usize).min(last)];
+            for i in 0..N {
+                let w = self.way[i];
+                // Toward the other leg the half ends at the midline.
+                let half = if w.x >= 0.0 {
+                    row[i]
+                } else {
+                    w.y.abs() * row[if w.y > 0.0 { N / 4 } else { 3 * N / 4 }]
+                };
+                self.rows[k][i] += (half - self.rows[k][i]) * t;
             }
         }
         self
