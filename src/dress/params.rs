@@ -1,9 +1,9 @@
 //! What a record asks an outfit to be.
 //!
-//! Four slots: a top, what is worn over it, trousers, and shoes; and two more
-//! that most people leave empty, for the hands and the neck. Each names a
-//! style ([`TOPS`], [`OVERS`], [`TROUSERS`], [`SHOES`], [`HANDS`], [`NECKS`]),
-//! an explicit colour, a
+//! Four slots: a top, what is worn over it, trousers, and shoes; and three more
+//! that most people leave empty, for the hands, the neck and the head. Each
+//! names a style ([`TOPS`], [`OVERS`], [`TROUSERS`], [`SHOES`], [`HANDS`],
+//! [`NECKS`], [`HEADS`]), an explicit colour, a
 //! second colour for the part that has one, how far down the limbs it runs,
 //! and optionally a texture to be made of. The colour and the length used to
 //! be something else, there used to be two slots of one style each, and this
@@ -33,6 +33,15 @@
 //! record again. In these two slots a name nobody knows is worn as `none`,
 //! which comes first in their lists: a stranger's bare hands are no loss, and
 //! gloves in the place of a ring would be.
+//!
+//! ## Head
+//!
+//! A hat came later still, by the same rules: `none` unless a record says
+//! otherwise, unwritten then, and `none` for a name nobody knows. There is one
+//! thing on a head. A hat the application hangs there itself
+//! ([`crate::AvatarConfig::hat`]) is worn instead of the record's, and so is a
+//! crown among its extras; and nobody wears one on a head that burns. The
+//! record keeps the hat in either case.
 //!
 //! ## Colour
 //!
@@ -131,7 +140,7 @@ const TROUSER_DYE: (f32, f32) = (0.61, 0.20);
 
 /// The styles a top comes in. The first is what an unknown name is worn as.
 /// A dress is one: its length is its skirt's.
-pub const TOPS: [&str; 13] = [
+pub const TOPS: [&str; 17] = [
     "tee",
     "top",
     "sweater",
@@ -146,11 +155,15 @@ pub const TOPS: [&str; 13] = [
     "gown",
     "sundress",
     "pirate",
+    "jersey",
+    "hanbok",
+    "cheongsam",
+    "caftan",
     NONE,
 ];
 
 /// The styles of what is worn over a top.
-pub const OVERS: [&str; 25] = [
+pub const OVERS: [&str; 31] = [
     "jacket",
     "shirt",
     "coat",
@@ -177,11 +190,18 @@ pub const OVERS: [&str; 25] = [
     "gi",
     "corset",
     "sari",
+    // For work and for play, and of courts and battlefields.
+    "bomber",
+    "labcoat",
+    "apron",
+    "raincoat",
+    "toga",
+    "plate",
     NONE,
 ];
 
 /// The styles of trousers, and what is worn instead of them.
-pub const TROUSERS: [&str; 10] = [
+pub const TROUSERS: [&str; 18] = [
     "jeans",
     "slims",
     "cargo",
@@ -192,11 +212,19 @@ pub const TROUSERS: [&str; 10] = [
     "dungarees",
     "pleated",
     "kilt",
+    "jumpsuit",
+    "leggings",
+    "joggers",
+    "breeches",
+    "harem",
+    "hakama",
+    "tutu",
+    "cuisses",
     NONE,
 ];
 
 /// The styles of shoes.
-pub const SHOES: [&str; 10] = [
+pub const SHOES: [&str; 15] = [
     "sneakers",
     "boots",
     "tallboots",
@@ -207,20 +235,52 @@ pub const SHOES: [&str; 10] = [
     "heels",
     "cowboy",
     "greaves",
+    "hightops",
+    "flats",
+    "rainboots",
+    "clogs",
+    "geta",
     NONE,
 ];
 
 /// The styles of what is worn on the hands.
-pub const HANDS: [&str; 4] = [NONE, "gloves", "mittens", "gauntlets"];
+pub const HANDS: [&str; 6] = [
+    NONE,
+    "gloves",
+    "mittens",
+    "gauntlets",
+    "fingerless",
+    "evening",
+];
 
 /// The styles of what is worn round the neck.
-pub const NECKS: [&str; 4] = [NONE, "scarf", "tie", "bow"];
+pub const NECKS: [&str; 7] = [NONE, "scarf", "tie", "bow", "bandana", "ruff", "garland"];
+
+/// The styles of what is worn on the head.
+pub const HEADS: [&str; 16] = [
+    NONE,
+    "beanie",
+    "cap",
+    "beret",
+    "bucket",
+    "straw",
+    "felt",
+    "furhat",
+    "tophat",
+    "turban",
+    "headscarf",
+    "sedge",
+    "tricorne",
+    "wizard",
+    "helm",
+    "kabuto",
+];
 
 /// The style of an empty slot.
 pub const NONE: &str = "none";
 
 /// What is for feasts, for other times and for other places.
-const ELSEWHERE: [&str; 18] = [
+const ELSEWHERE: [&str; 40] = [
     "tunic",
     "gown",
     "pirate",
@@ -239,6 +299,28 @@ const ELSEWHERE: [&str; 18] = [
     "techboots",
     "greaves",
     "gauntlets",
+    "tophat",
+    "sedge",
+    "tricorne",
+    "wizard",
+    "helm",
+    "kabuto",
+    "furhat",
+    "hanbok",
+    "cheongsam",
+    "caftan",
+    "toga",
+    "plate",
+    "breeches",
+    "harem",
+    "hakama",
+    "tutu",
+    "cuisses",
+    "clogs",
+    "geta",
+    "evening",
+    "ruff",
+    "garland",
 ];
 
 /// Whether a style is one people wear on an ordinary day, against those for
@@ -372,6 +454,9 @@ pub struct OutfitParams {
     pub hands: GarmentParams,
     /// What is worn round the neck, likewise.
     pub neck: GarmentParams,
+    /// What is worn on the head, likewise. How it sits says how large it is:
+    /// the brim, and how high it stands.
+    pub head: GarmentParams,
 }
 
 impl Default for OutfitParams {
@@ -391,6 +476,7 @@ impl Default for OutfitParams {
             shoes: plain("sneakers", [0.82, 0.80, 0.77], 1.0),
             hands: plain(NONE, [0.30, 0.19, 0.12], 1.0),
             neck: plain(NONE, [0.55, 0.16, 0.15], 1.0),
+            head: plain(NONE, [0.21, 0.24, 0.33], 1.0),
         }
     }
 }
@@ -405,12 +491,13 @@ impl OutfitParams {
         self.shoes.sanitize((0.0, 1.0), &defaults.shoes);
         self.hands.sanitize((0.0, 1.0), &defaults.hands);
         self.neck.sanitize((0.0, 1.0), &defaults.neck);
+        self.head.sanitize((0.0, 1.0), &defaults.head);
     }
 
-    /// The six slots, from the skin out as far as a top goes under a jacket,
-    /// and the two that came later last.
+    /// The seven slots, from the skin out as far as a top goes under a jacket,
+    /// and the three that came later last.
     #[must_use]
-    pub fn slots(&self) -> [&GarmentParams; 6] {
+    pub fn slots(&self) -> [&GarmentParams; 7] {
         [
             &self.top,
             &self.over,
@@ -418,6 +505,7 @@ impl OutfitParams {
             &self.shoes,
             &self.hands,
             &self.neck,
+            &self.head,
         ]
     }
 
@@ -440,11 +528,12 @@ fn dyed((hue, shade): (f32, f32)) -> [f32; 3] {
 
 impl Serialize for OutfitParams {
     fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        // The two later slots are only there when they say something.
+        // The three later slots are only there when they say something.
         let defaults = Self::default();
         let hands = self.hands != defaults.hands;
         let neck = self.neck != defaults.neck;
-        let fields = 4 + usize::from(hands) + usize::from(neck);
+        let head = self.head != defaults.head;
+        let fields = 4 + [hands, neck, head].map(usize::from).iter().sum::<usize>();
         let mut outfit = serializer.serialize_struct("OutfitParams", fields)?;
         outfit.serialize_field("top", &self.top)?;
         outfit.serialize_field("over", &self.over)?;
@@ -460,6 +549,11 @@ impl Serialize for OutfitParams {
         } else {
             outfit.skip_field("neck")?;
         }
+        if head {
+            outfit.serialize_field("head", &self.head)?;
+        } else {
+            outfit.skip_field("head")?;
+        }
         outfit.end()
     }
 }
@@ -474,6 +568,7 @@ struct Wire {
     shoes: Option<GarmentWire>,
     hands: Option<GarmentWire>,
     neck: Option<GarmentWire>,
+    head: Option<GarmentWire>,
     // Written before 0.10: see the module documentation.
     sleeve: Option<Value>,
     leg: Option<Value>,
@@ -627,6 +722,10 @@ impl<'de> Deserialize<'de> for OutfitParams {
                 Some(neck) => neck.onto(defaults.neck),
                 None => defaults.neck,
             },
+            head: match wire.head {
+                Some(head) => head.onto(defaults.head),
+                None => defaults.head,
+            },
         })
     }
 }
@@ -665,7 +764,7 @@ mod tests {
 
     #[test]
     fn every_style_for_elsewhere_is_in_the_wardrobe() {
-        let all = [&TOPS[..], &OVERS, &TROUSERS, &SHOES, &HANDS, &NECKS].concat();
+        let all = [&TOPS[..], &OVERS, &TROUSERS, &SHOES, &HANDS, &NECKS, &HEADS].concat();
         for style in ELSEWHERE {
             assert!(all.contains(&style) && !is_everyday(style), "{style}");
         }
@@ -714,9 +813,11 @@ mod tests {
         assert_eq!(back, outfit);
         assert_eq!(back.hands.worn(&HANDS), NONE);
         assert_eq!(back.neck.worn(&NECKS), NONE);
+        assert_eq!(back.head.worn(&HEADS), NONE);
         // A record that says so itself is the same one.
         let said: OutfitParams =
-            serde_json::from_str(r#"{"hands":{"style":"none"},"neck":{}}"#).expect("reads");
+            serde_json::from_str(r#"{"hands":{"style":"none"},"neck":{},"head":{}}"#)
+                .expect("reads");
         assert_eq!(serde_json::to_string(&said).expect("writes"), BEFORE);
     }
 
@@ -740,7 +841,7 @@ mod tests {
         assert_eq!(json["neck"]["colour"], serde_json::json!([100, 200, 300]));
         let back: OutfitParams = serde_json::from_value(json).expect("reads");
         assert_eq!(back, outfit);
-        assert_eq!(back.slots().len(), 6);
+        assert_eq!(back.slots().len(), 7);
         // Nothing worn in a slot does not lose the colour picked for it.
         outfit.neck.style = NONE.into();
         let json = serde_json::to_string(&outfit).expect("writes");
@@ -748,6 +849,24 @@ mod tests {
             serde_json::from_str::<OutfitParams>(&json).expect("reads"),
             outfit
         );
+    }
+
+    #[test]
+    fn a_hat_survives_a_round_trip_and_an_unknown_one_leaves_the_head_bare() {
+        let mut outfit = OutfitParams::default();
+        outfit.head.style = "beanie".into();
+        outfit.head.fit = 0.5;
+        outfit.sanitize();
+        let json = serde_json::to_value(&outfit).expect("writes");
+        assert_eq!(json["head"]["style"], "beanie");
+        assert_eq!(json["head"]["fit"], 500);
+        assert!(json.get("hands").is_none() && json.get("neck").is_none());
+        let back: OutfitParams = serde_json::from_value(json).expect("reads");
+        assert_eq!(back, outfit);
+        outfit.head.style = "propeller".into();
+        assert_eq!(outfit.head.worn(&HEADS), NONE);
+        let back = serde_json::to_value(&outfit).expect("writes");
+        assert_eq!(back["head"]["style"], "propeller");
     }
 
     #[test]

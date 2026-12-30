@@ -50,7 +50,7 @@ const SWING_MOST: f32 = 1.2;
 const GOING: f32 = 0.4;
 
 /// How far a body is under way, `0..=1`, off the ground its feet cover.
-fn going(rig: &Rig, stride: &Stride) -> f32 {
+pub(in crate::anim) fn going(rig: &Rig, stride: &Stride) -> f32 {
     let hip = hip_height(rig).unwrap_or(1.0).max(f32::EPSILON);
     let t = (stride.length / (hip * GOING)).clamp(0.0, 1.0);
     t * t * (3.0 - 2.0 * t)
@@ -365,7 +365,8 @@ pub(in crate::anim) fn carry(
     let Some(way) = rig.way else {
         return;
     };
-    if !pose.fits(rig) || gait.duty >= 1.0 || gait.limbs.len() != 4 {
+    let two = rig.strides();
+    if !pose.fits(rig) || gait.duty >= 1.0 || !(gait.limbs.len() == 4 || two) {
         return;
     }
     let Some(root) = rig.joints.iter().position(|joint| joint.parent.is_none()) else {
@@ -381,6 +382,8 @@ pub(in crate::anim) fn carry(
     let going = going(rig, stride);
     let ride = Ride::of(gait, kin);
     let (pelvis, withers) = ride.at(cycle);
+    // A beam over one pair of legs rises and falls with them from end to end.
+    let withers = if two { pelvis } else { withers };
     let trunk = rig.joints[girdle].position - rig.joints[root].position;
     let pitch = (withers - pelvis).det_atan2(trunk.length().max(f32::EPSILON));
     let twice = ride.twice(cycle);
@@ -390,7 +393,7 @@ pub(in crate::anim) fn carry(
         let left = gait
             .limbs
             .iter()
-            .position(|limb| limb.is_fore() == fore && limb.is_left())
+            .position(|limb| limb.is_fore() == (fore && !two) && limb.is_left())
             .map_or(0.0, |index| gait.offsets[index]);
         (TAU * (cycle - left - gait.duty * 0.5)).det_cos() * (1.0 - beat.gallop)
     };
@@ -488,6 +491,16 @@ pub(in crate::anim) fn carry(
             beat.read(terms.steady) * going * (at - want) / run.length().max(f32::EPSILON);
         pose.rotations[neck] *= Rot::x(steadied);
         pose.rotations[head] *= Rot::x(-steadied * NOD_HELD);
+    }
+
+    if two {
+        let step = crate::anim::strider::Step {
+            beat,
+            going,
+            cycle,
+            left: hind,
+        };
+        crate::anim::strider::balance(rig, pose, gait, &step);
     }
 
     // The legs go back to where the step sent them.

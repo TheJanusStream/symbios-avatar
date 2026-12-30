@@ -299,7 +299,7 @@ impl Swim {
             return floated;
         }
         // A beast paddles rather than crawls (#370): see `quadruped::paddle`.
-        if rig.four_legged() {
+        if rig.stands_as_beast() {
             return super::quadruped::paddle(rig, pose, cycle, swum.effort);
         }
 

@@ -142,6 +142,14 @@ impl Animal {
                 (self.tall * by.times(by.size, 1.7, 0.78) * taller).clamp(HEIGHTS.0, HEIGHTS.1);
             return self;
         }
+        if let Some(bug) = self.bug {
+            let (bug, taller) = bug.bent(by);
+            self.bug = Some(bug);
+            self.tall =
+                (self.tall * by.times(by.size, 1.7, 0.78) * taller).clamp(HEIGHTS.0, HEIGHTS.1);
+            return self;
+        }
+        let on_two = self.on_two();
         let page = &mut self.page;
         let stout = stoutness(page).map(|(own, height)| *own / height);
         let low = lowest(page);
@@ -149,22 +157,36 @@ impl Animal {
         // An ear that is a fan already, an elephant's, does not keep up with a
         // young one's head: it would cover the animal to the hips.
         let fan = ((page.ears[3] - 0.65) / 0.30).clamp(0.0, 1.0);
+        // A dinosaur has its own share of a child's face.
+        let childish = self.scaled.and_then(|own| own.dino);
+        let [large, wide_eyed] = childish.map_or([1.62, 1.34], |own| own.childish);
         muzzle(page, by.times(by.muzzle, 1.8, 0.50));
         dome(page, by.young);
-        head(page, by.times(by.head, 1.8, 1.62));
-        page.eye[3] *= by.times(by.eyes, 1.55, 1.34);
+        head(page, by.times(by.head, 1.8, large));
+        page.eye[3] *= by.times(by.eyes, 1.55, wide_eyed);
         eyes(page, by.young);
         page.eye[3] = held_back(page.eye[3]);
         ears(page, by.times(by.ears, 2.1, 0.92), by.young);
         page.ears[3] *= 1.0 - 0.26 * fan * by.young;
         neck(page, by.times(by.neck, 2.1, 0.62));
         heft(page, by.times(by.heft, 1.75, 1.10), low);
-        long(page, by.times(by.long, 1.6, 0.86));
-        page.foot *= by.times(by.heft, 1.2, 1.30);
-        for radius in page.arm[..3].iter_mut().chain(&mut page.leg[..3]) {
-            *radius *= by.times(0.0, 1.0, 1.25);
+        if let Some(own) = childish {
+            crate::animal::scaled::dino::childlike(page, own, by.young);
         }
-        let taller = legs(page, by.times(by.legs, 1.8, 0.74));
+        long(
+            page,
+            by.times(by.long, 1.6, childish.map_or(0.86, |_| 0.74)),
+        );
+        // The long toes of one on its hind legs are large enough as they are.
+        page.foot *= by.times(by.heft, 1.2, if on_two { 1.04 } else { 1.30 });
+        for radius in page.arm[..3].iter_mut().chain(&mut page.leg[..3]) {
+            *radius *= by.times(0.0, 1.0, childish.map_or(1.25, |_| 1.04));
+        }
+        let taller = if on_two {
+            legs_of_two(page, by.times(by.legs, 1.45, 0.80))
+        } else {
+            legs(page, by.times(by.legs, 1.8, 0.74))
+        };
         off_the_ground(page, stout);
         // What stands on a pig or an elephant is no fur: made longer it is a
         // patch here and there.
@@ -182,6 +204,9 @@ impl Animal {
             if sprawls { 0.12 } else { low.min(TROTTING) },
         );
         tail(page, by.times(by.tail, 1.9, 0.68), self.hair.tail, &hung);
+        if childish.is_some() {
+            crate::animal::scaled::dino::head_up(page);
+        }
         self.tall = (self.tall * by.times(by.size, 1.7, 0.78) * taller).clamp(HEIGHTS.0, HEIGHTS.1);
         self
     }
@@ -216,6 +241,9 @@ impl Animal {
                 *mine = *theirs;
             }
             mine.page = page;
+        }
+        if let (Some(mine), Some(theirs)) = (&self.bug, &other.bug) {
+            self.bug = Some(mine.crossed(theirs, share));
         }
         self.scaled = match (self.scaled, other.scaled) {
             (Some(mine), Some(theirs)) => Some(mine.crossed(&theirs, share)),
@@ -509,6 +537,35 @@ fn legs(page: &mut Page, by: f32) -> f32 {
     }
     for row in &mut page.tail {
         row[0] = lift(row[0]);
+    }
+    let taller = 1.0 + rise;
+    page.measured(1.0 / taller);
+    taller
+}
+
+/// The same for one that walks on its hind legs: they are drawn out between
+/// knuckle and stifle, and arms and all go up with the trunk.
+fn legs_of_two(page: &mut Page, by: f32) -> f32 {
+    let (stifle, low) = (page.hind[1], page.hind[3][0]);
+    let rise = (stifle[0] - low) * (by - 1.0);
+    for row in &mut page.trunk {
+        row[1] += rise;
+        row[2] += rise;
+    }
+    let up = page.neck.iter_mut().map(|row| &mut row[0]);
+    let up = up.chain(page.fore.iter_mut().map(|row| &mut row[0]));
+    let up = up.chain(page.tail.iter_mut().map(|row| &mut row[0]));
+    for y in up.chain([&mut page.head[0]]) {
+        *y += rise;
+    }
+    let bend = by.det_powf(0.6);
+    for (i, row) in page.hind.iter_mut().enumerate() {
+        if i == 2 || i == 3 {
+            row[0] = low + (row[0] - low) * by;
+            row[1] = stifle[1] + (row[1] - stifle[1]) * bend;
+        } else {
+            row[0] += rise;
+        }
     }
     let taller = 1.0 + rise;
     page.measured(1.0 / taller);

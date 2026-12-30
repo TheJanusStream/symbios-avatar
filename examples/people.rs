@@ -340,6 +340,7 @@ fn main() {
         for (slot, own) in [
             ("hands", &record.outfit.hands),
             ("neck", &record.outfit.neck),
+            ("head", &record.outfit.head),
         ] {
             wire["outfit"][slot] = serde_json::to_value(own).expect("a garment writes");
         }

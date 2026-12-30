@@ -177,7 +177,7 @@ impl Speed {
         Self {
             froude,
             pattern: rig
-                .four_legged()
+                .stands_as_beast()
                 .then(|| pattern_at(rig, froude, Lead::Right)),
             bird: winged::ground::bird_gait(rig, froude, None),
             way: rig.way,
@@ -286,7 +286,7 @@ impl Speed {
     /// [`Self::duty`] is a person's.
     fn resolved(self, rig: &Rig) -> Self {
         match self.pattern {
-            None if rig.four_legged() => Self {
+            None if rig.stands_as_beast() => Self {
                 pattern: Some(pattern_at(rig, self.froude, Lead::Right)),
                 way: rig.way,
                 ..self
@@ -584,7 +584,7 @@ impl Speed {
         }
         // A four-legged body's cycle is Alexander's (#370), inverted as
         // Grieve's is below.
-        if rig.four_legged() {
+        if rig.stands_as_beast() {
             let relative = stride.length / (duty * leg * QUADRUPED_STRIDE);
             if relative <= f32::EPSILON {
                 return Self::STILL;
@@ -592,7 +592,9 @@ impl Speed {
             let found = Pattern::ALL
                 .into_iter()
                 .flat_map(|pattern| [pattern, pattern.on(Lead::Left)])
-                .find(|&pattern| lands_as(&Gait::pattern(rig, pattern, duty), gait));
+                .find(|&pattern| lands_as(&Gait::pattern(rig, pattern, duty), gait))
+                // Two feet land alike in every pattern: which it is, its speed says.
+                .filter(|_| !rig.strides());
             // A bat's and a glider's bound, its longer leap taken back off
             // (#424).
             let relative = match found {
@@ -685,10 +687,16 @@ pub(crate) const BEAST_LIFT_OF_STRIDE: f32 = 0.11;
 /// [`leg_of`] reads on a beast is a thigh and a shank, without the metatarsus
 /// standing under them: on a horse 0.73 of the height the relation means, which
 /// took 29% off its stride, and on a cat 0.95.
+///
+/// On six legs or eight it is how far out the feet stand from their hips: that is
+/// the arm a leg lying flat swings on.
 pub(crate) fn measure_of(rig: &Rig) -> f32 {
+    if let Some(crawl) = &rig.crawl {
+        return crawl.reach;
+    }
     // A bird's too (#424): research-11 2.1 puts its stride and its Froude
     // number on its hip's height, as research-08 does a beast's.
-    if rig.four_legged() || winged::bird(rig).is_some() {
+    if rig.stands_as_beast() || winged::bird(rig).is_some() {
         super::quadruped::hip_height(rig).unwrap_or_else(|| leg_of(rig))
     } else {
         leg_of(rig)

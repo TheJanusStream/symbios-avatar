@@ -6,6 +6,7 @@ use glam::{Vec2, Vec3};
 use super::Fitted;
 use super::bird::{self, Bird};
 use super::bones::{self, skeleton};
+use super::bug::{self, Bug};
 use super::coat::{Chart, Coat, Hair, Spot};
 use super::face::{Face, gaze};
 use super::hide::{Corner, Hide, JAW, LIDS, NEUTRAL};
@@ -29,7 +30,7 @@ use crate::face::eye::{EyeParams, Eyes, Iris};
 use crate::human::extras::Piece as Worn;
 use crate::human::extras::beast::{self, Beast};
 use crate::mesh::PolyMesh;
-use crate::plan::{Anatomy, Pupil, WingedFamily};
+use crate::plan::{Anatomy, Legs, Pupil, WingedFamily};
 use crate::rig::skin::{Influence, SkinWeights};
 use crate::rig::{Moving, Outline, Rig, Role, Surface};
 use crate::skeleton::Skeleton;
@@ -109,6 +110,8 @@ pub struct Animal {
     pub bird: Option<Bird>,
     /// What it is besides if it has scales, and a skin of its own.
     pub scaled: Option<Scaly>,
+    /// What it is if it has its bones outside: its page then says nothing.
+    pub bug: Option<Bug>,
 }
 
 impl Animal {
@@ -130,6 +133,9 @@ impl Animal {
     pub fn build_with(&self, extras: &[Extra], config: &AvatarConfig) -> Option<Avatar> {
         if let Some(own) = &self.bird {
             return bird::stand(self, own, config);
+        }
+        if let Some(own) = &self.bug {
+            return bug::stand(self, own, config);
         }
         let worn = self.wears(extras);
         let mut avatar = match &self.scaled {
@@ -154,6 +160,9 @@ impl Animal {
     /// anything is built.
     #[must_use]
     pub fn flier(&self, extras: &[Extra]) -> Option<Flier> {
+        if let Some(bug) = &self.bug {
+            return bug.beats().map(|_| Flier::Insect);
+        }
         if self.bird.is_some() {
             return Some(Flier::Bird);
         }
@@ -164,7 +173,8 @@ impl Animal {
         {
             return Some(Flier::of(family));
         }
-        if beats {
+        let own = self.scaled.and_then(|own| own.dino);
+        if beats || own.is_some_and(|own| own.wing.is_some()) {
             return Some(Flier::Beast);
         }
         self.winds().then_some(Flier::Winding)
@@ -178,6 +188,12 @@ impl Animal {
         self.scaled.is_some() && self.family == Family::Dragons && long > 3.0
     }
 
+    /// Whether it walks on its hind legs and carries its arms, as a tyrannosaurus.
+    pub(super) fn on_two(&self) -> bool {
+        let dino = self.scaled.and_then(|own| own.dino);
+        dino.is_some_and(|own| own.hands.is_some() || own.wing.is_some())
+    }
+
     /// The animal with its origin on the ground under the middle of its trunk,
     /// half way from its hips to its shoulders, where a page has it under the
     /// withers: what a body turns about, and what carries it, lies there. The
@@ -186,17 +202,22 @@ impl Animal {
     pub fn stood(mut self) -> Self {
         let [_, hips, _] = self.page.hind[0];
         let [_, shoulders, _] = self.page.fore[1];
-        self.page.shift(-(hips + shoulders) * 0.5);
+        // One on its hind legs turns about them.
+        let [_, feet, _] = self.page.hind[3];
+        let other = if self.on_two() { feet } else { shoulders };
+        self.page.shift(-(hips + other) * 0.5);
         self
     }
 
     /// What its parts are.
     #[must_use]
     pub fn anatomy(&self) -> Anatomy {
-        match self.bird {
-            Some(_) => bird::ANATOMY,
-            None => Anatomy {
+        match (self.bird, self.bug) {
+            (Some(_), _) => bird::ANATOMY,
+            (_, Some(_)) => bug::ANATOMY,
+            _ => Anatomy {
                 couches: self.foot.couches(),
+                legs: Some(if self.on_two() { Legs::HIND } else { Legs::ALL }),
                 ..bones::anatomy(self.foot.hoofed())
             },
         }
@@ -205,9 +226,10 @@ impl Animal {
     /// The bones it is built on.
     #[must_use]
     pub fn skeleton(&self) -> Skeleton {
-        match &self.bird {
-            Some(own) => bird::skeleton(self, own),
-            None => {
+        match (&self.bird, &self.bug) {
+            (Some(own), _) => bird::skeleton(self, own),
+            (_, Some(own)) => bug::skeleton(self, own),
+            _ => {
                 let stood = self.stood();
                 let mut bones = skeleton(&stood.page, stood.tall, stood.foot.hoofed());
                 bones.anatomy = self.anatomy();
@@ -237,6 +259,7 @@ impl Animal {
             young: 0.0,
             bird: species.bird.copied(),
             scaled: species.scaled.copied(),
+            bug: species.bug.copied(),
         }
     }
 }
@@ -276,7 +299,16 @@ pub(super) fn manner(animal: &Animal) -> Manner {
         | Family::Fowl
         | Family::Penguins
         | Family::Bats
-        | Family::Gliders => Manner::Dog,
+        | Family::Gliders
+        // And what has its bones outside crawls.
+        | Family::Beetles
+        | Family::Bees
+        | Family::Mantises
+        | Family::Grasshoppers
+        | Family::Butterflies
+        | Family::Dragonflies
+        | Family::Spiders
+        | Family::Scorpions => Manner::Dog,
         Family::Lizards | Family::Salamanders => Manner::Lizard,
         Family::Crocodiles => Manner::Crocodile,
         Family::Tortoises => Manner::Tortoise,
@@ -291,6 +323,12 @@ pub(super) fn manner(animal: &Animal) -> Manner {
         Family::Hippopotamuses => Manner::Hippo,
         Family::Camels => Manner::Camel,
         Family::Giraffes => Manner::Giraffe,
+        Family::Horned => Manner::Rhino,
+        Family::Armoured => Manner::Hippo,
+        Family::LongNecks => Manner::Elephant,
+        Family::Hunters | Family::Duckbills if animal.tall > 1.2 => Manner::Strider,
+        Family::Hunters | Family::Duckbills => Manner::Runner,
+        Family::FlyingReptiles => Manner::Dragon,
     }
 }
 

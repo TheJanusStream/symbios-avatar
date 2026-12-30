@@ -90,7 +90,7 @@ fn ease(t: f32) -> f32 {
 pub(super) const FOLD: f32 = 0.06;
 
 /// Whether a joint is one of a leg, or of the skirt that hangs over it.
-fn of_a_leg(joint: u16) -> bool {
+pub(super) fn of_a_leg(joint: u16) -> bool {
     // The last are the rest of the feet, which hold only the lowest hems.
     LEGS.iter().flatten().any(|&own| own == usize::from(joint))
         || matches!(joint, 18..=21 | 30 | 31)
@@ -101,6 +101,22 @@ fn of_a_leg(joint: u16) -> bool {
 pub(super) fn is_low(skin: &VertexSkin) -> bool {
     skin.iter()
         .any(|own| own.weight > 0.0 && (own.joint == PELVIS as u16 || of_a_leg(own.joint)))
+}
+
+/// What holds a point of the net of a tutu, which stands by itself: what the
+/// legs hold of it the hips hold instead.
+pub(super) fn firm(mut skin: VertexSkin) -> VertexSkin {
+    let mut hips = 0.0;
+    for own in &mut skin {
+        if own.joint == PELVIS as u16 || of_a_leg(own.joint) {
+            hips += std::mem::take(&mut own.weight);
+            own.joint = PELVIS as u16;
+        }
+    }
+    if let Some(own) = skin.iter_mut().find(|own| own.joint == PELVIS as u16) {
+        own.weight = hips;
+    }
+    skin
 }
 
 /// What holds a point of free cloth on the left: what held it already above

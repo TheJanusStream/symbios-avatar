@@ -13,8 +13,9 @@ pub(crate) mod roll;
 pub mod surface;
 
 pub use params::{
-    CALF, FIT_RANGE, FOREARM, GarmentParams, HANDS, NECKS, NONE, OVER_RANGE, OVERS, OutfitParams,
-    SHOES, SHORT_SLEEVE, SHORTS, SLEEVE_RANGE, TOPS, TROUSER_RANGE, TROUSERS, is_everyday,
+    CALF, FIT_RANGE, FOREARM, GarmentParams, HANDS, HEADS, NECKS, NONE, OVER_RANGE, OVERS,
+    OutfitParams, SHOES, SHORT_SLEEVE, SHORTS, SLEEVE_RANGE, TOPS, TROUSER_RANGE, TROUSERS,
+    is_everyday,
 };
 pub use surface::{GarmentTexture, SurfaceConfig};
 

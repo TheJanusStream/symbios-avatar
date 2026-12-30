@@ -659,6 +659,9 @@ fn no_animal_stands_open_where_its_further_heads_and_tails_begin() {
         "iguana",
         "tortoise",
         "crocodile",
+        "triceratops",
+        "tyrannosaurus",
+        "pteranodon",
         "fruit bat",
     ];
     let open: Vec<String> = std::thread::scope(|scope| {

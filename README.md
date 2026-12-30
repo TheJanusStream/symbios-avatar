@@ -8,7 +8,7 @@ ours, `assets/hide.bin`, stretched over its page; a bird and whatever has scales
 is woven by code from its own. People grow from one human figure
 the crate carries, `assets/human.bin`: half a megabyte of shape data derived
 from Google's free scan model, and some seventy directions that move it from as
-real as a scan to a cartoon. `assets/wear.bin` holds the cut of 60 garments,
+real as a scan to a cartoon. `assets/wear.bin` holds the cut of 103 garments,
 sculpted for that figure by a tool of ours and fitted to every body it can take.
 Hair, eyes, paint, dyes, weaves and ornaments are generated.
 
@@ -50,9 +50,10 @@ body of any skeleton. No avatar uses them now.
 
 ## What it does
 
-- **An animal is a species of a family, and a species is a page of numbers.** `Archetype::Animal` names it - a
-  hundred in 33 families, from the hare to the elephant, the songbird to the phoenix and the gecko to the dragon, with
-  a unicorn, a griffin and a three-headed hound among them - and bends it by twelve sliders, from the real animal to a
+- **An animal is a species of a family, and a species is a page of numbers.** `Archetype::Animal` names it - 129
+  in 47 families, from the hare to the elephant, the songbird to the phoenix, the gecko to the dragon, the velociraptor
+  to the brachiosaurus and the ladybird to the scorpion, with a unicorn, a griffin and a three-headed hound among them -
+  and bends it by twelve sliders, from the real animal to a
   cub or a caricature. Species of one family cross, coats and colours are free, the marks of a coat lie elsewhere on
   every animal, and up to five heads and nine tails move with the first. Horns, wings, a mane or a beak are extras,
   on whatever goes on four legs. Hair is a `Pelt`: how long it is and which way it lies at every point, for a renderer
@@ -62,6 +63,10 @@ body of any skeleton. No avatar uses them now.
   the open wing, so one body walks, perches, preens, sleeps with its head on its back, takes off and flies. A griffin,
   a winged horse and a dragon fly by the same `Inputs::flight`, an eastern dragon does without wings, and a person
   flies on whatever pair they wear, an angel's or a dragonfly's.
+
+- **An insect or a spider wears its bones outside.** Each hard piece of it, from the wing cases to the last part of a
+  leg, is held by one joint, and none of it bends. Its six or eight legs step one by one, each when its own reach ends,
+  over whatever ground there is. Bees, beetles, butterflies and dragonflies fly; a beetle opens its cases first.
 
 - **A body is a record, not a mesh.** Fourteen plan axes for a person
   (twelve sliders for an animal, with its species, its coat and what it is crossed with) plus four
@@ -415,6 +420,15 @@ ground. A beast paddles rather than crawls, steps its
 feet home one at a time after it stops, and flicks an ear and wags while it
 stands.
 
+**A beast on two legs** - a tyrannosaurus, a velociraptor, a pteranodon on the ground - answers `Rig::strides`. It goes
+by the same patterns as far as two legs have them, its trunk balanced over its feet by its tail, and has the beasts'
+roster in its own way: it yawns with a roar.
+
+**On six or eight legs** a body has no gait. `Rig::crawl` says what of it moves, and `anim::crawl` sets each foot down on
+the ground it is given and leaves it there until the leg's own reach ends, while the legs beside it stand. The same
+module has its wings, its feelers, its rests and its roster: lie down, greeting, groom, dance, threaten and, with
+wings, open wings.
+
 ```text
 cargo run --example dump -- --walk 12   # a walk cycle over a slope, frame by frame
 ```
@@ -442,7 +456,7 @@ the measured figure and the mesher, rigging, skinning, zones, landmarks, UV
 charting, painted skin, hair, garments, extras, the face (expressions, blink, talk
 and visemes), and motion (pose, IK, foot placement, inertialization, gait,
 goal-space clips, baked-clip playback, gaze) are in place and tested. So are
-a hundred animals on four legs and on two, from coat and fur, feathers and scales
+129 animals on two legs, four, six and eight, from fur, feathers, scales and shells
 to gaits, swimming, flight and emotes. A beast or a bird saved before there were
 species is read as the species nearest to it.
 

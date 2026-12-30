@@ -461,13 +461,18 @@ impl Idle {
         // **A beast rises out of its stride over a beat** (#378). A canter rides a
         // horse 22 cm under its height, and left to the blend out of the gait it
         // stood up out of that in five frames, a hop on stopping.
-        if rig.four_legged() {
+        if rig.stands_as_beast() {
             let ridden = girdles.map_or(0.0, |girdles| {
                 let mut stood = Pose::rest(rig);
                 super::quadruped::ride_ground(rig, &mut stood, girdles);
                 stood.translation.y
             });
             self.settling = (ridden - pose.translation.y).max(0.0);
+            if rig.strides() {
+                // On two legs no girdles tell the hill apart from the stride.
+                let most = super::strider::SETTLES * rig.joints[0].position.y;
+                self.settling = self.settling.min(most);
+            }
         }
         let posed = pose.forward(rig);
         for limb in rig.ground_contacts() {
@@ -638,7 +643,7 @@ impl Idle {
         }
         // A beast stands on its fores as well as its hinds (#370), and its
         // trunk is not upright: see [`Self::settle`] and [`Self::advance`].
-        let four = rig.four_legged();
+        let four = rig.stands_as_beast();
         self.advance(dt.max(0.0), four);
 
         // The arms first, hung at the sides (#267): a standing body was
@@ -865,7 +870,11 @@ impl Idle {
         // alone. Planting a foot in mid-step would seat the sole it has just
         // lifted straight back onto the floor and undo the arc.
         if !grounded.is_empty() {
-            let config = FootingConfig::default();
+            let mut config = FootingConfig::default();
+            if rig.strides() && !self.stance.is_empty() {
+                // A foot left behind down a hill is stepped home and not stooped for.
+                config.max_pelvis_drop = super::strider::SETTLES * rig.joints[0].position.y;
+            }
             // On a slope the trunk has sunk for the feet left behind as far as it
             // will, above, and the plant sinks it for those at home alone.
             if sloped > 0.0 && !self.stance.is_empty() {
@@ -1572,7 +1581,7 @@ const GLANCE_TURN: f32 = 0.45;
 /// round at two and a half metres a second, three hundredths of its height in a
 /// frame.
 fn long_headed(rig: &Rig) -> f32 {
-    if rig.way.is_none() || !rig.four_legged() {
+    if rig.way.is_none() {
         return 1.0;
     }
     let Some(&neck) = rig.in_zone(Zone::Neck).first() else {

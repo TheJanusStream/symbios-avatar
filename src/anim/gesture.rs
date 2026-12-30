@@ -729,26 +729,35 @@ pub fn by_name(name: &str) -> Option<Clip> {
 /// a bat's or a glider's [`super::winged`] roster - never a person's wave laid
 /// over its folded wings, nor a beast's sit, which a bat's or a glider's four
 /// legs would otherwise have been asked.
+///
+/// **One on six or eight legs has no clips** ([`super::crawl`]): what [`roster`]
+/// names of it the driver does by itself.
 #[must_use]
 pub fn for_body(rig: &Rig, name: &str) -> Option<Clip> {
+    if rig.crawl.is_some() {
+        return None;
+    }
     if rig.wings.is_some() {
         return super::winged::rests::for_body(rig, name);
     }
-    rig.four_legged()
+    rig.stands_as_beast()
         .then(|| super::emote::on(rig, name))
         .flatten()
         .or_else(|| by_name(name))
 }
 
 /// The names a host can offer `rig` (#424), each one [`for_body`] plays on
-/// it: a winged body's own family's roster ([`super::winged::rests::roster`]), a
+/// it, or the driver does by itself: what crawls has its own
+/// ([`super::crawl::ROSTER`]), a winged body its own family's roster ([`super::winged::rests::roster`]), a
 /// beast's on four legs ([`super::emote::ROSTER`]), and a person's
 /// ([`ROSTER`]) on any other body.
 #[must_use]
 pub fn roster(rig: &Rig) -> &'static [&'static str] {
-    if rig.wings.is_some() {
+    if let Some(crawl) = &rig.crawl {
+        super::crawl::roster(crawl)
+    } else if rig.wings.is_some() {
         super::winged::rests::roster(rig)
-    } else if rig.four_legged() {
+    } else if rig.stands_as_beast() {
         super::emote::ROSTER
     } else {
         ROSTER

@@ -49,6 +49,8 @@ pub enum Flier {
     Winding,
     /// A person, with wings on their back.
     Person,
+    /// An insect: it stands in the air as easily as it goes through it.
+    Insect,
 }
 
 impl Flier {
@@ -79,7 +81,10 @@ impl Flier {
     /// stays level then, where it noses a bird up.
     #[must_use]
     pub fn rears(self) -> bool {
-        matches!(self, Self::Beast | Self::Winding | Self::Person)
+        matches!(
+            self,
+            Self::Beast | Self::Winding | Self::Person | Self::Insect
+        )
     }
 }
 
@@ -124,8 +129,8 @@ pub struct Flies {
 pub struct FlightSize {
     /// From its hips to its shoulders.
     pub trunk: f32,
-    /// How high it stands: a bird to the top of its head, one on four legs to
-    /// the top of its back.
+    /// How high it stands: a bird to the top of its head, a beast to the top of
+    /// its back.
     pub stand: f32,
     /// From tip to tip with its wings open. `None` on a rig whose wings are not
     /// grown yet, which come with the mesh, and on one that has none.
@@ -308,6 +313,9 @@ impl Rig {
     /// [`crate::AvatarRecord::flier`] says of its record.
     #[must_use]
     pub fn flier(&self) -> Option<Flier> {
+        if let Some(crawl) = &self.crawl {
+            return crawl.beats().map(|_| Flier::Insect);
+        }
         match (&self.wings, &self.flies) {
             (Some(wings), _) => match Flier::of(wings.kinship(self).leading) {
                 // One that was given wings besides beats those.
@@ -330,6 +338,9 @@ impl Rig {
     /// body told to flap): `None` for one that does not fly or does not beat.
     #[must_use]
     pub fn wingbeat(&self) -> Option<f32> {
+        if let Some(crawl) = &self.crawl {
+            return crawl.beats();
+        }
         match (&self.wings, self.flier()?) {
             (_, by @ Flier::Beast) | (None, by) => beats(self, by),
             (Some(wings), _) => winged_beats(self, &wings.kinship(self)),
@@ -339,9 +350,12 @@ impl Rig {
     /// How large it is as a flier. `None` for a body without a trunk.
     #[must_use]
     pub fn flight_size(&self) -> Option<FlightSize> {
+        if let Some(crawl) = &self.crawl {
+            return Some(crawl.flight_size(self));
+        }
         let [hips, withers] = girdles(self)?;
         let trunk = |zone: Zone| matches!(zone, Zone::Pelvis | Zone::Abdomen | Zone::Chest);
-        let lying = self.four_legged();
+        let lying = self.stands_as_beast();
         let stand = self
             .joints
             .iter()

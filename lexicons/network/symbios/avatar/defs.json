@@ -714,7 +714,36 @@
             "manticore",
             "jackalope",
             "wolpertinger",
-            "qilin"
+            "qilin",
+            "triceratops",
+            "stegosaurus",
+            "ankylosaurus",
+            "brachiosaurus",
+            "tyrannosaurus",
+            "velociraptor",
+            "carnotaurus",
+            "spinosaurus",
+            "parasaurolophus",
+            "pachycephalosaurus",
+            "pteranodon",
+            "ladybird",
+            "stag beetle",
+            "rhinoceros beetle",
+            "scarab",
+            "bumblebee",
+            "honeybee",
+            "wasp",
+            "ant",
+            "praying mantis",
+            "grasshopper",
+            "butterfly",
+            "moth",
+            "dragonfly",
+            "jumping spider",
+            "tarantula",
+            "garden spider",
+            "black widow",
+            "scorpion"
           ],
           "maxLength": 192
         },
@@ -925,7 +954,93 @@
             "sabre-tooth",
             "manticore",
             "jade qilin",
-            "crimson qilin"
+            "crimson qilin",
+            "earth triceratops",
+            "sunset triceratops",
+            "lagoon triceratops",
+            "fern stegosaurus",
+            "ember stegosaurus",
+            "twilight stegosaurus",
+            "clay ankylosaurus",
+            "golden ankylosaurus",
+            "rose ankylosaurus",
+            "river brachiosaurus",
+            "forest brachiosaurus",
+            "dawn brachiosaurus",
+            "umber tyrannosaurus",
+            "tiger tyrannosaurus",
+            "aurora tyrannosaurus",
+            "hawk velociraptor",
+            "emerald velociraptor",
+            "sand velociraptor",
+            "orchid velociraptor",
+            "russet carnotaurus",
+            "inferno carnotaurus",
+            "midnight carnotaurus",
+            "river spinosaurus",
+            "ember spinosaurus",
+            "coral spinosaurus",
+            "moss parasaurolophus",
+            "scarlet parasaurolophus",
+            "lilac parasaurolophus",
+            "acorn pachycephalosaurus",
+            "cobalt pachycephalosaurus",
+            "peach pachycephalosaurus",
+            "gull pteranodon",
+            "cobalt pteranodon",
+            "dawn pteranodon",
+            "seven spots",
+            "lemon ladybird",
+            "two red spots",
+            "chestnut stag",
+            "golden stag",
+            "steel blue stag",
+            "mahogany",
+            "hercules",
+            "emerald scarab",
+            "lapis scarab",
+            "jet",
+            "white-tailed bumblebee",
+            "carder bee",
+            "honey",
+            "dark bee",
+            "yellow jacket",
+            "hornet",
+            "steel blue wasp",
+            "wood ant",
+            "garden ant",
+            "amber ant",
+            "leaf green",
+            "dry leaf",
+            "orchid",
+            "meadow",
+            "locust",
+            "rainbow",
+            "monarch",
+            "blue morpho",
+            "peacock eyes",
+            "brimstone",
+            "moon moth",
+            "emperor moth",
+            "tiger moth",
+            "blue emperor",
+            "red darter",
+            "emerald damsel",
+            "bold jumper",
+            "zebra jumper",
+            "peacock spider",
+            "red knee",
+            "cobalt tarantula",
+            "pink toe",
+            "cross spider",
+            "wasp spider",
+            "cucumber spider",
+            "black widow",
+            "redback",
+            "false widow",
+            "emperor scorpion",
+            "desert scorpion",
+            "moonlit scorpion"
           ],
           "maxLength": 192
         },
@@ -1845,7 +1960,7 @@
     },
     "outfit": {
       "type": "object",
-      "description": "What a body is wearing, in six slots: a top, what is worn over it, trousers, and shoes, and what is worn on the hands and round the neck. Each names a style, an open list: a reader keeps a name it does not know as it was written and draws the slot's first known style; none leaves the slot empty. A record that names a top or trousers and no over is worn without one; every other absent slot takes its default, which for the hands and the neck is to wear nothing there: a record that wears nothing there does not write them, and a reader from before they existed passes over them. Records written before symbios-avatar 0.10 carried the fields sleeve and leg (cut names) and topHue, topShade, legHue and legShade (thousandths) instead; a reader of such a record should read the cut names bare, forearm and wrist as sleeve lengths 0, 600 and 1000, shorts, calf and ankle as trouser lengths 175, 775 and 1000 (an unknown name as the garment's default length), and the hue and shade as the colour the reference implementation's dye function makes of them. Nothing writes those fields any more.",
+      "description": "What a body is wearing, in seven slots: a top, what is worn over it, trousers, and shoes, and what is worn on the hands, round the neck and on the head. Each names a style, an open list: a reader keeps a name it does not know as it was written and draws the slot's first known style; none leaves the slot empty. A record that names a top or trousers and no over is worn without one; every other absent slot takes its default, which for the hands, the neck and the head is to wear nothing there: a record that wears nothing there does not write them, and a reader from before they existed passes over them. Records written before symbios-avatar 0.10 carried the fields sleeve and leg (cut names) and topHue, topShade, legHue and legShade (thousandths) instead; a reader of such a record should read the cut names bare, forearm and wrist as sleeve lengths 0, 600 and 1000, shorts, calf and ankle as trouser lengths 175, 775 and 1000 (an unknown name as the garment's default length), and the hue and shade as the colour the reference implementation's dye function makes of them. Nothing writes those fields any more.",
       "properties": {
         "top": {
           "type": "ref",
@@ -1876,6 +1991,11 @@
           "type": "ref",
           "ref": "network.symbios.avatar.defs#neck",
           "description": "What is worn round the neck. Absent for a bare one."
+        },
+        "head": {
+          "type": "ref",
+          "ref": "network.symbios.avatar.defs#head",
+          "description": "What is worn on the head. Absent for a bare one."
         }
       }
     },
@@ -1899,6 +2019,10 @@
             "gown",
             "sundress",
             "pirate",
+            "jersey",
+            "hanbok",
+            "cheongsam",
+            "caftan",
             "none"
           ],
           "maxLength": 64,
@@ -1954,7 +2078,7 @@
     },
     "over": {
       "type": "object",
-      "description": "What is worn over a top: a jacket, an open shirt, a hoodie, a waistcoat, a coat, a robe, a cloak, a breastplate, the upper half of a flight suit, a kimono, a poncho, a shirt of mail with a tabard, a tailcoat, the jacket of a martial art, a laced corset or a sari.",
+      "description": "What is worn over a top: a jacket, an open shirt, a hoodie, a waistcoat, a coat, a robe, a cloak, a breastplate, the upper half of a flight suit, a kimono, a poncho, a shirt of mail with a tabard, a tailcoat, the jacket of a martial art, a laced corset or a sari; a bomber jacket, a laboratory coat, an apron, a raincoat, a toga or a harness of plate.",
       "properties": {
         "style": {
           "type": "string",
@@ -1984,6 +2108,12 @@
             "gi",
             "corset",
             "sari",
+            "bomber",
+            "labcoat",
+            "apron",
+            "raincoat",
+            "toga",
+            "plate",
             "none"
           ],
           "maxLength": 64,
@@ -2039,7 +2169,7 @@
     },
     "trousers": {
       "type": "object",
-      "description": "What is worn on the legs: jeans with a belt, slim or cargo trousers, or a skirt to the knee or the ankle; wide trousers with a high waist, dungarees, a pleated skirt or a kilt. A dress leaves no room for any.",
+      "description": "What is worn on the legs: jeans with a belt, slim or cargo trousers, or a skirt to the knee or the ankle; wide trousers with a high waist, dungarees, a pleated skirt or a kilt; a jumpsuit, which covers the trunk as well, leggings, joggers, knee breeches, harem trousers, a hakama, a tutu or plate for the thighs. A dress leaves no room for any.",
       "properties": {
         "style": {
           "type": "string",
@@ -2054,6 +2184,14 @@
             "dungarees",
             "pleated",
             "kilt",
+            "jumpsuit",
+            "leggings",
+            "joggers",
+            "breeches",
+            "harem",
+            "hakama",
+            "tutu",
+            "cuisses",
             "none"
           ],
           "maxLength": 64,
@@ -2124,6 +2262,11 @@
             "heels",
             "cowboy",
             "greaves",
+            "hightops",
+            "flats",
+            "rainboots",
+            "clogs",
+            "geta",
             "none"
           ],
           "maxLength": 64,
@@ -2179,7 +2322,7 @@
     },
     "hands": {
       "type": "object",
-      "description": "What is worn on the hands: leather gloves, mittens, or gauntlets with an armoured cuff.",
+      "description": "What is worn on the hands: leather gloves, mittens, gauntlets with an armoured cuff, gloves without fingers, or long evening gloves.",
       "properties": {
         "style": {
           "type": "string",
@@ -2188,7 +2331,9 @@
             "none",
             "gloves",
             "mittens",
-            "gauntlets"
+            "gauntlets",
+            "fingerless",
+            "evening"
           ],
           "maxLength": 64,
           "default": "none"
@@ -2243,7 +2388,7 @@
     },
     "neck": {
       "type": "object",
-      "description": "What is worn round the neck: a scarf wound once, a tie, or a bow tie. A tie and a bow bring a collar of their own, which closes on the round neck of a tee: with any other top, and under a hoodie, a suit or a breastplate, they are not drawn.",
+      "description": "What is worn round the neck: a scarf wound once, a tie, a bow tie, a bandana, a starched ruff or a garland of flowers. A tie and a bow bring a collar of their own, which closes on the round neck of a tee: with any other top, and under a hoodie, a suit or a breastplate, they are not drawn.",
       "properties": {
         "style": {
           "type": "string",
@@ -2252,7 +2397,10 @@
             "none",
             "scarf",
             "tie",
-            "bow"
+            "bow",
+            "bandana",
+            "ruff",
+            "garland"
           ],
           "maxLength": 64,
           "default": "none"
@@ -2294,6 +2442,82 @@
         "fit": {
           "type": "integer",
           "description": "How it sits, in thousandths: -1000 close to the neck, 0 as it was sewn, 1000 thick and loose. Absent for 0.",
+          "minimum": -1000,
+          "maximum": 1000,
+          "default": 0
+        },
+        "texture": {
+          "type": "ref",
+          "ref": "network.symbios.avatar.defs#garmentTexture",
+          "description": "What it is made of, if not plain dyed cloth. Absent for plain cloth."
+        }
+      }
+    },
+    "head": {
+      "type": "object",
+      "description": "What is worn on the head: a hat, a helmet, or a scarf wound round it. Hair lies flat under it and falls out below, but for the headscarf, which hides all of it and is worn without anything else round the neck. Horns and an animal's ears come through. One thing is worn there: under a crown of the extras, on a head that burns, or where the application puts a hat of its own, it is not drawn.",
+      "properties": {
+        "style": {
+          "type": "string",
+          "description": "Which garment it is. Unknown names are kept and drawn as the first of these.",
+          "knownValues": [
+            "none",
+            "beanie",
+            "cap",
+            "beret",
+            "bucket",
+            "straw",
+            "felt",
+            "furhat",
+            "tophat",
+            "turban",
+            "headscarf",
+            "sedge",
+            "tricorne",
+            "wizard",
+            "helm",
+            "kabuto"
+          ],
+          "maxLength": 64,
+          "default": "none"
+        },
+        "colour": {
+          "type": "array",
+          "description": "The colour it is dyed, in sRGB thousandths. Free rather than a point on a ramp, as hair colours are. A texture is multiplied by it, so white shows a texture as its generator paints it.",
+          "items": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 1000
+          },
+          "minLength": 3,
+          "maxLength": 3,
+          "default": [
+            210,
+            240,
+            330
+          ]
+        },
+        "accent": {
+          "type": "array",
+          "description": "The colour of its second part: the band, the edge, the lacing or the plume. In sRGB thousandths. Absent for one that goes with the colour.",
+          "items": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 1000
+          },
+          "minLength": 3,
+          "maxLength": 3
+        },
+        "length": {
+          "type": "integer",
+          "description": "Not used yet: they have one length. Thousandths.",
+          "minimum": 0,
+          "maximum": 1000,
+          "default": 1000
+        },
+        "fit": {
+          "type": "integer",
+          "description": "How large it is, in thousandths: -1000 for a narrow brim and a low crown, 0 as it was sewn, 1000 for wide and high. It always fits round the head. Absent for 0.",
           "minimum": -1000,
           "maximum": 1000,
           "default": 0

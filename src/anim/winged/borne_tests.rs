@@ -37,6 +37,7 @@ fn fliers() -> Vec<(&'static str, Avatar)> {
     let fairy = [Extra::new("wings", "fairy")];
     [
         ("dragon", &[][..]),
+        ("pteranodon", &[]),
         ("dragonet", &[]),
         ("eastern dragon", &[]),
         ("griffin", &[]),
@@ -153,7 +154,9 @@ fn whoever_was_given_wings_flies_and_beats() {
             .iter()
             .map(|style| Extra::new("wings", style.name))
     };
-    for species in &species::ALL {
+    // An insect has its own or none, and shows no extras at all.
+    let given = |own: &&species::Species| own.bug.is_none();
+    for species in species::ALL.iter().filter(given) {
         for wings in pairs() {
             let own = record(species.name, &[wings]);
             let by = own.flier().expect("it flies");
@@ -211,11 +214,26 @@ fn who_flies_and_who_does_not() {
         "wood dragon",
         "frost dragon",
         "dragonet",
+        "pteranodon",
         "griffin",
         "hippogriff",
         "pegasus",
         "manticore",
         "wolpertinger",
+    ];
+    let sails = [
+        "ladybird",
+        "stag beetle",
+        "rhinoceros beetle",
+        "scarab",
+        "bumblebee",
+        "honeybee",
+        "wasp",
+        "praying mantis",
+        "grasshopper",
+        "butterfly",
+        "moth",
+        "dragonfly",
     ];
     for species in &species::ALL {
         let flier = record(species.name, &[]).flier();
@@ -223,6 +241,7 @@ fn who_flies_and_who_does_not() {
             _ if species.family.flies() => species.family.wings().map(Flier::of),
             "eastern dragon" => Some(Flier::Winding),
             name if wings.contains(&name) => Some(Flier::Beast),
+            name if sails.contains(&name) => Some(Flier::Insect),
             _ => None,
         };
         assert_eq!(flier, expected, "{}", species.name);
@@ -237,6 +256,7 @@ fn who_flies_and_who_does_not() {
         .collect();
     let bare = [
         "dragon",
+        "pteranodon",
         "eastern dragon",
         "griffin",
         "hydra",

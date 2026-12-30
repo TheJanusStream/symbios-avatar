@@ -644,6 +644,17 @@ impl AvatarRecord {
         }
     }
 
+    /// How this body goes on its six legs or eight and how large it is, or `None` for
+    /// everybody on two or four. No body is built for the answer, and the built one's
+    /// rig holds the same ([`crate::Rig::crawl`]).
+    #[must_use]
+    pub fn crawl(&self) -> Option<crate::anim::crawl::Crawl> {
+        let Archetype::Animal(params) = &self.archetype else {
+            return None;
+        };
+        crate::animal::bug::crawl(&params.animal())
+    }
+
     /// How many beats a second it flies at, from its bones alone: what
     /// [`crate::anim::Flown::rate`] says of the built body told to flap. `None`
     /// for one that does not fly, or does not beat.
@@ -652,6 +663,11 @@ impl AvatarRecord {
         let by = self.flier()?;
         if let Archetype::Humanoid(params) = &self.archetype {
             return Some(crate::anim::winged::person::beats(params.height));
+        }
+        if let Archetype::Animal(params) = &self.archetype
+            && let Some(bug) = params.animal().bug
+        {
+            return bug.beats();
         }
         let rig = Rig::from_skeleton(&self.skeleton()).ok()?;
         let kinship = match by {
@@ -767,6 +783,7 @@ impl AvatarRecord {
                         &self.skin,
                         self.composites.femininity,
                         &extras,
+                        &self.hair.scalp.style,
                     );
                 }
                 // A human figure is the only one they are made for.
@@ -774,11 +791,12 @@ impl AvatarRecord {
                     self.extras = crate::extras::kin::roll(&rolls, self.hair.scalp.roots);
                 }
                 // One born with horns or wings has those, and one that flies by birth
-                // rolls none: a bird would not show them.
+                // rolls none, nor an insect or a spider: they would not show them.
                 Category::Extras => {
                     if let Archetype::Animal(params) = &self.archetype {
                         let kind = params.kind();
-                        self.extras = if kind.is_adorned() || kind.family.flies() {
+                        let bare = kind.family.flies() || kind.family.is_shelled();
+                        self.extras = if kind.is_adorned() || bare {
                             Vec::new()
                         } else {
                             crate::extras::kin::fable(&rolls)

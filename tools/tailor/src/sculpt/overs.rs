@@ -7,7 +7,7 @@ use super::cloth::{
     Armhole, Collar, Folds, Hang, LINING, MAIN, Neck, back, buttons, collar, cord, curve, front,
     hang, laid, on_arm, round, seam, shell,
 };
-use super::form::{Field, Form, field, meet};
+use super::form::{Field, Form, edge as edge2, field, meet};
 
 /// Buttons, which are the third part of what is tailored.
 const HORN: usize = 2;
@@ -41,6 +41,8 @@ struct Cut {
     /// How high the creases of a fitted waist stand, and a skirt's folds.
     waist: f32,
     skirt: f32,
+    /// Patch pockets with pens in them instead of flaps.
+    bags: bool,
 }
 
 /// Her short jacket, worn open: lapels, a collar, two buttons, flap pockets.
@@ -59,6 +61,7 @@ pub fn jacket(b: &Body) -> Vec<Form> {
             buttons: vec![0.157, 0.092],
             waist: 0.0042,
             skirt: 0.0,
+            bags: false,
         },
     )
 }
@@ -85,6 +88,7 @@ pub fn coat(b: &Body) -> Vec<Form> {
             buttons: vec![0.130, 0.040, -0.050],
             waist: 0.0040,
             skirt: 0.0130,
+            bags: false,
         },
     )
 }
@@ -111,6 +115,35 @@ pub fn overcoat(b: &Body) -> Vec<Form> {
             buttons: vec![0.190, 0.100, 0.010],
             waist: 0.0,
             skirt: 0.0130,
+            bags: false,
+        },
+    )
+}
+
+/// A coat for the laboratory: straight and plain, worn open, with patch
+/// pockets and pens in the one on the breast.
+pub fn lab_coat(b: &Body) -> Vec<Form> {
+    tailored(
+        b,
+        &Cut {
+            hem: -0.40,
+            round: 0.012,
+            ease: vec![
+                (-0.44, 0.046),
+                (0.03, 0.034),
+                (0.17, 0.030),
+                (0.32, 0.022),
+                (0.47, 0.014),
+            ],
+            lean: [0.03, 0.10, 0.07],
+            edge: vec![(-0.40, 0.088), (0.02, 0.070), (0.19, 0.050)],
+            lapel: 0.265,
+            wide: 0.92,
+            flap: 0.0,
+            buttons: vec![0.235, 0.145, 0.055, -0.035],
+            waist: 0.0,
+            skirt: 0.0080,
+            bags: true,
         },
     )
 }
@@ -284,17 +317,43 @@ fn tailored(b: &Body, cut: &Cut) -> Vec<Form> {
         ],
         0.0020,
     );
+    if cut.bags {
+        for (x, y, wide, high) in [
+            (0.140, hip - 0.055, 0.060, 0.078),
+            (0.118, arm.y - 0.155, 0.043, 0.050),
+        ] {
+            let own = w.clone();
+            f.add(MAIN, 0.0012, move |p| {
+                let on = edge2((p.x.abs() - x).abs() - wide, (p.y - y).abs() - high, 0.012);
+                let rim = 0.0012 * bell((p.y - y - high + 0.020) / 0.0030);
+                edge2(
+                    (own(p) - 0.0044 + rim).max(-0.004 - own(p)),
+                    on.max(-p.z),
+                    0.0022,
+                )
+            });
+        }
+        // Two pens, on the left alone.
+        for (k, region) in [(0.0f32, HORN), (1.0, METAL)] {
+            let top = front(&w, 0.098 + 0.013 * k, arm.y - 0.086 + 0.004 * k, 0.0050);
+            let foot = front(&w, 0.098 + 0.013 * k, arm.y - 0.128, 0.0050);
+            f.add(region, 0.0, move |p| cord(&[top, foot], p) - 0.0042)
+                .near(top, 0.06);
+        }
+    }
     // Flap pockets.
-    f.sheet(MAIN, 0.0035, 0.0030, [16, 8], |u, v| {
-        let e = (2.0 * u - 1.0).abs().powi(6) * 0.004;
-        round(
-            &w,
-            40.0 + 34.0 * u,
-            hip + cut.flap + 0.010 * u - (0.036 - e) * v,
-            0.0026,
-        )
-    })
-    .both();
+    if !cut.bags {
+        f.sheet(MAIN, 0.0035, 0.0030, [16, 8], |u, v| {
+            let e = (2.0 * u - 1.0).abs().powi(6) * 0.004;
+            round(
+                &w,
+                40.0 + 34.0 * u,
+                hip + cut.flap + 0.010 * u - (0.036 - e) * v,
+                0.0026,
+            )
+        })
+        .both();
+    }
     let on: Vec<Vec3> = cut
         .buttons
         .iter()

@@ -242,6 +242,14 @@ impl Extra {
         matches!(self.kind.as_str(), "wings" | "cape" | "spines" | "machines")
     }
 
+    /// Whether it stands on the crown of the head, where a hat would go.
+    pub(crate) fn on_the_head(&self) -> bool {
+        matches!(
+            self.kind.as_str(),
+            "horns" | "antlers" | "ears" | "unicorn" | "antennae" | "crown" | "halo" | "spell"
+        ) && !(self.kind == "ears" && self.style == "elf")
+    }
+
     /// A piece as it was designed.
     #[must_use]
     pub fn new(kind: &str, style: &str) -> Self {

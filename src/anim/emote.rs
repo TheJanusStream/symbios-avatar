@@ -89,6 +89,11 @@ pub fn by_name(name: &str) -> Option<Clip> {
 /// are long.
 #[must_use]
 pub fn on(rig: &Rig, name: &str) -> Option<Clip> {
+    if rig.strides()
+        && let Some(clip) = strider(name)
+    {
+        return Some(clip);
+    }
     let long = rig.way.is_some_and(|way| way.manner.is_long());
     let stout = rig.way.is_some_and(|way| way.manner.is_stout());
     match name {
@@ -110,6 +115,72 @@ pub fn on(rig: &Rig, name: &str) -> Option<Clip> {
         "Shake" if long => Some(held_up(rig, |up| shaking(1.0 - 0.7 * up, 0.35 * up))),
         _ => by_name(name),
     }
+}
+
+/// What one that stands on two legs under a level trunk does otherwise: it has no
+/// fore feet to stand on, and bends and roars with the whole of its length.
+fn strider(name: &str) -> Option<Clip> {
+    let hinds = [Limb::HindLeft, Limb::HindRight];
+    let mut tracks = match name {
+        "Play Bow" => {
+            let (down, up) = (0.25, 0.75);
+            let mut tail = sway(0.1, 0.9, 4, WAG, Vec3::X);
+            for key in tail
+                .iter_mut()
+                .filter(|key| key.time > 0.0 && key.time < 1.0)
+            {
+                key.offset.y = 0.12 * (key.time * std::f32::consts::PI).det_sin();
+            }
+            vec![
+                held(Target::Root, Vec3::NEG_Y * 0.18, down, up, 1.0),
+                held(Target::Pitch, Vec3::NEG_Z * 0.24, down, up, 1.0),
+                held(Target::Gaze, Vec3::Y * 0.3, down, up, 1.0),
+                Track::new(Target::Tail, tail),
+            ]
+        }
+        "Shake" => return Some(shaking_on(&hinds, 0.8, 0.0)),
+        // It draws its neck back, throws the head forward and roars.
+        "Yawn" => vec![
+            Track::new(
+                Target::Pitch,
+                [
+                    Key::new(0.0, Vec3::ZERO),
+                    Key::new(0.22, Vec3::Z * 0.07),
+                    Key::new(0.42, Vec3::NEG_Z * 0.05),
+                    Key::new(0.70, Vec3::NEG_Z * 0.03),
+                    Key::new(1.0, Vec3::ZERO),
+                ],
+            ),
+            Track::new(
+                Target::Jaw,
+                [
+                    Key::new(0.0, Vec3::ZERO),
+                    Key::new(0.24, Vec3::Y * 0.25),
+                    Key::new(0.42, Vec3::Y * 1.0),
+                    Key::new(0.50, Vec3::Y * 0.90),
+                    Key::new(0.58, Vec3::Y * 1.0),
+                    Key::new(0.70, Vec3::Y * 0.92),
+                    Key::new(0.90, Vec3::ZERO),
+                ],
+            ),
+            held(Target::Gaze, Vec3::Y * 0.22, 0.42, 0.70, 0.95),
+            Track::new(Target::Cant, sway(0.40, 0.75, 3, 0.05, Vec3::Z)),
+            held(Target::Tail, Vec3::Y * 0.12, 0.42, 0.70, 1.0),
+        ],
+        // Down to the ground with the whole beam, for its neck is short.
+        "Sniff" => {
+            let mut clip = sniffing(0.55);
+            // Down before it tips, which draws its arms off the ground it is over then.
+            clip.tracks
+                .push(held(Target::Root, Vec3::NEG_Y * 0.10, 0.3, 0.75, 1.0));
+            clip.tracks
+                .push(held(Target::Pitch, Vec3::NEG_Z * 0.26, 0.3, 0.75, 1.0));
+            clip.tracks
+        }
+        _ => return None,
+    };
+    tracks.extend(planted(&hinds));
+    Some(Clip::new(tracks))
 }
 
 /// The first of the clips `made` from nought to one that keeps head and tail of
@@ -343,6 +414,9 @@ pub fn getting_up(rig: &Rig, name: &str) -> Option<(Clip, f32)> {
     if rig.wings.is_some() {
         return super::winged::rests::getting_up(rig, name);
     }
+    if rig.crawl.is_some() {
+        return None;
+    }
     let target = match name {
         "Sit" => Target::Sit,
         "Lie Down" => Target::Lie,
@@ -365,6 +439,9 @@ pub fn getting_up(rig: &Rig, name: &str) -> Option<(Clip, f32)> {
 /// **On a winged body, its own rests** (#424): [`super::winged::rests::seconds`].
 #[must_use]
 pub fn seconds(rig: &Rig, name: &str) -> Option<f32> {
+    if rig.crawl.is_some() {
+        return super::crawl::seconds(name);
+    }
     if rig.wings.is_some() {
         return super::winged::rests::seconds(rig, name);
     }
@@ -388,7 +465,7 @@ const STRIDE_LEG: f32 = 0.5;
 
 /// How long the state `name` takes to go into and to get up from on `rig`.
 fn timing(rig: &Rig, name: &str) -> Option<(f32, f32)> {
-    if !rig.four_legged() {
+    if !rig.stands_as_beast() {
         return None;
     }
     let times = if rig.anatomy.feet == FootKind::Hooves {
@@ -454,6 +531,11 @@ pub fn shake() -> Clip {
 
 /// [`shake`], `much` of it and the tail raised by `up`.
 fn shaking(much: f32, up: f32) -> Clip {
+    shaking_on(&Limb::ALL, much, up)
+}
+
+/// [`shaking`] on the feet it stands on.
+fn shaking_on(feet: &[Limb], much: f32, up: f32) -> Clip {
     let mut tail = sway(0.15, 0.95, 4, WAG * much, Vec3::X);
     if up > 0.0 {
         for key in tail
@@ -475,7 +557,7 @@ fn shaking(much: f32, up: f32) -> Clip {
         Track::new(Target::Roll, sway(0.1, 0.85, 4, 0.12 * much, Vec3::Z)),
         Track::new(Target::Tail, tail),
     ];
-    tracks.extend(planted(&Limb::ALL));
+    tracks.extend(planted(feet));
     Clip::new(tracks)
 }
 

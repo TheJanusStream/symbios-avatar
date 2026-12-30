@@ -35,6 +35,7 @@ const BIRD: Species = Species {
     born: &[],
     bird: None,
     scaled: None,
+    bug: None,
     coats: &[coats::GOLDEN_EAGLE],
 };
 

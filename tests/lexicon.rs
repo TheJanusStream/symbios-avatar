@@ -828,6 +828,7 @@ fn the_outfit_matches_its_schema_in_every_direction() {
         &mut dressed.shoes,
         &mut dressed.hands,
         &mut dressed.neck,
+        &mut dressed.head,
     ] {
         garment.texture = woven();
         garment.accent = Some([0.5; 3]);
@@ -842,6 +843,7 @@ fn the_outfit_matches_its_schema_in_every_direction() {
         ("shoes", &written["shoes"]),
         ("hands", &written["hands"]),
         ("neck", &written["neck"]),
+        ("head", &written["head"]),
         ("garmentTexture", &written["top"]["texture"]),
     ] {
         let declared = property_names(&defs["defs"][fragment]);
@@ -873,7 +875,7 @@ fn the_outfit_matches_its_schema_in_every_direction() {
 
     // The names a slot's style can have are those the crate can draw.
     {
-        use symbios_avatar::dress::{HANDS, NECKS, OVERS, SHOES, TOPS, TROUSERS};
+        use symbios_avatar::dress::{HANDS, HEADS, NECKS, OVERS, SHOES, TOPS, TROUSERS};
         for (fragment, styles) in [
             ("top", &TOPS[..]),
             ("over", &OVERS[..]),
@@ -881,6 +883,7 @@ fn the_outfit_matches_its_schema_in_every_direction() {
             ("shoes", &SHOES[..]),
             ("hands", &HANDS[..]),
             ("neck", &NECKS[..]),
+            ("head", &HEADS[..]),
         ] {
             let known = &defs["defs"][fragment]["properties"]["style"]["knownValues"];
             let mut known: Vec<&str> = known
@@ -898,9 +901,15 @@ fn the_outfit_matches_its_schema_in_every_direction() {
 
     // The scalar defaults a reader that omits a field is promised.
     let plain = serde_json::to_value(OutfitParams::default()).expect("serialises");
-    // Bare hands and a bare neck are not written, and are what is promised.
+    // Bare hands, a bare neck and a bare head are not written, and are what
+    // is promised.
     let own = OutfitParams::default();
-    let bare = [("hands", &own.hands), ("neck", &own.neck)].map(|(name, own)| {
+    let bare = [
+        ("hands", &own.hands),
+        ("neck", &own.neck),
+        ("head", &own.head),
+    ]
+    .map(|(name, own)| {
         assert!(plain.get(name).is_none(), "an empty `{name}` is written");
         (name, serde_json::to_value(own).expect("serialises"))
     });
@@ -932,6 +941,7 @@ fn the_outfit_matches_its_schema_in_every_direction() {
         ("shoes", "fit", FIT_RANGE),
         ("hands", "fit", FIT_RANGE),
         ("neck", "fit", FIT_RANGE),
+        ("head", "fit", FIT_RANGE),
         ("garmentTexture", "scale", SCALE_RANGE),
         ("garmentTexture", "rotation", ROTATION_RANGE),
     ] {

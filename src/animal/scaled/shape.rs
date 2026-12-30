@@ -48,6 +48,8 @@ pub(super) struct Shape {
     pub head: HeadFrame,
     flesh: Form,
     trunk: Form,
+    /// Whether its legs stand under it, and do not reach out to the side.
+    pub upright: bool,
 }
 
 fn power(of: f32, to: f32) -> f32 {
@@ -128,6 +130,7 @@ impl Shape {
             head,
             flesh: flesh(page, scaly),
             trunk: alone,
+            upright: upright(page, scaly),
         }
     }
 
@@ -271,6 +274,12 @@ fn sprawls(page: &Page) -> bool {
     elbow[2] - shoulder[2] > 0.09
 }
 
+/// Whether its legs stand under it. A dinosaur stood on upright legs, however broad
+/// it was between them.
+fn upright(page: &Page, scaly: &Scaly) -> bool {
+    !sprawls(page) || scaly.dino.is_some()
+}
+
 /// The foreleg of an animal that lies between its elbows: a round upper arm out
 /// of the shoulder's side, and a forearm that stands under the elbow.
 fn arm(form: &mut Form, page: &Page) {
@@ -369,12 +378,12 @@ fn flesh(page: &Page, scaly: &Scaly) -> Form {
     let mut form = Form::default();
     sculpt::trunk(&mut form, page);
     tail(&mut form, page, scaly);
-    if sprawls(page) {
-        arm(&mut form, page);
-        thigh(&mut form, page);
-    } else {
+    if upright(page, scaly) {
         sculpt::fore(&mut form, page, false);
         haunch(&mut form, page);
+    } else {
+        arm(&mut form, page);
+        thigh(&mut form, page);
     }
     sculpt::neck(&mut form, page);
     sculpt::skull(&mut form, page, false);
@@ -425,6 +434,9 @@ fn flesh(page: &Page, scaly: &Scaly) -> Form {
             eye_at - radius * 1.7,
         );
         form.cone(from, to, [r * 0.75, r], 1.0, r * 0.8);
+    }
+    if let Some(own) = scaly.dino {
+        super::dino::masses(&mut form, page, own);
     }
     form
 }

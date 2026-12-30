@@ -21,7 +21,8 @@ use super::super::sculpt::{HeadFrame, mouth_at, mouth_corner};
 use super::super::sizes::with_sizes;
 use super::Scaly;
 use super::body::way;
-use super::coat::{Spot, leaf, seeds};
+use super::coat::{Patch, Spot, leaf, seeds};
+use super::dino::{plumes, skin};
 use super::net::{Net, Part};
 use super::shape::Shape;
 use crate::texture::shade::srgb;
@@ -39,6 +40,11 @@ pub enum Cells {
     Shell,
     /// None: a salamander's wet skin.
     Smooth,
+    /// Small ones of any form that fit into each other, with large round ones
+    /// strewn among them: a dinosaur's.
+    Mosaic,
+    /// No scales but down, on all but feet and face: a raptor's in feathers.
+    Down,
 }
 
 /// How the scales are, in withers' heights.
@@ -178,6 +184,38 @@ fn beads(own: &Own, u: f32, v: f32, loose: f32) -> Scale {
     }
 }
 
+/// Down that lies over itself toward the tail, `u` tufts toward the head.
+fn down(own: &Own, u: f32, v: f32) -> Scale {
+    let tuft = keeled(own, u, v);
+    let [on, x] = tuft.on;
+    // Barbs that run out from the shaft and back.
+    let barbs = noise(Vec3::new(
+        (u + 0.55 * x.abs()) * 9.0,
+        v * 2.6,
+        5.0 + tuft.own * 7.0,
+    ));
+    Scale {
+        high: 0.10 + 0.34 * on * (1.0 - 0.5 * x * x) + 0.30 * barbs,
+        light: (0.66 + 0.34 * step(0.10, 0.75, on))
+            * (0.92 + 0.14 * tuft.own)
+            * (0.84 + 0.32 * barbs),
+        ..tuft
+    }
+}
+
+/// A dinosaur's.
+fn mosaic(own: &Own, u: f32, v: f32) -> Scale {
+    let [high, light, chance, off] = skin::mosaic(own, u, v);
+    Scale {
+        on: [0.5, off],
+        high,
+        light,
+        own: chance,
+        off: Vec2::ZERO,
+        whole: false,
+    }
+}
+
 /// Plates in straight rows, each with as much of a keel.
 fn plates(own: &Own, u: f32, v: f32, keel: f32) -> Scale {
     let row = u.floor();
@@ -302,6 +340,8 @@ struct Painter<'a> {
     head: HeadFrame,
     /// How large the shield on its cheek is.
     cheek: f32,
+    /// Whether what stands on it is a dinosaur's bone.
+    weathered: bool,
     /// Where the left nostril is on the skin, in the head's shares.
     nostril: Vec3,
     along: Along,
@@ -342,6 +382,8 @@ impl Painter<'_> {
         let of = |u: f32, v: f32, keel: f32| match cells {
             Cells::Beads | Cells::Shell => beads(&self.own, u, v, 0.55),
             Cells::Plates => plates(&self.own, u, v, keel),
+            Cells::Mosaic => mosaic(&self.own, u, v),
+            Cells::Down => down(&self.own, u, v),
             _ => keeled(&self.own, u, v),
         };
         match part {
@@ -375,9 +417,27 @@ impl Painter<'_> {
                 let own = of(before / size, v, step(0.62, 0.40, on.y));
                 (own, Vec2::splat(size * small))
             }
+            // The shanks are as bare as a bird's.
+            Part::Leg if cells == Cells::Down => {
+                let own = size * 0.80;
+                let bare = size * 0.40;
+                // And an arm is feathered to the wrist.
+                if on.x > if on.z > 0.5 { 1.25 } else { 0.92 } {
+                    let scale = mosaic(&self.own, -lay.x / bare, lay.y / bare);
+                    return (scale, Vec2::splat(bare));
+                }
+                (
+                    down(&self.own, -lay.x / own, lay.y / own),
+                    Vec2::new(-own, own),
+                )
+            }
             Part::Leg => {
                 let own = size * 0.80 * (1.0 - 0.30 * step(0.6, 1.8, on.x));
                 (of(-lay.x / own, lay.y / own, 0.4), Vec2::new(-own, own))
+            }
+            Part::Frill => {
+                let own = size * 0.75;
+                (of(lay.x / own, lay.y / own, 0.0), Vec2::splat(own))
             }
             Part::Toe => {
                 // Half rings over the top, one behind another.
@@ -395,6 +455,29 @@ impl Painter<'_> {
         let page = self.page();
         let long = self.head.long();
         let size = self.scales.size / long;
+        if self.scales.cells == Cells::Down {
+            // Down as far as the eye, and small scales on the muzzle.
+            let eye = page.eye[0];
+            let bare = step(
+                eye - 0.06,
+                eye + 0.10,
+                local.z + 0.25 * (texel.on.y - 0.5).max(0.0),
+            );
+            let mesh = size * 0.62;
+            let (u, v) = (local.z / mesh, texel.lay.y / (mesh * long));
+            let [fluff, skin] = [down(&self.own, u, v), mosaic(&self.own, u * 1.5, v * 1.5)];
+            return Scale {
+                on: fluff.on,
+                high: fluff.high + (0.6 * skin.high - fluff.high) * bare,
+                light: fluff.light + (skin.light - fluff.light) * bare,
+                ..skin
+            };
+        }
+        if self.scales.cells == Cells::Mosaic {
+            // A small head has scales as small.
+            let mesh = size * 0.80 * (long / 0.55).clamp(0.45, 1.0);
+            return mosaic(&self.own, local.z / mesh, texel.lay.y / (mesh * long));
+        }
         let grains = matches!(self.scales.cells, Cells::Beads | Cells::Shell);
         let corner = mouth_corner(page);
         let off = local.y - mouth_at(page, local.z.max(corner));
@@ -467,6 +550,57 @@ impl Painter<'_> {
                     rough: 0.28,
                 };
             }
+            Part::Plume => {
+                let (light, height) = skin::plume(on);
+                let spot = Spot {
+                    part,
+                    on,
+                    lay: Vec3::ZERO,
+                    at,
+                    scale: [0.5, 0.5],
+                    own: 0.5,
+                    inward: 0.0,
+                };
+                let mut colour = self.ink(Ink::Ground);
+                for stroke in self.animal.coat.strokes {
+                    if let Place::Scaly(patch @ (Patch::Plumes(_) | Patch::Barred(_))) =
+                        stroke.place
+                    {
+                        let much = patch.much(&spot, &self.own) * stroke.much;
+                        colour = colour.lerp(self.ink(stroke.ink), much);
+                    }
+                }
+                return Painted {
+                    colour: colour * light,
+                    height,
+                    rough: 0.78,
+                };
+            }
+            Part::Horn | Part::Beak => {
+                let (mut colour, height, rough) = skin::horny(part, on);
+                let spot = Spot {
+                    part,
+                    on,
+                    lay: Vec3::ZERO,
+                    at,
+                    scale: [0.5, 0.5],
+                    own: 0.5,
+                    inward: 0.0,
+                };
+                for stroke in self.animal.coat.strokes {
+                    if let Place::Scaly(patch @ (Patch::Horns(_) | Patch::Beaks)) = stroke.place {
+                        let much = patch.much(&spot, &self.own) * stroke.much;
+                        // It keeps the light and the shade of its fibres.
+                        let light = 0.80 + 0.8 * height;
+                        colour = colour.lerp(self.ink(stroke.ink) * light, much);
+                    }
+                }
+                return Painted {
+                    colour,
+                    height,
+                    rough,
+                };
+            }
             _ => {}
         }
         let (scale, size) = self.scale(texel);
@@ -490,6 +624,13 @@ impl Painter<'_> {
             light = (0.72 + 0.34 * step(0.0, 0.7, on.x)) * (1.0 + 0.30 * rays);
             height = 0.4 * rays;
             rough = 0.55 - 0.2 * gloss;
+            if self.weathered {
+                // Bone under worn skin, and not horn.
+                let fine = noise(Vec3::new(on.y * 23.0 + on.z * 31.0, on.x * 11.0, 4.0)) - 0.5;
+                light *= 1.0 + 0.30 * fine;
+                height += 0.35 * fine;
+                rough = 0.74 + 0.12 * fine;
+            }
         }
         let mut painted = Painted {
             colour: colour * light.max(0.12),
@@ -649,14 +790,20 @@ pub(super) fn paint(
         .iter()
         .map(|t| t.map(|corner| others[corner as usize]))
         .collect();
+    let mut scales = scaly.scales;
+    if scaly.dino.is_some_and(|own| own.plumes.is_some()) && plumes::worn(&animal.coat) {
+        (scales.cells, scales.size) = (Cells::Down, scales.size * 2.1);
+        (scales.gloss, scales.relief) = (0.10, 0.75);
+    }
     let painter = Painter {
         animal,
-        scales: scaly.scales,
+        scales,
         chart: Chart::new(&animal.hair, animal.nose, animal.marks),
         own: Own::of(animal.marks),
         inks: animal.coat.inks.map(Vec3::from),
         head: HeadFrame::of(&animal.page),
         cheek: scaly.cheek,
+        weathered: scaly.dino.is_some(),
         nostril: nostril(&animal.page, shape),
         along: Along::of(shape),
         last: RefCell::default(),

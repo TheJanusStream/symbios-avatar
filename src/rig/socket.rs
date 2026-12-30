@@ -36,6 +36,7 @@
 
 use super::landmark::{Anchor, FORWARD, Landmark, Landmarks, UP};
 use super::{Rig, Surface};
+use crate::anim::crawl::Seat;
 use crate::plan::{Limb, Zone};
 
 /// A named place a prop attaches to, durable across bodies and plans.
@@ -146,6 +147,12 @@ impl Socket {
         }
     }
 
+    /// This place on the trunk of an insect or a spider, which knows its own: its
+    /// joints say little of the shell round them.
+    fn on_a_shell(self, rig: &Rig) -> Option<&Seat> {
+        rig.crawl.as_ref()?.seats.get(self as usize)
+    }
+
     /// The joint that carries this socket, as an index into [`Rig::joints`].
     ///
     /// This is the joint a prop is parented to, so it is chosen for what
@@ -155,6 +162,9 @@ impl Socket {
     /// limb's tip. Returns `None` for a part this body does not have.
     #[must_use]
     pub fn joint(self, rig: &Rig) -> Option<usize> {
+        if let Some(own) = self.on_a_shell(rig) {
+            return Some(own.joint);
+        }
         match self {
             Self::Crown | Self::Face => rig.in_zone(Zone::Head).first().copied(),
             Self::Neck => rig.in_zone(Zone::Neck).first().copied(),
@@ -191,6 +201,13 @@ impl Socket {
     /// this, which is exactly what parenting a prop to the joint does.
     #[must_use]
     pub fn anchor(self, rig: &Rig) -> Option<Anchor> {
+        if let Some(own) = self.on_a_shell(rig) {
+            return Some(Anchor {
+                position: own.at,
+                direction: own.along,
+                radius: own.across[0],
+            });
+        }
         let marks = Landmarks::from_rig(rig);
         match self {
             Self::Crown => marks.get(Landmark::Crown),
@@ -239,6 +256,10 @@ impl Socket {
     #[must_use]
     pub fn seat(self, rig: &Rig, surface: &Surface, margin: f32) -> Option<Anchor> {
         let anchor = self.anchor(rig)?;
+        if let Some(own) = self.on_a_shell(rig) {
+            let position = own.skin + own.out * margin;
+            return Some(Anchor { position, ..anchor });
+        }
         if let Some([at, out]) = surface.seats[self as usize] {
             let position = at + out * margin;
             return Some(Anchor { position, ..anchor });

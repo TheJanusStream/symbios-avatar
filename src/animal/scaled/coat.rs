@@ -2,7 +2,7 @@
 //! it and how far round it they are, so a band is a band and a belly ends where
 //! the belly's shields do.
 
-use glam::Vec3;
+use glam::{Vec2, Vec3};
 
 use super::super::coat::step;
 use super::super::marks::Own;
@@ -52,6 +52,23 @@ pub enum Patch {
     Keels,
     /// One scale here and there: what share.
     Flecks(f32),
+    /// A dinosaur's bony frill from this share of the way to its rim on.
+    Rim(f32),
+    /// A round mark on either side of that frill: how far round from its top, how
+    /// far from the skull to the rim, and how large, each in shares.
+    Eyes(f32, f32, f32),
+    /// Its horns, spikes and studs from this share of their length on.
+    Horns(f32),
+    /// Its beak.
+    Beaks,
+    /// No mark: that it is a coat of feathers, on a kind that has them.
+    Feathers,
+    /// No mark either: that its upper teeth show past the lips, as films have it.
+    Bared,
+    /// Its long feathers from this share of their length on.
+    Plumes(f32),
+    /// Bars across them, this many.
+    Barred(f32),
 }
 
 /// A place on a scaled skin.
@@ -77,7 +94,7 @@ pub(super) struct Spot {
 
 /// How near the nearest seed of a loose grid is, in shares of its mesh: to the
 /// first and to the second, and a number of the first's.
-pub(super) fn seeds(own: &Own, at: Vec3, loose: f32) -> [f32; 3] {
+pub(in crate::animal) fn seeds(own: &Own, at: Vec3, loose: f32) -> [f32; 3] {
     let floor = at.floor();
     let mut near = [f32::MAX, f32::MAX, 0.0];
     for dx in -1..=1 {
@@ -122,6 +139,22 @@ impl Patch {
                 return step(from - 0.05, from + 0.25, on.x);
             }
             Self::Shields(_) => return 0.0,
+            Self::Horns(from) => {
+                let own = part == Part::Horn;
+                return f32::from(u8::from(own)) * step(from - 0.12, from + 0.12, on.x);
+            }
+            Self::Beaks => return f32::from(u8::from(part == Part::Beak)),
+            Self::Feathers | Self::Bared => return 0.0,
+            Self::Plumes(from) => {
+                let own = part == Part::Plume;
+                return f32::from(u8::from(own)) * step(from - 0.10, from + 0.10, on.x);
+            }
+            Self::Barred(many) => {
+                let own = part == Part::Plume && on.x > 0.12;
+                let bar = (on.x * many + 0.35 * on.y * on.y + on.z).fract();
+                return f32::from(u8::from(own)) * step(0.40, 0.30, (bar - 0.5).abs() + 0.12);
+            }
+            Self::Rim(_) | Self::Eyes(..) if part != Part::Frill => return 0.0,
             Self::Legs(from) if leg => {
                 let down = if part == Part::Toe { 2.0 } else { on.x };
                 return step(
@@ -137,6 +170,8 @@ impl Patch {
             self.on_leg(spot, own)
         } else if part == Part::Body {
             self.on_body(spot, own)
+        } else if part == Part::Frill {
+            self.on_frill(spot, own)
         } else {
             0.0
         }
@@ -168,6 +203,22 @@ impl Patch {
             Self::Net(size, wide) => {
                 let [first, second, _] = seeds(own, lay * small / size, 0.8);
                 step(wide * 1.3, wide * 0.6, second - first)
+            }
+            _ => 0.0,
+        }
+    }
+
+    fn on_frill(self, spot: &Spot, own: &Own) -> f32 {
+        let Spot { on, lay, .. } = *spot;
+        let wander = own.noise(lay * 6.1) - 0.5;
+        match self {
+            Self::Rim(from) => step(from - 0.05, from + 0.05, on.x + wander * 0.12),
+            Self::Eyes(round, out, size) => {
+                let far = Vec2::new((on.y - round) * 1.7, on.x - out).length();
+                step(size * 1.06, size * 0.94, far + wander * 0.05)
+            }
+            Self::Mottle(..) | Self::Spots(..) | Self::Rings(..) | Self::Net(..) => {
+                self.strewn(spot, own, 1.6)
             }
             _ => 0.0,
         }

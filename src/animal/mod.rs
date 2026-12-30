@@ -6,6 +6,7 @@
 pub mod beak;
 pub mod bird;
 pub mod bones;
+pub mod bug;
 mod build;
 pub mod coat;
 pub mod coats;

@@ -9,7 +9,7 @@ use glam::{Vec2, Vec3};
 use rayon::prelude::*;
 
 use super::form::{Field, Form, Grid, field};
-use crate::bind::Figure;
+use crate::bind::{Figure, Head};
 use crate::mesh::Mesh;
 
 /// From 0 at `a` to 1 at `b`, eased.
@@ -48,6 +48,8 @@ pub struct Body {
     pub soft: Arc<Grid>,
     pub arm: Arc<Arm>,
     joints: Vec<Vec3>,
+    /// What a hat is made to.
+    pub head: Head,
     /// The left arm from the middle of its lower half on, to measure the hand
     /// by when somebody asks.
     hand: Mesh,
@@ -64,6 +66,7 @@ impl Body {
             soft,
             arm,
             joints: figure.joints.clone(),
+            head: figure.head,
             hand: {
                 let from = figure.joints[34] * 0.55 + figure.joints[29] * 0.45;
                 let way = (figure.joints[34] - figure.joints[29]).normalize();

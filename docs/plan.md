@@ -149,8 +149,9 @@ The published schemas live in [lexicons/](../lexicons/).
   codec.
 - `plan/` - body plans (humanoid, animal), the composite axes and
   the derivation layer that turns them into skeleton parameters, and zones.
-- `animal/` - animals: the species and their pages, the one hide they are
-  pulled from, their coats, wings and what they wear.
+- `animal/` - animals: the species and their pages, the one hide those in fur
+  are pulled from, birds, scaled ones and those with their bones outside, their
+  coats, wings and what they wear.
 - `skeleton`, `cage/`, `subdiv`, `hull`, `mesh`, `prim` — the mesher: capsule
   graph → B-Mesh quad cage → Catmull-Clark, with `PolyMesh` carrying positions,
   normals, UVs, skin weights and vertex colours.
@@ -261,6 +262,11 @@ Still ahead, in rough order:
   above: a species is a page of numbers, and what the two learned of gaits,
   rests and flight drives it. A record of either is read as the species
   nearest to it (`record/old`, `record/renew`).
+- **Dinosaurs, insects and spiders** - milestone #31. A dinosaur (#600) is a
+  scaled animal with parts of its own (`animal/scaled/dino`), on four legs or on
+  two (`anim/strider`). An insect, a spider or a scorpion (#601) is a body of its
+  own (`animal/bug`): hard pieces, each held by one joint, on a walk of its own
+  (`anim/crawl`) that shares nothing with the gait but the ground.
 - **Creator UX** — seed-lock editor, share-code flow, staged preview, spanning
   both crates.
 

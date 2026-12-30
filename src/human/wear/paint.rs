@@ -16,19 +16,19 @@ use crate::dress::cloth::Tile;
 use crate::dress::surface::SurfaceConfig;
 use crate::human::wardrobe::{Garment, STEPS};
 
-/// The atlas the garments share, in texels, when the skin's is 1024, and how
-/// much higher it is for whoever wears something on the hands or the neck.
+/// The atlas the garments share, in texels, when the skin's is 1024. It is as
+/// much higher as it takes for whoever wears something on the hands, the neck or
+/// the head.
 const FULL: [usize; 2] = [1024, 512];
-const MORE: usize = 128;
 
-/// How high the atlas of what is worn is.
-fn high(slots: impl IntoIterator<Item = Slot>) -> usize {
-    let more = |slot| matches!(slot, Slot::Hands | Slot::Neck);
-    FULL[1] + if slots.into_iter().any(more) { MORE } else { 0 }
+/// How high the atlas of what is worn is, by the rooms its sheets take.
+fn high(rooms: impl IntoIterator<Item = [usize; 4]>) -> usize {
+    let low = |[_, y, _, h]: [usize; 4]| y + h;
+    rooms.into_iter().map(low).fold(FULL[1], usize::max)
 }
 
-/// Where each slot's sheet goes on it: a corner and a size.
-fn room(slot: Slot) -> [usize; 4] {
+/// Where a slot's sheet goes on it, beside those of `worn`: a corner and a size.
+pub(super) fn room(slot: Slot, worn: &[Slot]) -> [usize; 4] {
     match slot {
         Slot::Over => [0, 0, 512, 384],
         Slot::Shoes => [0, 384, 512, 128],
@@ -36,6 +36,11 @@ fn room(slot: Slot) -> [usize; 4] {
         Slot::Trousers => [512, 256, 512, 256],
         Slot::Hands => [0, 512, 512, 128],
         Slot::Neck => [512, 512, 512, 128],
+        // A hat takes the place of what is not worn, and a row of its own only
+        // when both are.
+        Slot::Head if !worn.contains(&Slot::Neck) => [512, 512, 512, 128],
+        Slot::Head if !worn.contains(&Slot::Hands) => [0, 512, 512, 128],
+        Slot::Head => [0, 640, 512, 128],
     }
 }
 
@@ -80,7 +85,6 @@ pub(super) enum Stuff {
 /// One garment about to be painted.
 pub(super) struct Paint {
     garment: &'static Garment,
-    slot: Slot,
     room: [usize; 4],
     stuff: Stuff,
     parts: Vec<(Vec3, Part)>,
@@ -93,7 +97,7 @@ pub(super) struct Paint {
 }
 
 impl Paint {
-    pub fn of(garment: &'static Garment, slot: Slot, worn: &GarmentParams) -> Self {
+    pub fn of(garment: &'static Garment, room: [usize; 4], worn: &GarmentParams) -> Self {
         let linear = |srgb: [f32; 3]| Vec3::from_array(srgb.map(to_linear));
         // No dye is darker than this: black cloth still shows its folds.
         let main = linear(worn.colour).max(Vec3::splat(0.006));
@@ -101,8 +105,7 @@ impl Paint {
         let kind = kind::of(garment.name);
         Self {
             garment,
-            slot,
-            room: room(slot),
+            room,
             stuff: kind.stuff,
             parts: kind
                 .parts
@@ -347,7 +350,7 @@ fn cloud(x: i32, y: i32, step: i32, salt: i32) -> f32 {
 
 /// How high the atlas of all of these is, in texels.
 pub(super) fn height(worn: &[Paint]) -> usize {
-    high(worn.iter().map(|paint| paint.slot))
+    high(worn.iter().map(|paint| paint.room))
 }
 
 /// The atlas of everything worn, `side` being that of the skin's.
@@ -454,7 +457,7 @@ mod tests {
             texture: Some(wool),
         };
         let garment = Wardrobe::get().garment("tunic").unwrap();
-        let paint = Paint::of(garment, Slot::Top, &worn);
+        let paint = Paint::of(garment, room(Slot::Top, &[]), &worn);
         assert!(paint.tile.is_some(), "the wool was not woven");
         let (sum, most, count) = garment
             .sheet()

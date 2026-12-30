@@ -306,13 +306,18 @@ impl Leap {
 
     /// How far a four-legged body's trunk is pitched nose up at `stage`, in
     /// radians, nose down negative, the landing set off from `landing_from`
-    /// where it is given (#414); nothing for any other body.
+    /// where it is given (#414), or a strider's beam (#600); nothing for any other body.
     fn pitched_at(self, rig: &Rig, stage: Stage, landing_from: Option<f32>) -> f32 {
-        if !rig.four_legged() {
+        if !rig.stands_as_beast() {
             return 0.0;
         }
         let ease = |t: f32| t * t * (3.0 - 2.0 * t);
-        let most = leap_pitch(rig);
+        // One on its hind legs bows as it gathers and comes down tail first.
+        let most = if rig.strides() {
+            -super::strider::LEAPS
+        } else {
+            leap_pitch(rig)
+        };
         match stage {
             Stage::WindUp(t) => most * ease(t),
             Stage::Flight(t) => most * (t * std::f32::consts::PI).det_cos(),
@@ -426,7 +431,7 @@ impl Leap {
                 None
             }
         };
-        let four = rig.four_legged();
+        let four = rig.stands_as_beast();
         match leapt.stage {
             Stage::Flight(t) => {
                 // **Rigid, and the feet come with it.** A projectile does not
@@ -478,7 +483,7 @@ impl Leap {
                     (at.y < stands.position.y).then_some(stands)
                 };
                 if pitch != 0.0 {
-                    super::quadruped::sink_end(rig, pose, pitch);
+                    pitch_trunk(rig, pose, pitch);
                 }
                 ridden(pose, turned);
                 if winged {
@@ -531,7 +536,7 @@ impl Leap {
                 // stage rather than at once: stood on the hill in the frame they
                 // touched it, the legs went 9 times what a frame allows.
                 if pitch != 0.0 {
-                    super::quadruped::sink_end(rig, pose, pitch);
+                    pitch_trunk(rig, pose, pitch);
                 }
                 ridden(pose, girdles);
                 let config = if four {
@@ -911,6 +916,16 @@ fn squash_most(rig: &Rig) -> f32 {
         WINGED_SQUASH
     } else {
         MAX_SQUASH
+    }
+}
+
+/// Turns the trunk nose up by `pitch`: about the end that sinks, or about the hips of
+/// one that stands on its hind legs alone.
+fn pitch_trunk(rig: &Rig, pose: &mut Pose, pitch: f32) {
+    if rig.strides() {
+        super::strider::pitch(rig, pose, pitch);
+    } else {
+        super::quadruped::sink_end(rig, pose, pitch);
     }
 }
 

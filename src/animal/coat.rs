@@ -36,6 +36,9 @@ pub enum Ink {
 pub enum Place {
     /// A patch of an animal with scales, by its own measure; nothing on any other.
     Scaly(super::scaled::coat::Patch),
+    /// A patch of an animal with its bones outside, by its own measure; nothing on
+    /// any other.
+    Shell(super::bug::coat::Patch),
     /// What faces up.
     Back,
     /// A cape over the back and the flanks, down to this height.
@@ -653,7 +656,7 @@ impl Chart {
             }
             Place::Plumes => self.plumed(seen),
             Place::Scales => self.scales(seen),
-            Place::Scaly(_) => 0.0,
+            Place::Scaly(_) | Place::Shell(_) => 0.0,
             _ => marks::much(place, seen, &self.own),
         }
     }

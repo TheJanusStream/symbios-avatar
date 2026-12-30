@@ -4345,6 +4345,9 @@ fn a_beast_that_stops_on_a_slope_takes_no_hill_for_a_crouch() {
     let mut wrong = Vec::new();
     let mut beasts = slope_beasts();
     beasts.push(("dragon", built(species("dragon"))));
+    beasts.push(("triceratops", built(species("triceratops"))));
+    beasts.push(("tyrannosaurus", built(species("tyrannosaurus"))));
+    beasts.push(("pteranodon", built(species("pteranodon"))));
     for (what, avatar) in &beasts {
         let rig = &avatar.rig;
         let tall = rig.joints[0].position.y;

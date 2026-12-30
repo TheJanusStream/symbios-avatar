@@ -1,12 +1,14 @@
 //! The species: for each its page, its feet, its eyes and its coats.
 
 use super::bird::{Bird, species as bird};
+use super::bug::{Bug, species as bugs};
 use super::coat::{Coat, Hair};
 use super::coats;
 use super::kinds;
 use super::mammals::species as mammals;
 use super::page::Page;
 use super::parts::{Foot, Nose};
+use super::scaled::dino::species as dino;
 use super::scaled::{Scaly, species as scales};
 use super::webbed;
 use crate::extras::{Extra, Slider};
@@ -82,6 +84,35 @@ pub enum Family {
     Camels,
     /// The giraffes: the Giraffidae.
     Giraffes,
+    /// The horned dinosaurs: the Ceratopsia.
+    Horned,
+    /// The plated and the armoured ones: the Thyreophora.
+    Armoured,
+    /// The long-necked giants: the Sauropoda.
+    LongNecks,
+    /// The hunters on two legs: the Theropoda.
+    Hunters,
+    /// The duckbills and the domeheads, plant eaters on two legs: the Ornithopoda
+    /// and the Pachycephalosauria.
+    Duckbills,
+    /// The flying reptiles, which are no dinosaurs: the Pterosauria.
+    FlyingReptiles,
+    /// Beetles, with hard cases over their wings.
+    Beetles,
+    /// Bees, wasps and ants.
+    Bees,
+    /// Mantises.
+    Mantises,
+    /// Grasshoppers.
+    Grasshoppers,
+    /// Butterflies and moths.
+    Butterflies,
+    /// Dragonflies.
+    Dragonflies,
+    /// Spiders.
+    Spiders,
+    /// Scorpions.
+    Scorpions,
 }
 
 impl Family {
@@ -134,6 +165,20 @@ impl Family {
             Self::Hippopotamuses => "hippopotamuses",
             Self::Camels => "camels and llamas",
             Self::Giraffes => "giraffes",
+            Self::Horned => "horned dinosaurs",
+            Self::Armoured => "armoured dinosaurs",
+            Self::LongNecks => "long-necked dinosaurs",
+            Self::Hunters => "hunting dinosaurs",
+            Self::Duckbills => "duckbills and domeheads",
+            Self::FlyingReptiles => "flying reptiles",
+            Self::Beetles => "beetles",
+            Self::Bees => "bees, wasps and ants",
+            Self::Mantises => "mantises",
+            Self::Grasshoppers => "grasshoppers",
+            Self::Butterflies => "butterflies and moths",
+            Self::Dragonflies => "dragonflies",
+            Self::Spiders => "spiders",
+            Self::Scorpions => "scorpions",
         }
     }
 
@@ -143,11 +188,43 @@ impl Family {
         matches!(
             self,
             Self::Lizards | Self::Crocodiles | Self::Tortoises | Self::Salamanders | Self::Dragons
+        ) || self.is_dinosaur()
+    }
+
+    /// Whether its species are dinosaurs, or the flying reptiles that lived beside
+    /// them. A roll that is given no family stays among them.
+    #[must_use]
+    pub fn is_dinosaur(self) -> bool {
+        matches!(
+            self,
+            Self::Horned
+                | Self::Armoured
+                | Self::LongNecks
+                | Self::Hunters
+                | Self::Duckbills
+                | Self::FlyingReptiles
+        )
+    }
+
+    /// Whether its species have their bones outside: insects, spiders, scorpions.
+    #[must_use]
+    pub fn is_shelled(self) -> bool {
+        matches!(
+            self,
+            Self::Beetles
+                | Self::Bees
+                | Self::Mantises
+                | Self::Grasshoppers
+                | Self::Butterflies
+                | Self::Dragonflies
+                | Self::Spiders
+                | Self::Scorpions
         )
     }
 
     /// Which of the three it is of those that fly by birth, a bird, a bat or a
-    /// glider: nothing for all that go on four legs and no other way.
+    /// glider: nothing for all that go on four legs, and nothing for an insect,
+    /// which flies as none of the three does ([`crate::anim::Flier::Insect`]).
     #[must_use]
     pub fn wings(self) -> Option<WingedFamily> {
         match self {
@@ -172,7 +249,21 @@ impl Family {
             | Self::Rhinoceroses
             | Self::Hippopotamuses
             | Self::Camels
-            | Self::Giraffes => None,
+            | Self::Giraffes
+            | Self::Horned
+            | Self::Armoured
+            | Self::LongNecks
+            | Self::Hunters
+            | Self::Duckbills
+            | Self::FlyingReptiles
+            | Self::Beetles
+            | Self::Bees
+            | Self::Mantises
+            | Self::Grasshoppers
+            | Self::Butterflies
+            | Self::Dragonflies
+            | Self::Spiders
+            | Self::Scorpions => None,
             Self::Raptors
             | Self::Owls
             | Self::Waterfowl
@@ -249,6 +340,9 @@ pub struct Species {
     pub bird: Option<&'static Bird>,
     /// What it is besides if it has scales, and a skin of its own.
     pub scaled: Option<&'static Scaly>,
+    /// What it is if it has its bones outside, whose measures are of another kind
+    /// again.
+    pub bug: Option<&'static Bug>,
     /// What it may wear, the commonest first.
     pub coats: &'static [Coat],
 }
@@ -262,13 +356,20 @@ impl Species {
         let hair = ["mane", "brush", "whiskers"];
         self.bird.is_some()
             || self.scaled.is_some()
+            || self.bug.is_some()
             || self.born.iter().any(|own| !hair.contains(&own.kind))
     }
 
     /// What its body is covered with.
     #[must_use]
     pub fn covering(&self) -> Covering {
-        if self.bird.is_some() {
+        if let Some(bug) = self.bug {
+            if bug.shell.is_furred() {
+                Covering::Hair
+            } else {
+                Covering::Shell
+            }
+        } else if self.bird.is_some() {
             Covering::Feathers
         } else if self.family == Family::Salamanders {
             Covering::Skin
@@ -303,6 +404,8 @@ pub enum Covering {
     Feathers,
     /// Scales.
     Scales,
+    /// A hard shell: a beetle's.
+    Shell,
 }
 
 impl Covering {
@@ -398,6 +501,7 @@ pub const GREY_WOLF: Species = Species {
     tails: 1,
     born: &[],
     bird: None,
+    bug: None,
     coats: &[
         coats::GREY_WOLF,
         coats::BLACK_WOLF,
@@ -436,6 +540,7 @@ pub const RED_FOX: Species = Species {
     tails: 1,
     born: &[],
     bird: None,
+    bug: None,
     coats: &[
         coats::RED_FOX,
         coats::SILVER_FOX,
@@ -473,6 +578,7 @@ pub const RETRIEVER: Species = Species {
     tails: 1,
     born: &[],
     bird: None,
+    bug: None,
     coats: &[
         coats::GOLDEN,
         coats::CREAM,
@@ -513,6 +619,7 @@ pub const CORGI: Species = Species {
     tails: 1,
     born: &[],
     bird: None,
+    bug: None,
     coats: &[
         coats::RED_AND_WHITE,
         coats::TRICOLOUR,
@@ -568,6 +675,7 @@ pub const THREE_HEADS: Species = Species {
     tails: 1,
     born: &[],
     bird: None,
+    bug: None,
     coats: &[
         coats::EMBER,
         coats::BLACK,
@@ -578,7 +686,7 @@ pub const THREE_HEADS: Species = Species {
 };
 
 /// Every species there is.
-pub static ALL: [Species; 100] = [
+pub static ALL: [Species; 129] = [
     GREY_WOLF,
     RED_FOX,
     RETRIEVER,
@@ -679,12 +787,42 @@ pub static ALL: [Species; 100] = [
     mammals::JACKALOPE,
     mammals::WOLPERTINGER,
     mammals::QILIN,
+    dino::TRICERATOPS,
+    dino::STEGOSAURUS,
+    dino::ANKYLOSAURUS,
+    dino::BRACHIOSAURUS,
+    dino::TYRANNOSAURUS,
+    dino::VELOCIRAPTOR,
+    dino::CARNOTAURUS,
+    dino::SPINOSAURUS,
+    dino::PARASAUROLOPHUS,
+    dino::PACHYCEPHALOSAURUS,
+    dino::PTERANODON,
+    bugs::LADYBIRD,
+    bugs::STAG,
+    bugs::RHINO,
+    bugs::SCARAB,
+    bugs::BUMBLEBEE,
+    bugs::HONEYBEE,
+    bugs::WASP,
+    bugs::ANT,
+    bugs::MANTIS,
+    bugs::GRASSHOPPER,
+    bugs::BUTTERFLY,
+    bugs::MOTH,
+    bugs::DRAGONFLY,
+    bugs::JUMPER,
+    bugs::TARANTULA,
+    bugs::GARDEN,
+    bugs::WIDOW,
+    bugs::SCORPION,
 ];
 
 /// The species that go on four legs and no other way, all in the one hide.
 pub fn beasts() -> impl Iterator<Item = &'static Species> {
-    ALL.iter()
-        .filter(|species| !species.family.flies() && species.scaled.is_none())
+    ALL.iter().filter(|species| {
+        !species.family.flies() && species.scaled.is_none() && species.bug.is_none()
+    })
 }
 
 /// The ones with skin between their limbs, in the same hide.
@@ -701,6 +839,11 @@ pub fn scaled() -> impl Iterator<Item = &'static Species> {
 /// The birds.
 pub fn birds() -> impl Iterator<Item = &'static Species> {
     ALL.iter().filter(|species| species.bird.is_some())
+}
+
+/// What has its bones outside: insects, spiders, scorpions.
+pub fn bugs() -> impl Iterator<Item = &'static Species> {
+    ALL.iter().filter(|species| species.bug.is_some())
 }
 
 /// The species of a name.
@@ -743,6 +886,7 @@ pub const LIONESS: Species = Species {
     born: &[Born::new("whiskers", "fan"), Born::new("brush", "tuft")],
     bird: None,
     scaled: None,
+    bug: None,
 };
 
 /// The lion.
@@ -841,6 +985,7 @@ pub const HOUSE_CAT: Species = Species {
     },
     heads: 1,
     tails: 1,
+    bug: None,
     coats: &[
         coats::TABBY,
         coats::TABBY_AND_WHITE,
@@ -885,6 +1030,7 @@ pub const BROWN_BEAR: Species = Species {
     },
     heads: 1,
     tails: 1,
+    bug: None,
     coats: &[
         coats::BROWN_BEAR,
         coats::GRIZZLY,
@@ -989,6 +1135,7 @@ pub const HORSE: Species = Species {
     },
     heads: 1,
     tails: 1,
+    bug: None,
     coats: &[
         coats::BAY,
         coats::CHESTNUT,
@@ -1105,6 +1252,7 @@ pub const RED_DEER: Species = Species {
     },
     heads: 1,
     tails: 1,
+    bug: None,
     coats: &[coats::RED_DEER, coats::WINTER_DEER],
 
     fore: None,
@@ -1184,6 +1332,7 @@ pub const COW: Species = Species {
     },
     heads: 1,
     tails: 1,
+    bug: None,
     coats: &[
         coats::HOLSTEIN,
         coats::BROWN_COW,
@@ -1306,6 +1455,7 @@ pub const WILD_BOAR: Species = Species {
     },
     heads: 1,
     tails: 1,
+    bug: None,
     coats: &[coats::WILD_BOAR, coats::PIGLET],
 
     fore: None,

@@ -38,6 +38,8 @@ pub(super) enum Goes {
     Greave,
     /// A collar of its own with what is tied round it.
     Collar,
+    /// Over the head and round the neck, over a top and into a coat.
+    Veil,
     /// Shoes that keep their shape whatever falls over them.
     Stiff,
 }
@@ -422,13 +424,152 @@ const TIE: Kind = Kind {
     least: 0.0,
 };
 
+// Hats.
+const BEANIE: Kind = Kind {
+    stuff: Stuff::Knit,
+    parts: &[
+        cloth(Dye::Main(1.0)),
+        cloth(Dye::Main(0.55)),
+        cloth(Dye::Accent(0.80)),
+    ],
+    goes: Goes::Plainly,
+    least: 0.0,
+};
+const CAP: Kind = Kind {
+    stuff: Stuff::Cotton,
+    parts: &[
+        cloth(Dye::Main(1.0)),
+        cloth(Dye::Main(0.55)),
+        // Its peak and its button.
+        cloth(Dye::Accent(0.80)),
+    ],
+    ..BEANIE
+};
+const TOP_HAT: Kind = Kind {
+    stuff: Stuff::Cotton,
+    parts: &[
+        silk(Dye::Main(1.0)),
+        silk(Dye::Main(0.55)),
+        silk(Dye::AccentOr([0.22, 0.035, 0.040])),
+    ],
+    ..BEANIE
+};
+
+const STRAW: Kind = Kind {
+    stuff: Stuff::Cotton,
+    parts: &[
+        cloth(Dye::Main(1.0)),
+        cloth(Dye::Main(0.62)),
+        cloth(Dye::AccentOr([0.050, 0.075, 0.13])),
+    ],
+    ..BEANIE
+};
+const FELT: Kind = Kind {
+    stuff: Stuff::Wool,
+    parts: &[
+        cloth(Dye::Main(1.0)),
+        cloth(Dye::Main(0.55)),
+        hide(Dye::AccentOr([0.060, 0.032, 0.020])),
+    ],
+    ..BEANIE
+};
+const BERET: Kind = Kind {
+    stuff: Stuff::Wool,
+    parts: &[
+        cloth(Dye::Main(1.0)),
+        cloth(Dye::Main(0.55)),
+        cloth(Dye::Accent(0.55)),
+    ],
+    ..BEANIE
+};
+const FUR_HAT: Kind = Kind {
+    stuff: Stuff::Wool,
+    parts: &[
+        cloth(Dye::Main(1.0)),
+        cloth(Dye::Main(0.55)),
+        cloth(Dye::AccentOr([0.36, 0.25, 0.15])),
+    ],
+    ..BEANIE
+};
+const TURBAN: Kind = Kind {
+    stuff: Stuff::Cotton,
+    ..BERET
+};
+const TRICORNE: Kind = Kind {
+    stuff: Stuff::Wool,
+    parts: &[
+        cloth(Dye::Main(1.0)),
+        cloth(Dye::Main(0.55)),
+        silk(Dye::AccentOr([0.52, 0.38, 0.16])),
+    ],
+    ..BEANIE
+};
+const WIZARD: Kind = Kind {
+    stuff: Stuff::Wool,
+    parts: &[
+        cloth(Dye::Main(1.0)),
+        cloth(Dye::Main(0.55)),
+        hide(Dye::AccentOr(BROWN)),
+        UNUSED,
+        GOLD,
+    ],
+    ..BEANIE
+};
+
+const HEADSCARF: Kind = Kind {
+    stuff: Stuff::Cotton,
+    goes: Goes::Veil,
+    ..BERET
+};
+const SEDGE: Kind = Kind {
+    parts: &[
+        cloth(Dye::Main(1.0)),
+        cloth(Dye::Main(0.62)),
+        cloth(Dye::Accent(0.50)),
+    ],
+    ..STRAW
+};
+const HELM: Kind = Kind {
+    stuff: Stuff::Plate,
+    parts: &[
+        part(Dye::Main(1.0), 0.34, 0.92, false),
+        hide(Dye::Always([0.05, 0.034, 0.026])),
+        part(Dye::Always([0.55, 0.41, 0.20]), 0.34, 0.92, false),
+        // Its plume.
+        cloth(Dye::AccentOr([0.36, 0.030, 0.032])),
+    ],
+    ..BEANIE
+};
+const KABUTO: Kind = Kind {
+    stuff: Stuff::Shell,
+    parts: &[
+        part(Dye::Main(1.0), 0.32, 0.25, false),
+        hide(Dye::Always([0.05, 0.034, 0.026])),
+        // The cords its plates hang by.
+        cloth(Dye::AccentOr([0.40, 0.040, 0.030])),
+        UNUSED,
+        GOLD,
+    ],
+    ..BEANIE
+};
+
+/// How far a hat falls to one side over the crown, by its own height: a beret,
+/// over the right ear.
+pub(super) fn leans(name: &str) -> f32 {
+    if name == "beret" { 0.55 } else { 0.0 }
+}
+
 /// Whether something worn round the neck goes with a top and what is over it.
 /// A tie and a bow have a collar of their own, which closes on the round neck
 /// of a tee and nowhere else: a deeper neck would show the chest between, a
 /// roll neck stands higher. A hood and a closed suit leave no room for it.
 pub(super) fn suits(neck: &str, top: &str, over: &str) -> bool {
     of(neck).goes != Goes::Collar
-        || top == "tee" && !matches!(over, "hoodie" | "suit" | "breastplate")
+        || top == "tee"
+            && !matches!(
+                over,
+                "hoodie" | "suit" | "breastplate" | "plate" | "raincoat"
+            )
 }
 
 /// How steeply the foot stands in a shoe, in radians: a heel holds the ankle
@@ -440,6 +581,285 @@ pub(super) fn steep(name: &str) -> f32 {
         _ => 0.0,
     }
 }
+
+// For work and for play, and of courts and battlefields.
+const JERSEY: Kind = Kind {
+    parts: &[
+        part(Dye::Main(1.0), 0.80, 0.0, true),
+        cloth(Dye::Main(0.70)),
+        // Its number, its stripes and its sides.
+        part(Dye::AccentOr([0.76, 0.75, 0.72]), 0.80, 0.0, true),
+    ],
+    ..TEE
+};
+const BOMBER: Kind = Kind {
+    stuff: Stuff::Cotton,
+    parts: &[
+        part(Dye::Main(1.0), 0.64, 0.0, true),
+        cloth(Dye::Lining(0.60)),
+        // The knitted bands.
+        cloth(Dye::Accent(0.50)),
+        UNUSED,
+        STEEL,
+    ],
+    ..JACKET
+};
+const LAB_COAT: Kind = Kind {
+    stuff: Stuff::Cotton,
+    parts: &[
+        cloth(Dye::Main(1.0)),
+        cloth(Dye::Main(0.78)),
+        // Its buttons and one of its pens.
+        part(Dye::AccentOr([0.10, 0.16, 0.34]), 0.50, 0.0, false),
+        UNUSED,
+        STEEL,
+    ],
+    ..COAT
+};
+const APRON: Kind = Kind {
+    stuff: Stuff::Cotton,
+    parts: &[
+        cloth(Dye::Main(1.0)),
+        cloth(Dye::Main(0.66)),
+        cloth(Dye::Accent(0.55)),
+        cloth(Dye::Accent(0.55)),
+    ],
+    least: 0.10,
+    ..JACKET
+};
+const RAINCOAT: Kind = Kind {
+    stuff: Stuff::Shell,
+    parts: &[
+        part(Dye::Main(1.0), 0.36, 0.0, true),
+        cloth(Dye::Main(0.55)),
+        UNUSED,
+        UNUSED,
+        STEEL,
+    ],
+    least: 0.05,
+    ..JACKET
+};
+/// Worn over any top as dungarees are, which shows at its neck.
+const JUMPSUIT: Kind = Kind {
+    parts: &[
+        cloth(Dye::Main(1.0)),
+        cloth(Dye::Main(0.72)),
+        part(Dye::AccentOr([0.050, 0.046, 0.040]), 0.80, 0.0, true),
+        UNUSED,
+        STEEL,
+    ],
+    goes: Goes::Bib,
+    ..WIDE
+};
+const TOGA: Kind = Kind {
+    parts: &[
+        cloth(Dye::Main(1.0)),
+        cloth(Dye::Main(0.70)),
+        cloth(Dye::AccentOr([0.17, 0.020, 0.090])),
+    ],
+    goes: Goes::Alone,
+    least: 0.45,
+    ..COAT
+};
+/// The colour is its skirt's, the second one its jacket's.
+const HANBOK: Kind = Kind {
+    parts: &[
+        silk(Dye::Main(1.0)),
+        silk(Dye::Main(0.60)),
+        silk(Dye::Main(0.52)),
+        silk(Dye::AccentOr([0.74, 0.66, 0.50])),
+        silk(Dye::Always([0.80, 0.78, 0.74])),
+        silk(Dye::Main(0.46)),
+    ],
+    least: 0.55,
+    ..GOWN
+};
+const CHEONGSAM: Kind = Kind {
+    parts: &[
+        part(Dye::Main(1.0), 0.58, 0.0, true),
+        silk(Dye::Main(0.60)),
+        silk(Dye::AccentOr([0.52, 0.38, 0.14])),
+        silk(Dye::AccentOr([0.66, 0.50, 0.24])),
+    ],
+    least: 0.42,
+    ..GOWN
+};
+const CAFTAN: Kind = Kind {
+    parts: &[
+        cloth(Dye::Main(1.0)),
+        cloth(Dye::Main(0.60)),
+        silk(Dye::AccentOr([0.52, 0.38, 0.16])),
+    ],
+    ..GOWN
+};
+
+// More for the legs, the feet, the hands and the neck, the second time.
+const LEGGINGS: Kind = Kind {
+    parts: &[
+        part(Dye::Main(1.0), 0.78, 0.0, true),
+        cloth(Dye::Main(0.60)),
+        part(Dye::Accent(0.80), 0.78, 0.0, true),
+    ],
+    goes: Goes::Slim,
+    ..WIDE
+};
+const JOGGERS: Kind = Kind {
+    parts: &[
+        cloth(Dye::Main(1.0)),
+        cloth(Dye::Main(0.66)),
+        cloth(Dye::Accent(0.78)),
+        cloth(Dye::AccentOr([0.72, 0.70, 0.66])),
+    ],
+    goes: Goes::Slim,
+    ..WIDE
+};
+const BREECHES: Kind = Kind {
+    parts: &[
+        cloth(Dye::Main(1.0)),
+        cloth(Dye::Main(0.62)),
+        cloth(Dye::Accent(0.80)),
+        BRASS,
+    ],
+    goes: Goes::Slim,
+    ..WIDE
+};
+const HAREM: Kind = Kind {
+    parts: &[
+        silk(Dye::Main(1.0)),
+        silk(Dye::Main(0.62)),
+        silk(Dye::AccentOr([0.50, 0.34, 0.12])),
+    ],
+    ..WIDE
+};
+const HAKAMA: Kind = Kind {
+    parts: &[
+        cloth(Dye::Main(1.0)),
+        cloth(Dye::Main(0.60)),
+        cloth(Dye::Accent(0.72)),
+    ],
+    least: 0.45,
+    ..SKIRT
+};
+/// Its second layer is a little deeper in colour, as net on net is.
+const TUTU: Kind = Kind {
+    stuff: Stuff::Cotton,
+    parts: &[
+        silk(Dye::Main(1.0)),
+        silk(Dye::Main(0.80)),
+        silk(Dye::AccentOr([0.62, 0.50, 0.26])),
+    ],
+    ..SKIRT
+};
+const CUISSES: Kind = Kind {
+    stuff: Stuff::Plate,
+    parts: &[
+        part(Dye::Main(1.0), 0.34, 0.92, false),
+        hide(Dye::Always([0.070, 0.044, 0.030])),
+        part(Dye::AccentOr([0.55, 0.41, 0.20]), 0.34, 0.92, false),
+        hide(Dye::Always(BROWN)),
+    ],
+    goes: Goes::Slim,
+    ..JEANS
+};
+const HIGH_TOPS: Kind = Kind {
+    stuff: Stuff::Cotton,
+    parts: &[
+        cloth(Dye::Main(1.0)),
+        cloth(Dye::Main(0.55)),
+        // The line round the sole.
+        part(Dye::AccentOr([0.36, 0.035, 0.030]), 0.70, 0.0, false),
+        horn([0.76, 0.745, 0.70]),
+        cloth(Dye::Always([0.80, 0.785, 0.74])),
+    ],
+    goes: Goes::Stiff,
+    ..BOOTS
+};
+const FLATS: Kind = Kind {
+    parts: &[
+        hide(Dye::Main(1.0)),
+        hide(Dye::AccentOr([0.42, 0.30, 0.21])),
+        horn([0.090, 0.060, 0.042]),
+        hide(Dye::Main(0.70)),
+    ],
+    ..LOAFERS
+};
+const RAIN_BOOTS: Kind = Kind {
+    stuff: Stuff::Shell,
+    parts: &[
+        part(Dye::Main(1.0), 0.30, 0.0, false),
+        cloth(Dye::Main(0.40)),
+        part(Dye::Main(0.42), 0.62, 0.0, false),
+        part(Dye::Accent(0.62), 0.34, 0.0, false),
+    ],
+    ..BOOTS
+};
+/// Wood, painted where its second colour is.
+const CLOGS: Kind = Kind {
+    stuff: Stuff::Shell,
+    parts: &[
+        part(Dye::Main(1.0), 0.48, 0.0, false),
+        horn([0.46, 0.31, 0.17]),
+        horn([0.24, 0.15, 0.08]),
+        part(Dye::AccentOr([0.42, 0.050, 0.035]), 0.46, 0.0, false),
+    ],
+    goes: Goes::Stiff,
+    ..BOOTS
+};
+/// Its colour is the thong's; the wood is wood.
+const GETA: Kind = Kind {
+    stuff: Stuff::Shell,
+    parts: &[
+        part(Dye::AccentOr([0.40, 0.25, 0.125]), 0.62, 0.0, false),
+        part(Dye::AccentOr([0.46, 0.30, 0.155]), 0.70, 0.0, false),
+        horn([0.17, 0.105, 0.055]),
+        cloth(Dye::Main(1.0)),
+    ],
+    ..SANDALS
+};
+const FINGERLESS: Kind = Kind {
+    stuff: Stuff::Knit,
+    parts: &[cloth(Dye::Main(1.0)), cloth(Dye::Accent(0.62))],
+    ..GLOVES
+};
+const EVENING: Kind = Kind {
+    stuff: Stuff::Cotton,
+    parts: &[
+        part(Dye::Main(1.0), 0.46, 0.0, true),
+        part(Dye::Main(0.82), 0.46, 0.0, true),
+        UNUSED,
+        part(Dye::Always([0.74, 0.71, 0.66]), 0.28, 0.0, false),
+    ],
+    ..GLOVES
+};
+const BANDANA: Kind = Kind {
+    stuff: Stuff::Cotton,
+    parts: &[
+        cloth(Dye::Main(1.0)),
+        cloth(Dye::Main(0.80)),
+        cloth(Dye::AccentOr([0.76, 0.74, 0.69])),
+    ],
+    ..SCARF
+};
+const RUFF: Kind = Kind {
+    stuff: Stuff::Cotton,
+    parts: &[
+        cloth(Dye::Main(1.0)),
+        cloth(Dye::Main(0.84)),
+        cloth(Dye::Accent(0.80)),
+    ],
+    ..SCARF
+};
+/// Every second blossom is of the second colour.
+const GARLAND: Kind = Kind {
+    stuff: Stuff::Cotton,
+    parts: &[
+        silk(Dye::Main(1.0)),
+        silk(Dye::Always([0.055, 0.135, 0.045])),
+        silk(Dye::AccentOr([0.76, 0.73, 0.66])),
+        silk(Dye::Always([0.62, 0.42, 0.07])),
+    ],
+    ..SCARF
+};
 
 // Everyday, the second rack.
 const BIKER: Kind = Kind {
@@ -718,6 +1138,52 @@ pub(super) fn of(name: &str) -> &'static Kind {
         "gauntlets" => &GAUNTLETS,
         "scarf" => &SCARF,
         "tie" | "bow" => &TIE,
+        // On the head.
+        "beanie" => &BEANIE,
+        "cap" => &CAP,
+        "tophat" => &TOP_HAT,
+        "straw" => &STRAW,
+        "felt" => &FELT,
+        "beret" => &BERET,
+        "furhat" => &FUR_HAT,
+        "turban" => &TURBAN,
+        "tricorne" => &TRICORNE,
+        "wizard" => &WIZARD,
+        "bucket" => &CAP,
+        "headscarf" => &HEADSCARF,
+        "sedge" => &SEDGE,
+        "helm" => &HELM,
+        "kabuto" => &KABUTO,
+        // For work and for play, and of courts and battlefields.
+        "jersey" => &JERSEY,
+        "bomber" => &BOMBER,
+        "labcoat" => &LAB_COAT,
+        "apron" => &APRON,
+        "raincoat" => &RAINCOAT,
+        "jumpsuit" => &JUMPSUIT,
+        "toga" => &TOGA,
+        "hanbok" => &HANBOK,
+        "cheongsam" => &CHEONGSAM,
+        "caftan" => &CAFTAN,
+        "plate" => &BREASTPLATE,
+        // More for the legs, the feet, the hands and the neck, the second time.
+        "leggings" => &LEGGINGS,
+        "joggers" => &JOGGERS,
+        "breeches" => &BREECHES,
+        "harem" => &HAREM,
+        "hakama" => &HAKAMA,
+        "tutu" => &TUTU,
+        "cuisses" => &CUISSES,
+        "hightops" => &HIGH_TOPS,
+        "flats" => &FLATS,
+        "rainboots" => &RAIN_BOOTS,
+        "clogs" => &CLOGS,
+        "geta" => &GETA,
+        "fingerless" => &FINGERLESS,
+        "evening" => &EVENING,
+        "bandana" => &BANDANA,
+        "ruff" => &RUFF,
+        "garland" => &GARLAND,
         // Everyday, the second rack.
         "biker" => &BIKER,
         "turtleneck" => &TURTLENECK,

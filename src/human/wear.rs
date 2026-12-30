@@ -12,10 +12,11 @@ use glam::{Vec2, Vec3};
 use symbios_texture::generator::TextureMap;
 
 use self::kind::Goes;
+use super::hat::Block;
 use super::shape::Shaped;
 use super::template::{MIRROR, Template};
 use super::wardrobe::{Garment, HELD, Hem, Wardrobe};
-use crate::dress::{HANDS, NECKS, NONE, OVERS, OutfitParams, SHOES, TOPS, TROUSERS};
+use crate::dress::{HANDS, HEADS, NECKS, NONE, OVERS, OutfitParams, SHOES, TOPS, TROUSERS};
 use crate::mesh::{PolyMesh, VertexSkin};
 use crate::rig::Rig;
 use crate::rig::skin::{Influence, MAX_INFLUENCES};
@@ -36,6 +37,8 @@ pub(crate) struct Worn {
     pub hidden: Vec<bool>,
     /// How far off every point of the skin the outermost cloth lies, in metres.
     pub over: Vec<f32>,
+    /// What is worn on the head, by itself: hair lies flat under it.
+    pub hat: Option<PolyMesh>,
     /// What of it hangs free, for [`Self::hang`].
     free: free::Free,
 }
@@ -59,7 +62,7 @@ struct Layer<'a> {
     hides: Vec<bool>,
 }
 
-/// The six places a garment is worn in, in the order they are painted.
+/// The seven places a garment is worn in, in the order they are painted.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Slot {
     Top,
@@ -68,17 +71,28 @@ pub(super) enum Slot {
     Shoes,
     Hands,
     Neck,
+    Head,
 }
 
 /// Where down the leg what is worn over a ball gown ends.
 const SEAT: f32 = 0.12;
+
+/// Where what is worn over a tutu ends.
+const HIPS: f32 = 0.01;
 
 /// The garments an outfit asks for, how far each runs and how it sits.
 fn picked(outfit: &OutfitParams) -> Vec<(Slot, &'static Garment, Option<f32>, f32)> {
     let wardrobe = Wardrobe::get();
     let alone = kind::of(outfit.top.worn(&TOPS)).goes == Goes::Alone;
     let closed = closed(outfit);
-    let wide = outfit.top.worn(&TOPS) == "gown" && !closed;
+    // Where what is worn over it has to end: where a ball gown spreads, or the
+    // net of a tutu stands out.
+    let spreads = match (outfit.top.worn(&TOPS), outfit.trousers.worn(&TROUSERS)) {
+        _ if closed => None,
+        ("gown", _) => Some(SEAT),
+        (_, "tutu") if !alone => Some(HIPS),
+        _ => None,
+    };
     [
         (Slot::Top, &outfit.top, &TOPS[..]),
         (Slot::Over, &outfit.over, &OVERS[..]),
@@ -86,6 +100,7 @@ fn picked(outfit: &OutfitParams) -> Vec<(Slot, &'static Garment, Option<f32>, f3
         (Slot::Shoes, &outfit.shoes, &SHOES[..]),
         (Slot::Hands, &outfit.hands, &HANDS[..]),
         (Slot::Neck, &outfit.neck, &NECKS[..]),
+        (Slot::Head, &outfit.head, &HEADS[..]),
     ]
     .into_iter()
     .filter_map(|(slot, worn, styles)| {
@@ -95,7 +110,9 @@ fn picked(outfit: &OutfitParams) -> Vec<(Slot, &'static Garment, Option<f32>, f3
             return None;
         }
         let (top, over) = (outfit.top.worn(&TOPS), outfit.over.worn(&OVERS));
-        if slot == Slot::Neck && !kind::suits(style, top, over) {
+        // A headscarf is worn round the neck as well.
+        let round = slot == Slot::Neck && veils(outfit.head.worn(&HEADS));
+        if round || slot == Slot::Neck && !kind::suits(style, top, over) {
             return None;
         }
         // Nor a skirt inside what is wrapped close round both legs.
@@ -104,9 +121,12 @@ fn picked(outfit: &OutfitParams) -> Vec<(Slot, &'static Garment, Option<f32>, f3
         }
         let garment = wardrobe.garment(style)?;
         let end = end(garment, worn.length);
-        // No coat hangs down over a ball gown: it ends where that spreads.
-        if wide && slot == Slot::Over && garment.free && garment.hem == Hem::Legs {
-            let end = Some(end.unwrap_or(1.0).min(SEAT));
+        if let Some(most) = spreads
+            && slot == Slot::Over
+            && garment.free
+            && garment.hem == Hem::Legs
+        {
+            let end = Some(end.unwrap_or(1.0).min(most));
             return Some((slot, garment, end, worn.fit));
         }
         Some((slot, garment, end, worn.fit))
@@ -142,12 +162,27 @@ fn end(garment: &Garment, length: f32) -> Option<f32> {
     (end < full - 0.03).then_some(end)
 }
 
+/// Whether what is worn on the head is wound round it and hides all the hair.
+pub(crate) fn veils(head: &str) -> bool {
+    kind::of(head).goes == Goes::Veil
+}
+
 /// Whether an outfit's top is cut so low or so bare that the painted vest
 /// under it would show.
 pub(crate) fn bares_neck(outfit: &OutfitParams) -> bool {
     matches!(
         outfit.top.worn(&TOPS),
-        "tank" | "dress" | "tunic" | "top" | "polo" | "gown" | "sundress" | "pirate"
+        "tank"
+            | "dress"
+            | "tunic"
+            | "top"
+            | "polo"
+            | "gown"
+            | "sundress"
+            | "pirate"
+            | "jersey"
+            | "hanbok"
+            | "caftan"
     )
 }
 
@@ -239,7 +274,7 @@ pub(crate) fn lift(outfit: &OutfitParams, shaped: &Shaped) -> f32 {
         .into_iter()
         .filter(|(slot, ..)| *slot == Slot::Shoes)
         .map(|(_, garment, ..)| {
-            let points = cut::hang(garment, &shaped);
+            let points = cut::hang(garment, &shaped, 0.0);
             -points.iter().fold(0.0f32, |low, p| low.min(p.y))
         })
         .fold(0.0, f32::max);
@@ -260,7 +295,12 @@ const OVER_TOP: f32 = 0.010;
 /// so close all round that further down there is only its own thick edge, which
 /// is not to be lifted.
 fn reach(slot: Slot) -> f32 {
-    if slot == Slot::Hands { 0.003 } else { 0.014 }
+    match slot {
+        Slot::Hands => 0.003,
+        // A scarf that spreads from the neck sinks deep on a heavy chest.
+        Slot::Head => 0.030,
+        _ => 0.014,
+    }
 }
 
 /// Dresses a person. `None` when the outfit is empty.
@@ -270,6 +310,8 @@ pub(crate) fn dress(outfit: &OutfitParams, shaped: &Shaped, atlas: u32) -> Optio
     if up > 1.0 {
         worn.mesh.positions.iter_mut().for_each(|at| *at /= up);
         worn.over.iter_mut().for_each(|off| *off /= up);
+        let hat = worn.hat.iter_mut().flat_map(|hat| &mut hat.positions);
+        hat.for_each(|at| *at /= up);
         worn.free.shrink(1.0 / up);
     }
     Some(worn)
@@ -450,6 +492,7 @@ fn dressed(outfit: &OutfitParams, shaped: &Shaped, atlas: u32) -> Option<Worn> {
         layer.half.stay_above(above);
     }
 
+    let places: Vec<Slot> = layers.iter().map(|layer| layer.slot).collect();
     let slots: Vec<paint::Paint> = layers
         .iter()
         .map(|layer| {
@@ -460,18 +503,30 @@ fn dressed(outfit: &OutfitParams, shaped: &Shaped, atlas: u32) -> Option<Worn> {
                 Slot::Shoes => &outfit.shoes,
                 Slot::Hands => &outfit.hands,
                 Slot::Neck => &outfit.neck,
+                Slot::Head => &outfit.head,
             };
-            paint::Paint::of(layer.garment, layer.slot, worn)
+            paint::Paint::of(layer.garment, paint::room(layer.slot, &places), worn)
         })
         .collect();
     let high = paint::height(&slots);
     let mut mesh = PolyMesh::default();
     let mut over = over::Over::of(shaped, template);
     let mut linings = Vec::new();
+    let mut hat = None;
     for (layer, paint) in layers.iter().zip(&slots) {
-        let part = layer.half.whole(&|at| paint.place(at, high));
-        over.lay(&part, layer.garment.free, layer.garment.name == "cloak");
+        let mut part = layer.half.whole(&|at| paint.place(at, high));
+        let leans = kind::leans(layer.garment.name);
+        if leans != 0.0
+            && let Some(block) = Block::of(shaped)
+        {
+            block.lean(&mut part, leans);
+        }
         mesh.append(&part);
+        if layer.slot == Slot::Head {
+            hat = Some(part);
+            continue;
+        }
+        over.lay(&part, layer.garment.free, layer.garment.name == "cloak");
         if ring(layer)
             && let Some(&on) = part.uvs.get(part.uvs.len() / 2)
             && let Some(lining) = free::lining(layer, on, shaped)
@@ -487,6 +542,7 @@ fn dressed(outfit: &OutfitParams, shaped: &Shaped, atlas: u32) -> Option<Worn> {
     }
     Some(Worn {
         over: over.done(),
+        hat,
         free: free::Free::of(&layers, shaped),
         mesh,
         cloth: paint::atlas(&slots, atlas),
@@ -542,6 +598,11 @@ fn covers(outer: &Layer, inner: &Layer) -> bool {
         (Slot::Neck, Slot::Top) => true,
         (Slot::Neck, Slot::Over) => over == Goes::Boot && inner.garment.name != "hoodie",
         (Slot::Over, Slot::Neck) => under != Goes::Boot || outer.garment.name == "hoodie",
+        // A headscarf goes over a top and into everything else; a hat touches
+        // nothing.
+        (Slot::Over | Slot::Neck, Slot::Head) => under == Goes::Veil,
+        (Slot::Head, Slot::Top) => over == Goes::Veil,
+        (Slot::Head, _) | (_, Slot::Head) => false,
         (Slot::Over, _) => true,
         // The straps of dungarees run under a scarf, and over a tie.
         (Slot::Neck, Slot::Trousers) => over == Goes::Boot && under == Goes::Bib,
@@ -613,7 +674,10 @@ fn cuffs(layers: &mut [Layer], wardrobe: &Wardrobe, shoulder: f32) {
     let top_low = lowest(top);
     // Under what is closed in front a top that ends at the same hem would
     // only show as a thread below it.
-    if matches!(over_name, "suit" | "hoodie" | "biker" | "parka" | "puffer") && top_low > low - PEEP
+    if matches!(
+        over_name,
+        "suit" | "hoodie" | "biker" | "parka" | "puffer" | "bomber" | "raincoat"
+    ) && top_low > low - PEEP
     {
         for point in &mut top.half.points {
             point.lost = point.at.y < low + INSIDE_HEM;

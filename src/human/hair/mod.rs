@@ -48,6 +48,8 @@ pub(crate) struct Around<'a> {
     pub over: Option<&'a [f32]>,
     /// A hat nobody built here.
     pub hat: Option<Hat>,
+    /// One out of the wardrobe.
+    pub worn: Option<&'a PolyMesh>,
 }
 
 /// What grew on a head: the hair, its far copy, and what of it hangs free.
@@ -83,7 +85,7 @@ pub(crate) fn grow(hair: &HairRecord, shaped: &Shaped, around: Around, far: bool
         let line = hat::find(&shaped.points, skull.eyes[0].y, joint)?;
         Some((hat, joint.y + line.height))
     });
-    let clear = Clear::of(&skull, around.pieces, hat);
+    let clear = Clear::of(&skull, around.pieces, hat, around.worn);
     let regions = &hair.regions;
     let all = |tier: Tier, coarse: f32| {
         let mut mesh = PolyMesh::default();
@@ -151,6 +153,9 @@ pub(crate) fn grow(hair: &HairRecord, shaped: &Shaped, around: Around, far: bool
             }
             (mesh, scalp) = all(tier, coarse);
         }
+        if around.worn.is_some() {
+            scalp = seen(&mut mesh, scalp, &|at| clear.hidden(&skull, at));
+        }
         trailing(&mut mesh, shaped, skull.unit);
         faced(&mut mesh);
         let grown = (!mesh.faces.is_empty()).then_some(AvatarMesh {
@@ -172,6 +177,38 @@ pub(crate) fn grow(hair: &HairRecord, shaped: &Shaped, around: Around, far: bool
         ],
         unit: skull.unit,
     }
+}
+
+/// Leaves out what is `hidden` under a hat, and says how many of the first
+/// `scalp` points are left.
+fn seen(mesh: &mut PolyMesh, scalp: usize, hidden: &dyn Fn(Vec3) -> bool) -> usize {
+    let under: Vec<bool> = mesh.positions.iter().map(|&at| hidden(at)).collect();
+    mesh.faces
+        .retain(|face| !face.iter().all(|&at| under[at as usize]));
+    let mut place = vec![u32::MAX; mesh.positions.len()];
+    mesh.faces
+        .iter()
+        .flatten()
+        .for_each(|&at| place[at as usize] = 0);
+    let mut kept = Vec::new();
+    for (at, place) in place.iter_mut().enumerate().filter(|(_, own)| **own == 0) {
+        *place = kept.len() as u32;
+        kept.push(at);
+    }
+    fn only<T: Copy>(all: &mut Vec<T>, kept: &[usize]) {
+        if !all.is_empty() {
+            *all = kept.iter().map(|&at| all[at]).collect();
+        }
+    }
+    only(&mut mesh.positions, &kept);
+    only(&mut mesh.uvs, &kept);
+    only(&mut mesh.normals, &kept);
+    only(&mut mesh.skin, &kept);
+    only(&mut mesh.colours, &kept);
+    for at in mesh.faces.iter_mut().flatten() {
+        *at = place[*at as usize];
+    }
+    kept.partition_point(|&at| at < scalp)
 }
 
 /// Hair longer than its person is tall bends at the floor and trails away from

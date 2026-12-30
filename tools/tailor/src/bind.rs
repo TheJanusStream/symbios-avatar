@@ -1,7 +1,7 @@
 //! Hanging a garment on the body: each of its points held by a few points of
 //! the skin, so that whatever moves the skin moves the cloth.
 
-use glam::Vec3;
+use glam::{Vec2, Vec3};
 use rayon::prelude::*;
 use symbios_avatar::{Avatar, AvatarConfig, AvatarRecord};
 
@@ -16,6 +16,46 @@ pub struct Figure {
     pub hold: Vec<[(u16, f32); 4]>,
     pub joints: Vec<Vec3>,
     pub height: f32,
+    /// The line a hat sits on, and how high the crown rises over it.
+    pub head: Head,
+}
+
+/// What a hat is made to: the middle of its line, half its breadth and half its
+/// length, and how high the crown rises over it.
+#[derive(Clone, Copy)]
+pub struct Head {
+    pub middle: Vec3,
+    pub half: Vec2,
+    pub crown: f32,
+}
+
+impl Head {
+    /// The head every hat is written for, as `src/human/hat.rs` of the engine
+    /// has it: how broad, how high over the line, and how long.
+    const CUT_FOR: [f32; 3] = [0.16, 0.11, 0.20];
+
+    fn of(avatar: &Avatar) -> Self {
+        let line = avatar.hat_line().expect("a person has a head");
+        let joint = avatar.rig.joints[line.head].position;
+        let middle = joint + Vec3::new(line.middle[0], line.height, line.middle[1]);
+        let points = &avatar.parts.body.positions;
+        Self {
+            middle,
+            half: Vec2::from(line.size) * 0.5,
+            crown: points.iter().map(|p| p.y).fold(0.0, f32::max) - middle.y,
+        }
+    }
+
+    /// A place on a hat, brought onto that head.
+    pub fn written(&self, at: Vec3) -> Vec3 {
+        let [broad, high, long] = Self::CUT_FOR;
+        let q = at - self.middle;
+        let less = Vec2::new(broad, long) * 0.5 / self.half;
+        let mean = 0.5 * (less.x + less.y);
+        let up = q.y.clamp(0.0, self.crown) * (high / self.crown)
+            + (q.y.min(0.0) + (q.y - self.crown).max(0.0)) * mean;
+        Vec3::new(q.x * less.x, up, q.z * less.y)
+    }
 }
 
 impl Figure {
@@ -82,6 +122,7 @@ impl Figure {
                 .map(|held| held.map(|i| (i.joint, i.weight)))
                 .collect(),
             joints: avatar.rig.joints.iter().map(|j| j.position).collect(),
+            head: Head::of(&avatar),
             height: skin.points.iter().map(|p| p.y).fold(0.0, f32::max),
             skin,
         }
@@ -187,6 +228,19 @@ pub fn on_hand(along: &[i32]) -> Vec<u16> {
     on
 }
 
+/// The points that hold what lies on the head as cloth: all there are from the
+/// top of the chest up, by how far down the leg the file has each point, which
+/// is as far above the hip as it is below nought. The common ones stop at the
+/// jaw. The engine finds the same list by the same rule.
+pub fn on_head(along: &[i32]) -> Vec<u16> {
+    let on: Vec<u16> = (0..along.len())
+        .filter(|&k| along[k] != -128 && along[k] <= -58)
+        .map(|k| k as u16)
+        .collect();
+    assert!(on.len() <= ANCHORS, "{} are more than ten bits", on.len());
+    on
+}
+
 /// One cloth point's hold: which anchors, and their shares.
 #[derive(Clone, Debug)]
 pub struct Hold {
@@ -214,6 +268,7 @@ pub fn hold(
     others: &[Vec<Vec3>],
     way: &Way,
     wings: f32,
+    veil: bool,
     anchors: &[u16],
     about: f32,
 ) -> Vec<Hold> {
@@ -231,7 +286,7 @@ pub fn hold(
         .skin
         .points
         .iter()
-        .map(|p| p.y > body.joints[15].y)
+        .map(|p| p.y > body.joints[15].y && !veil)
         .collect();
     // What the arms hold counts for less where they are not to pull.
     let weight: Vec<f32> = body

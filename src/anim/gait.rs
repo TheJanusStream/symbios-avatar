@@ -1231,7 +1231,7 @@ pub(crate) fn sink_needed(rig: &Rig, limb: Limb, toward: Vec3) -> Option<f32> {
 /// quite reaches. That is the right way for a planning figure to be wrong.
 #[must_use]
 pub fn crouch_for(rig: &Rig, gait: &Gait, stride: &Stride) -> f32 {
-    if gait.limbs.len() == 4 && gait.duty < 1.0 {
+    if as_beast(rig, gait) && gait.duty < 1.0 {
         return super::quadruped::deepest(rig, gait, stride);
     }
     let reaching = gait
@@ -1301,7 +1301,7 @@ pub fn crouch_at(rig: &Rig, gait: &Gait, stride: &Stride, cycle: f32) -> f32 {
         return 0.0;
     }
     // A beast holds one depth and its girdles ride about it (#378).
-    if gait.limbs.len() == 4 {
+    if as_beast(rig, gait) {
         return super::quadruped::depth(rig, gait, stride);
     }
     let reaching = gait
@@ -1349,7 +1349,7 @@ pub fn crouch_at(rig: &Rig, gait: &Gait, stride: &Stride, cycle: f32) -> f32 {
 #[must_use]
 pub fn compression_at(rig: &Rig, gait: &Gait, stride: &Stride, cycle: f32) -> f32 {
     // On four legs the ride is each girdle's own (#378): `quadruped::carry`.
-    if !gait.has_flight() || gait.limbs.len() == 4 {
+    if !gait.has_flight() || as_beast(rig, gait) {
         return 0.0;
     }
     let deepest = (0..gait.len())
@@ -1402,7 +1402,7 @@ fn spring_depth(rig: &Rig, gait: &Gait, stride: &Stride) -> f32 {
 #[must_use]
 pub fn flight_rise(rig: &Rig, gait: &Gait, stride: &Stride, cycle: f32) -> f32 {
     // On four legs a flight is a moment of the girdles' ride (#378).
-    if gait.limbs.len() == 4 {
+    if as_beast(rig, gait) {
         return 0.0;
     }
     let Some((progress, _)) = gait.flight_at(cycle) else {
@@ -3729,7 +3729,7 @@ fn lean_with(rig: &Rig, pose: &mut Pose, gait: &Gait, stride: &Stride, head_leve
     // A four-legged body's trunk is already horizontal, and pitched forward
     // it drops its withers: its girdles ride and its back bends instead, which
     // `quadruped::carry` does (#370, #378).
-    if gait.limbs.len() == 4 {
+    if as_beast(rig, gait) {
         return;
     }
     // **One inclination rather than two rotations, and the reason is
@@ -4065,11 +4065,17 @@ pub(super) fn spine_to(rig: &Rig, top: usize) -> Vec<usize> {
     chain
 }
 
+/// Whether `rig` goes through `gait` as a beast: on four feet, or on the two of an
+/// animal that carries its trunk level over them ([`super::strider`]).
+pub(super) fn as_beast(rig: &Rig, gait: &Gait) -> bool {
+    gait.limbs.len() == 4 || rig.strides()
+}
+
 /// How a leg in `gait` holds its foot: a person's on the shank and a beast's in
 /// its pantograph (#378), or upright for a gait that never lifts a foot, which
 /// is a body standing. A person's is the same foot it always was, to the bit.
 fn striding(gait: &Gait, rig: &Rig) -> Foot {
-    if gait.duty >= 1.0 || gait.limbs.len() != 4 {
+    if gait.duty >= 1.0 || !as_beast(rig, gait) {
         if rig.anatomy.feet == FootKind::Human {
             Foot::Carried
         } else {
@@ -4089,7 +4095,7 @@ fn striding(gait: &Gait, rig: &Rig) -> Foot {
 fn striding_of(rig: &Rig) -> Foot {
     if rig.anatomy.feet == FootKind::Human {
         Foot::Carried
-    } else if !rig.four_legged() {
+    } else if !rig.stands_as_beast() {
         Foot::Stood
     } else {
         Foot::Striding
@@ -4119,10 +4125,15 @@ pub(crate) fn stride_lead(rig: &Rig, limb: Limb, gait: &Gait, stride: &Stride) -
     if rig.build.is_some() {
         return super::person::narrowed(rig, limb, gait, stride);
     }
-    if gait.limbs.len() != 4 || gait.duty >= 1.0 || super::winged::crawls(rig) {
+    if !as_beast(rig, gait) || gait.duty >= 1.0 || super::winged::crawls(rig) {
         return None;
     }
-    super::quadruped::centred(rig, limb)
+    let lead = super::quadruped::centred(rig, limb)?;
+    if rig.strides() {
+        let going = super::quadruped::animal::going(rig, stride);
+        return Some(lead * going + super::strider::narrowed(rig, limb, going));
+    }
+    Some(lead)
 }
 
 /// `at` carried by `lead`, or `at` itself where there is none: a person's

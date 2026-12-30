@@ -41,6 +41,41 @@ pub(super) fn toothless(page: &Page, foot: Foot, tall: f32) -> PolyMesh {
     all
 }
 
+/// The tongue, and a hunter's teeth: `many` a side in each jaw, all of them
+/// points, long and short in turn as they grew.
+pub(super) fn fanged(page: &Page, many: u8, tall: f32) -> PolyMesh {
+    let sculpt = Sculpt::of(page, false);
+    let mut all = tongue(page, &sculpt);
+    let head = &sculpt.face.head;
+    let (tip, corner) = (page.skull[SKULL - 1][0], mouth_corner(page));
+    for upper in [true, false] {
+        let mut row = PolyMesh::new();
+        let way = if upper { -1.0 } else { 1.0 };
+        for k in 0..many {
+            let share = (f32::from(k) + if upper { 0.0 } else { 0.5 }) / f32::from(many);
+            let z = tip + page.snout() * 0.35 - (tip - corner) * 0.80 * share;
+            let x = within(page, z).max(0.016);
+            // The longest a third of the way back, every other one half grown.
+            let own = 0.070 - 0.055 * (share - 0.30).abs();
+            let own = own * if k % 2 == 0 { 1.0 } else { 0.72 };
+            let [long, wide, deep] = [own, 0.0095, 0.0135].map(|own| own * page.head[3]);
+            let gum = lips_at(page, x, z.max(corner)) - way * 0.018;
+            let run = head.up() * way;
+            let (at, left) = behind_lips(&sculpt, head.at(x, gum, z), run * long, [wide, deep]);
+            for side in [-1.0f32, 1.0] {
+                let at = Vec3::new(at.x * side, at.y, at.z);
+                tooth(&mut row, at, along(run), [wide, long * left, deep]);
+            }
+        }
+        row.paint(TOOTH);
+        row.skin = vec![held(if upper { OF_HEAD } else { JAW }); row.positions.len()];
+        all.append(&row);
+    }
+    all.positions.iter_mut().for_each(|at| *at *= tall);
+    all.set_normals(all.vertex_normals());
+    all
+}
+
 /// Half how wide the mouth is inside its lips at `z` along the head.
 fn within(page: &Page, z: f32) -> f32 {
     let [_, middle, _, down, wide, square] = page.skull_at(z);

@@ -37,6 +37,18 @@ pub(super) enum Part {
     Shield,
     /// A tooth: how far along it.
     Tooth,
+    /// A dinosaur's horn, spike or knob: how far along it, how far round it in
+    /// turns, and a number of its own from nought to one.
+    Horn,
+    /// Its beak: how far along it, how far round from its ridge to its edge, and
+    /// one for the lower half.
+    Beak,
+    /// Its bony frill: how far from the skull to the rim, how far round from the top
+    /// to the foot behind the cheek, and one on the side that looks at the neck.
+    Frill,
+    /// A feather: how far along it, across it from minus one to one, and a number of
+    /// its own from nought to one.
+    Plume,
 }
 
 /// One point.
@@ -55,7 +67,7 @@ pub(super) struct Point {
 }
 
 /// The net so far.
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug)]
 pub(super) struct Net {
     pub points: Vec<Point>,
     pub corners: Vec<(u16, Vec2)>,
@@ -64,6 +76,30 @@ pub(super) struct Net {
     /// What a corner on a leg's chart is a place of, where its point says another:
     /// the hole's points are the body's too, and a ring's first is its last.
     pub seen: Vec<(u32, Vec3, Vec2)>,
+    /// Points whose twin on the right does not stand across from them: where it
+    /// stands instead, and what holds it there.
+    pub twins: Vec<(u16, Vec3, Held)>,
+    /// Where on the sheet lies what stands on the skin, and a dinosaur's horns and
+    /// its beak, which share that place.
+    pub shields: Chart,
+    pub horns: Chart,
+    pub beaks: Chart,
+}
+
+impl Default for Net {
+    fn default() -> Self {
+        Self {
+            points: Vec::new(),
+            corners: Vec::new(),
+            triangles: Vec::new(),
+            normals: Vec::new(),
+            seen: Vec::new(),
+            twins: Vec::new(),
+            shields: SHIELDS,
+            horns: HORNS,
+            beaks: BEAKS,
+        }
+    }
 }
 
 /// Held by one joint.
@@ -200,6 +236,10 @@ impl Net {
                 self.points.len() as u16 - 1
             })
             .collect();
+        for (point, at, hold) in std::mem::take(&mut self.twins) {
+            let own = &mut self.points[usize::from(twins[usize::from(point)])];
+            (own.at, own.hold) = (at, hold);
+        }
         let count = self.corners.len();
         let same: Vec<u32> = (0..count)
             .map(|k| {
@@ -284,5 +324,9 @@ pub(super) const LEGS: [Chart; 2] = [
 pub(super) const TOES: Chart = Chart([0.46, 0.87, 0.36, 0.13]);
 pub(super) const MOUTH: Chart = Chart([0.82, 0.56, 0.18, 0.10]);
 pub(super) const SHIELDS: Chart = Chart([0.82, 0.66, 0.18, 0.26]);
+/// What a dinosaur's plates and frill leave of it, and its horns and its beak.
+pub(super) const PLATES: Chart = Chart([0.82, 0.66, 0.18, 0.19]);
+pub(super) const HORNS: Chart = Chart([0.82, 0.85, 0.09, 0.07]);
+pub(super) const BEAKS: Chart = Chart([0.91, 0.85, 0.09, 0.07]);
 pub(super) const CLAWS: Chart = Chart([0.82, 0.92, 0.09, 0.08]);
 pub(super) const TEETH: Chart = Chart([0.91, 0.92, 0.09, 0.08]);

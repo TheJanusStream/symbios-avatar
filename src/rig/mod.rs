@@ -321,6 +321,14 @@ pub struct Rig {
         serde(default, skip_serializing_if = "Option::is_none")
     )]
     pub flies: Option<crate::anim::Flies>,
+    /// That this body goes on six or eight legs, and which of its joints are what
+    /// ([`crate::anim::crawl`]). `None` on everybody else, and then left out of a
+    /// sent rig.
+    #[cfg_attr(
+        feature = "serde-avatar",
+        serde(default, skip_serializing_if = "Option::is_none")
+    )]
+    pub crawl: Option<crate::anim::crawl::Crawl>,
     /// The cloth this body wears that hangs free, a skirt or a cloak, turned
     /// by [`Self::drape`]. Empty on everybody else, and then left out of a
     /// sent rig.
@@ -631,6 +639,7 @@ impl Rig {
             tucks: Vec::new(),
             waves: Vec::new(),
             flies: None,
+            crawl: None,
             drapes: Vec::new(),
             tresses: Vec::new(),
             build: None,
@@ -1107,6 +1116,24 @@ impl Rig {
     #[must_use]
     pub fn four_legged(&self) -> bool {
         self.legs().len() == 4
+    }
+
+    /// Whether this is an animal that stands on its hind legs with its trunk level,
+    /// a tyrannosaurus and its kind: it goes as a beast does on the legs it has,
+    /// and carries the rest over them (`anim::strider`).
+    ///
+    /// Neither a person, who has no way of going of a kind's, nor a bird, which has
+    /// its own.
+    #[must_use]
+    pub fn strides(&self) -> bool {
+        self.way.is_some() && self.legs() == crate::plan::Legs::HIND
+    }
+
+    /// Whether it stands as an animal does, on four legs or on two under a level
+    /// trunk.
+    #[must_use]
+    pub fn stands_as_beast(&self) -> bool {
+        self.four_legged() || self.strides()
     }
 
     /// Limbs whose extremity rests near the ground: how legs were found before

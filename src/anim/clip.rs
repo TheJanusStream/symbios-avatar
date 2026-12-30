@@ -743,6 +743,10 @@ impl Clip {
                 Target::Pitch => {
                     if rig.four_legged() {
                         super::quadruped::sink_end_standing(rig, pose, offset.z * quarter);
+                    } else if rig.strides() {
+                        super::strider::pitch(rig, pose, offset.z * quarter);
+                        let floor = ground(pose.translation).map_or(0.0, |at| at.position.y);
+                        super::strider::arms_up(rig, pose, floor);
                     }
                     continue;
                 }
@@ -760,6 +764,11 @@ impl Clip {
                 }
                 Target::Jaw => {
                     open_jaw(rig, pose, offset);
+                    continue;
+                }
+                Target::Sit | Target::Lie if rig.strides() => {
+                    let lies = track.target == Target::Lie;
+                    super::strider::rest(rig, pose, lies, offset.z, ground);
                     continue;
                 }
                 Target::Sit | Target::Lie => {
@@ -1094,7 +1103,7 @@ fn roll_trunk(rig: &Rig, pose: &mut Pose, angle: f32) {
     let Some(&loin) = rig.in_zone(Zone::Abdomen).first() else {
         return;
     };
-    if rig.four_legged() {
+    if rig.stands_as_beast() {
         pose.rotations[loin] *= Rot::z(-angle);
     } else if rig.wings.is_some() {
         super::winged::rests::roll(rig, pose, loin, angle);
@@ -1131,6 +1140,9 @@ fn turn_ears(rig: &Rig, pose: &mut Pose, turn: Vec3) {
 /// How far a beast's jaw opens at the most, in radians: a yawn's.
 const MAX_OPEN: f32 = 0.65;
 
+/// And a hunting dinosaur's, whose jaw was hung for it.
+const GAPES: f32 = 0.86;
+
 /// How far its tongue turns out over the lower lip at the most, in radians: a
 /// pant's.
 const TONGUE_OUT: f32 = 0.7;
@@ -1158,7 +1170,8 @@ fn open_jaw(rig: &Rig, pose: &mut Pose, offset: Vec3) {
     else {
         return;
     };
-    pose.rotations[jaw] *= Rot::x(MAX_OPEN * offset.y.clamp(0.0, 1.0));
+    let most = if rig.strides() { GAPES } else { MAX_OPEN };
+    pose.rotations[jaw] *= Rot::x(most * offset.y.clamp(0.0, 1.0));
     pose.rotations[tongue] *= Rot::x(TONGUE_OUT * offset.z.clamp(0.0, 1.0));
 }
 

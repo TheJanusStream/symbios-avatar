@@ -74,6 +74,7 @@ const LIZARD: Scaly = Scaly {
         relief: 0.8,
         gloss: 0.40,
     },
+    dino: None,
 };
 
 /// The Komodo dragon.
@@ -94,6 +95,7 @@ pub const KOMODO: Species = Species {
     born: &[],
     bird: None,
     scaled: Some(&LIZARD),
+    bug: None,
     coats: &[coats::KOMODO, coats::WATER_MONITOR],
 };
 
@@ -319,6 +321,7 @@ pub const CROCODILE: Species = Species {
             relief: 1.0,
             gloss: 0.42,
         },
+        dino: None,
     }),
     coats: &[
         coats::NILE_CROCODILE,
@@ -379,6 +382,7 @@ pub const TORTOISE: Species = Species {
             relief: 1.0,
             gloss: 0.38,
         },
+        dino: None,
     }),
     coats: &[coats::GIANT_TORTOISE, coats::LEOPARD_TORTOISE],
     ..KOMODO
@@ -513,6 +517,7 @@ const DRAKE: Scaly = Scaly {
         relief: 1.0,
         gloss: 0.55,
     },
+    dino: None,
 };
 
 /// The spikes behind a dragon's jaw.

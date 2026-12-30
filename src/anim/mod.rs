@@ -91,6 +91,7 @@
 
 pub mod blend;
 pub mod clip;
+pub mod crawl;
 pub mod driver;
 pub mod dual;
 pub mod emote;
@@ -115,6 +116,7 @@ pub(crate) mod rest;
 pub mod speed;
 pub mod spring;
 mod stand;
+mod strider;
 pub mod swim;
 pub mod transition;
 pub mod turn;

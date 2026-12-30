@@ -1,12 +1,14 @@
 //! The line a hat, a circlet or a headband sits on, and what it does to the
 //! hair.
 
-use glam::{Vec2, Vec3};
+use glam::{Vec2, Vec3, Vec3Swizzles};
 use serde::{Deserialize, Serialize};
 
 use super::HEAD;
-use super::template::Template;
+use super::shape::Shaped;
+use super::template::{FIRST_LID, Template};
 use crate::avatar::Avatar;
+use crate::mesh::PolyMesh;
 
 /// How many heights are looked at between the forehead and the crown.
 const STEPS: usize = 16;
@@ -67,6 +69,91 @@ impl Avatar {
         let joint = self.rig.joints.get(HEAD)?.position;
         let eyes = joint.y + self.parts.eyes.as_ref()?.left.pivot.y;
         find(points, eyes, joint)
+    }
+}
+
+/// The head every hat of the wardrobe is cut for, in metres: how broad and how
+/// long the hat line is, and how high the crown rises over it. The tailor brings
+/// a sculpted hat onto this one, and it is worn from here on every other; the
+/// two must agree.
+const CUT_FOR: [f32; 3] = [0.16, 0.11, 0.20];
+
+/// How much larger a hat is that sits far too large: how high it stands over
+/// the crown and how far its brim reaches, and how high it stands on the crown.
+const LOOSE: [f32; 2] = [0.60, 0.22];
+
+/// A person's head as a hat of the wardrobe is fitted to it: the hat keeps its
+/// shape whatever the head's, and is only made broader, longer and higher.
+pub(super) struct Block {
+    /// The middle of the hat line.
+    pub middle: Vec3,
+    /// How broad and how long the line is.
+    size: Vec2,
+    /// How high the crown rises over it.
+    crown: f32,
+}
+
+impl Block {
+    pub fn of(shaped: &Shaped) -> Option<Self> {
+        let joint = shaped.joints[HEAD];
+        let line = find(&shaped.points, shaped.joints[FIRST_LID].y, joint)?;
+        let middle = joint + Vec3::new(line.middle[0], line.height, line.middle[1]);
+        let top = shaped.points.iter().fold(middle.y, |top, at| top.max(at.y));
+        Some(Self {
+            middle,
+            size: line.size.into(),
+            crown: (top - middle.y).max(0.01),
+        })
+    }
+
+    /// Where a place on a hat lies on this head. `fit` is how large it is, from
+    /// -1 to 1: the line round the head stays, the brim and the height do not.
+    pub fn place(&self, at: Vec3, fit: f32) -> Vec3 {
+        let [broad, high, long] = CUT_FOR;
+        let mut at = at;
+        if fit != 0.0 {
+            // A brim is what lies outside the line.
+            let off = Vec2::new(at.x / (0.5 * broad), at.z / (0.5 * long)).length();
+            let reach = if off > 1.0 {
+                (1.0 + (off - 1.0) * (1.0 + LOOSE[0] * fit)) / off
+            } else {
+                1.0
+            };
+            let (on, over) = (at.y.min(high), (at.y - high).max(0.0));
+            // However small, it still goes over the crown.
+            let on = on * (1.0 + LOOSE[1] * if on > 0.0 { fit.max(0.0) } else { 0.0 });
+            at = Vec3::new(
+                at.x * reach,
+                on + over * (1.0 + LOOSE[0] * fit),
+                at.z * reach,
+            );
+        }
+        let grown = self.size / Vec2::new(broad, long);
+        let mean = 0.5 * (grown.x + grown.y);
+        let up = at.y.clamp(0.0, high) * (self.crown / high)
+            + (at.y.min(0.0) + (at.y - high).max(0.0)) * mean;
+        self.middle + Vec3::new(at.x * grown.x, up, at.z * grown.y)
+    }
+
+    /// Lets a hat fall to the right over the crown, by so much of the crown's
+    /// height; its edge stays on the line. The two sides of everything in the
+    /// wardrobe are images of each other, and a beret's are not.
+    pub fn lean(&self, hat: &mut PolyMesh, by: f32) {
+        let half = 0.5 * self.size.x;
+        let drop = 0.5 * by * self.crown / half;
+        for (at, normal) in hat.positions.iter_mut().zip(&mut hat.normals) {
+            let up = ((at.y - self.middle.y) / self.crown).clamp(0.0, 0.6) / 0.6;
+            let share = up * up * (3.0 - 2.0 * up);
+            let aside = at.x - self.middle.x;
+            at.y += aside * drop * share;
+            at.x -= 0.32 * by * self.crown * share;
+            // As steep as the slope this makes.
+            let slope = Vec2::new(-drop * share, 1.0).normalize();
+            let (n, turned) = (*normal, normal.xy());
+            normal.x = turned.x * slope.y + turned.y * slope.x;
+            normal.y = turned.y * slope.y - turned.x * slope.x;
+            normal.z = n.z;
+        }
     }
 }
 

@@ -409,7 +409,14 @@ impl Avatar {
     #[must_use]
     pub fn eyes_at(&self, closure: f32) -> Vec<AvatarMesh> {
         let Some(eyes) = &self.parts.eyes else {
-            return Vec::new();
+            // An insect's do not turn and have no lids: they are all beside.
+            let beside = self.parts.beside.iter();
+            return beside
+                .map(|mesh| AvatarMesh {
+                    kind: MeshKind::Eye,
+                    mesh: mesh.clone(),
+                })
+                .collect();
         };
         let to_body = Mat4::from_translation(self.rig.joints[eyes.head].position);
 
@@ -1005,7 +1012,9 @@ mod tests {
     fn posing_moves_every_mesh_together() {
         use glam::Quat;
 
-        let avatar = biped(13);
+        // Somebody without a skirt or a long coat: those know how far the ground
+        // is, and hang a few millimetres otherwise half a metre above it.
+        let avatar = biped(14);
         let mut pose = Pose::rest(&avatar.rig);
         pose.translation = Vec3::new(0.0, 0.5, 0.0);
         pose.rotations.fill(Quat::IDENTITY);

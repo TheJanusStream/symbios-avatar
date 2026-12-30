@@ -4,18 +4,23 @@
 mod body;
 mod cloth;
 mod costume;
+mod dressup;
+mod ends;
 mod everyday;
 mod everyday_coats;
 mod far;
 mod feet;
 mod festive;
 mod form;
+mod hats;
 mod legs;
+mod limbs;
 mod lower;
 mod overs;
 mod shoes;
 mod small;
 mod tops;
+mod work;
 
 pub use body::Body;
 pub use form::CODES;
@@ -63,6 +68,53 @@ const SCULPTS: &[Sculpt] = &[
     ("scarf", false, small::scarf),
     ("tie", false, small::tie),
     ("bow", false, small::bow),
+    // On the head.
+    ("beanie", false, hats::beanie),
+    ("cap", false, hats::cap),
+    ("tophat", false, hats::top_hat),
+    ("beret", false, hats::beret),
+    ("straw", false, hats::straw),
+    ("felt", false, hats::felt),
+    ("wizard", false, hats::wizard),
+    ("bucket", false, hats::bucket),
+    ("sedge", false, hats::sedge),
+    ("helm", false, hats::helm),
+    ("kabuto", false, hats::kabuto),
+    ("headscarf", true, hats::headscarf),
+    ("tricorne", false, hats::tricorne),
+    ("turban", false, hats::turban),
+    ("furhat", false, hats::fur_hat),
+    // For work and for play.
+    ("jersey", false, work::jersey),
+    ("bomber", false, work::bomber),
+    ("apron", false, work::apron),
+    ("raincoat", false, work::raincoat),
+    ("labcoat", false, overs::lab_coat),
+    ("jumpsuit", false, work::jumpsuit),
+    // Of courts, temples and battlefields.
+    ("toga", false, dressup::toga),
+    ("hanbok", true, dressup::hanbok),
+    ("cheongsam", true, dressup::cheongsam),
+    ("caftan", false, dressup::caftan),
+    ("plate", false, dressup::plate),
+    // More for the legs, the feet, the hands and the neck, the second time.
+    ("leggings", true, limbs::leggings),
+    ("joggers", false, limbs::joggers),
+    ("hakama", false, limbs::hakama),
+    ("tutu", true, limbs::tutu),
+    ("breeches", false, limbs::breeches),
+    ("harem", true, limbs::harem),
+    ("cuisses", false, limbs::cuisses),
+    ("rainboots", false, ends::rain_boots),
+    ("clogs", false, ends::clogs),
+    ("hightops", false, ends::high_tops),
+    ("flats", true, ends::flats),
+    ("geta", false, ends::geta),
+    ("fingerless", false, ends::fingerless),
+    ("evening", true, ends::evening),
+    ("ruff", false, ends::ruff),
+    ("bandana", false, ends::bandana),
+    ("garland", true, ends::garland),
     // Everyday, the second rack.
     ("biker", false, everyday::biker),
     ("turtleneck", true, everyday::turtleneck),

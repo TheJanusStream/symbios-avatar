@@ -11,14 +11,14 @@ use super::form::{Field, Form, Grid, edge, field, join, meet};
 use super::shoes::{DARK, Foot, HIDE, Keys, Last, METAL, Plan, SOLE, buckle, room, shaft, sole};
 
 /// The skin of either foot.
-fn bare(b: &Body) -> Field {
+pub(super) fn bare(b: &Body) -> Field {
     let grid: Arc<Grid> = b.skin.clone();
     field(move |p| grid.at(Vec3::new(p.x.abs(), p.y, p.z)))
 }
 
 /// Keys close enough together that the line through them runs without a wave:
 /// between two far apart it would lie level at each.
-fn even(keys: &[(f32, f32)]) -> Keys {
+pub(super) fn even(keys: &[(f32, f32)]) -> Keys {
     const STEP: f32 = 0.004;
     let straight = |x: f32| {
         let k = keys
@@ -40,7 +40,7 @@ fn even(keys: &[(f32, f32)]) -> Keys {
 /// A low shoe's upper, less the opening the foot goes in by: `rim` is how high
 /// it reaches at the sides and behind, `throat` how far forward the opening
 /// runs in the middle, and `round` how fast its corners do.
-fn low_cut(
+pub(super) fn low_cut(
     f: &mut Form,
     foot: Foot,
     upper: &Field,

@@ -68,6 +68,10 @@ pub enum Manner {
     Camel,
     /// A giraffe's: from its walk straight into a rocking gallop.
     Giraffe,
+    /// A tyrannosaurus's: on two legs, heavy, its feet hardly leaving the ground.
+    Strider,
+    /// A raptor's: on two legs, light and quick.
+    Runner,
 }
 
 /// How an animal goes at its fastest.
@@ -90,6 +94,8 @@ pub(crate) enum Fast {
     Pacing,
     /// Both leads on a side from the end of the walk on, as a giraffe does.
     Rocking,
+    /// One foot after the other at every speed, on the two it has.
+    Run,
 }
 
 /// One row. A triple is a value at a walk, at a trot and at a gallop, and what
@@ -482,6 +488,8 @@ impl Manner {
             Self::Hippo => &wilds::HIPPO,
             Self::Camel => &wilds::CAMEL,
             Self::Giraffe => &wilds::GIRAFFE,
+            Self::Strider => &wilds::STRIDER,
+            Self::Runner => &wilds::RUNNER,
         }
     }
 
@@ -535,7 +543,7 @@ impl Manner {
             (_, Fast::Leap) => Pattern::Bound(lead),
             (_, Fast::Rocking) => Pattern::Gallop(lead),
             (1, Fast::Pacing) => Pattern::Pace,
-            (1, _) => Pattern::Trot,
+            (1, _) | (_, Fast::Run) => Pattern::Trot,
             (2, _) => Pattern::Canter(lead),
             (_, Fast::Rotary) => Pattern::RotaryGallop(lead),
             (_, Fast::Transverse | Fast::Pacing) => Pattern::Gallop(lead),
@@ -696,7 +704,7 @@ pub(crate) fn peeled(phase: Phase) -> f32 {
 mod tests {
     use super::*;
 
-    const ALL: [Manner; 23] = [
+    const ALL: [Manner; 25] = [
         Manner::Dog,
         Manner::Cat,
         Manner::Bear,
@@ -720,6 +728,8 @@ mod tests {
         Manner::Hippo,
         Manner::Camel,
         Manner::Giraffe,
+        Manner::Strider,
+        Manner::Runner,
     ];
 
     #[test]

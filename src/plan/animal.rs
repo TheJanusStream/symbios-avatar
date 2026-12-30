@@ -233,12 +233,20 @@ impl AnimalParams {
     /// The family is drawn first and the species inside it, each from a stream
     /// of its own, so a species more in one family leaves the others' seeds
     /// alone. One in hair stays in hair, one that flies by birth
-    /// ([`Family::flies`]) stays among the birds, the bats and the gliders, and
-    /// one with scales keeps them: they are drawn out of three lists, so a family
-    /// more of the one kind moves no seed of another.
+    /// ([`Family::flies`]) stays among the birds, the bats and the gliders, one
+    /// with scales keeps them, and an insect or a spider becomes another of
+    /// those: they are drawn out of lists of their own, so a family more of the
+    /// one kind moves no seed of another.
     pub fn reroll_kind(&mut self, rolls: &Rolls, among: Option<Family>) {
         let family = among.unwrap_or_else(|| {
-            let sort = |own: Family| (own.flies(), own.is_scaled());
+            let sort = |own: Family| {
+                (
+                    own.flies(),
+                    own.is_scaled(),
+                    own.is_dinosaur(),
+                    own.is_shelled(),
+                )
+            };
             let like = sort(self.kind().family);
             let mut all = Family::all();
             all.retain(|&own| sort(own) == like);
@@ -626,16 +634,58 @@ mod tests {
                 .clone()
             })
             .collect();
-        for species in species::scaled() {
+        for species in species::scaled().filter(|own| !own.family.is_dinosaur()) {
             assert!(all.iter().any(|own| own.species == species.name));
         }
         for own in &all {
             assert!(own.kind().scaled.is_some(), "a {}", own.species);
+            assert!(!own.kind().family.is_dinosaur(), "a {}", own.species);
             let coat = own.dressed().name;
             assert!(coats::fitting(own.kind()).iter().any(|a| a.name == coat));
             stray += usize::from(own.kind().coats.iter().all(|a| a.name != coat));
         }
         assert!((8..60).contains(&stray), "{stray} in another's coat");
+        let crosses = all.iter().filter(|own| own.crossed().is_some()).count();
+        assert!((20..90).contains(&crosses), "{crosses} crosses");
+    }
+
+    #[test]
+    fn a_dinosaur_rolls_another() {
+        let all: Vec<AnimalParams> = (0..300)
+            .map(|seed| {
+                let own = AnimalParams::of(species::named("triceratops").expect("a triceratops"));
+                let rolled = AvatarRecord::rolled("Roll", Archetype::Animal(own), seed);
+                animal(&rolled).clone()
+            })
+            .collect();
+        for species in species::ALL.iter().filter(|own| own.family.is_dinosaur()) {
+            assert!(all.iter().any(|own| own.species == species.name));
+        }
+        for own in &all {
+            assert!(own.kind().family.is_dinosaur(), "a {}", own.species);
+            let coat = own.dressed().name;
+            assert!(coats::fitting(own.kind()).iter().any(|a| a.name == coat));
+        }
+    }
+
+    #[test]
+    fn an_insect_or_a_spider_rolls_another() {
+        let all: Vec<AnimalParams> = (0..400)
+            .map(|seed| {
+                let own = AnimalParams::of(species::named("tarantula").expect("a tarantula"));
+                let rolled = AvatarRecord::rolled("Roll", Archetype::Animal(own), seed);
+                assert!(rolled.extras.is_empty(), "{seed}: {:?}", rolled.extras);
+                animal(&rolled).clone()
+            })
+            .collect();
+        for species in species::bugs() {
+            assert!(all.iter().any(|own| own.species == species.name));
+        }
+        for own in &all {
+            assert!(own.kind().family.is_shelled(), "a {}", own.species);
+            let coat = own.dressed().name;
+            assert!(coats::fitting(own.kind()).iter().any(|a| a.name == coat));
+        }
         let crosses = all.iter().filter(|own| own.crossed().is_some()).count();
         assert!((20..90).contains(&crosses), "{crosses} crosses");
     }

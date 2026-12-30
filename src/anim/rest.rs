@@ -2303,7 +2303,7 @@ const ENDS_TAIL: f32 = 0.5;
 /// whatever its measures are (#584): a hippopotamus that sniffed had its nose a
 /// seventh of its height in it, and a raccoon that shook itself its tail.
 pub(super) fn ends_up(rig: &Rig, pose: &mut Pose) {
-    if rig.way.is_none() || !rig.four_legged() {
+    if rig.way.is_none() || !rig.stands_as_beast() {
         return;
     }
     let clear = -ENDS * rig.joints[0].position.y;
@@ -2386,6 +2386,11 @@ fn raise_head(rig: &Rig, pose: &mut Pose, clear: f32, low: &dyn Fn(&Pose) -> f32
 /// their heads up as it is, and where a rhinoceros's neck still looks like one.
 const AFLOAT: f32 = 0.32;
 
+/// How much higher than its withers a back counts for that at most.
+/// Provenance: **chosen** (#600): over every other animal's, so it is the
+/// stegosaurus's alone.
+const ARCHED: f32 = 1.30;
+
 /// How far the neck rises for that in all, and how much of it the head takes back,
 /// in radians: less than on land, for a nose that is held up breathes.
 /// Provenance: **tuned by render** (#584).
@@ -2445,7 +2450,12 @@ pub(super) fn chin_up(rig: &Rig, pose: &mut Pose, root: usize) -> f32 {
             })
             .fold(f32::MAX, f32::min)
     };
-    let deep = AFLOAT * top(&Pose::rest(rig).forward(rig));
+    let still = Pose::rest(rig).forward(rig);
+    // A stegosaurus's back arches half as high again as its withers: of such a one
+    // only the top of the arch is awash.
+    let over = &rig.joints[withers];
+    let arched = still.positions[withers].y + over.radius * over.scale.y;
+    let deep = AFLOAT * top(&still).min(ARCHED * arched);
     let clear = |pose: &Pose| {
         let posed = pose.forward(rig);
         chin(&posed) >= top(&posed) - deep

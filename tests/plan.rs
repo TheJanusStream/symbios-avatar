@@ -360,6 +360,18 @@ fn fingerprinted_bodies() -> Vec<(String, Skeleton)> {
         };
         bodies.push((format!("animal seed {seed}"), own.archetype, own.composites));
     }
+    // One on its hind legs carries its arms, and one that flies has them in its breast.
+    // Those with their bones outside have a plan of their own.
+    for name in [
+        "triceratops",
+        "tyrannosaurus",
+        "pteranodon",
+        "stag beetle",
+        "butterfly",
+        "scorpion",
+    ] {
+        bodies.push((format!("a {name}"), animal(name).archetype, NEUTRAL));
+    }
 
     bodies
         .into_iter()
@@ -372,7 +384,7 @@ fn fingerprinted_bodies() -> Vec<(String, Skeleton)> {
 /// See [`the_plan_builds_the_bodies_it_was_last_judged_on`] for what to do when
 /// one moves. No rolled person is here: a generation re-rolls every one of them,
 /// and `record`'s own table pins what a roll draws.
-const FINGERPRINTS: [(&str, u64); 20] = [
+const FINGERPRINTS: [(&str, u64); 26] = [
     ("humanoid default", 0x9173c75bf766fde2),
     ("a wolf", 0x3c8b73a4137ac6eb),
     ("humanoid femininity -1", 0x673e572bbd1d51cd),
@@ -393,6 +405,12 @@ const FINGERPRINTS: [(&str, u64); 20] = [
     ("animal seed 5", 0xad4662a17cac885e),
     ("animal seed 6", 0x32f7d5f5202a4abb),
     ("animal seed 7", 0x5b16ececd7e37f02),
+    ("a triceratops", 0x86ba06132ac24f5b),
+    ("a tyrannosaurus", 0xf7cfe42a0690d267),
+    ("a pteranodon", 0x484a9d119a75a3af),
+    ("a stag beetle", 0x0ffeb98a67a55967),
+    ("a butterfly", 0xd7fcb8b7e01db41c),
+    ("a scorpion", 0xce42da1b50e6cefe),
 ];
 
 /// Every number the two body plans produce, pinned.

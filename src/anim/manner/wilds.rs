@@ -266,3 +266,55 @@ pub(super) const GIRAFFE: Terms = Terms {
     tail: [0.05, 0.04, 0.03],
     stream: [0.0, 0.2, 0.7],
 };
+
+/// A tyrannosaurus's and a duckbill's: it strides along level and heavy, and faster it
+/// goes on striding, with the least of a spring.
+/// Provenance: **the trackways and the bones**: its stride grows with its speed as
+/// Alexander has it, its feet hardly leave the ground (Hutchinson 2004), and what a
+/// great body does of rising and falling is little beside a small one's.
+pub(super) const STRIDER: Terms = Terms {
+    up: [0.55, 9.0, 14.0],
+    fast: Fast::Run,
+    stride: 2.05,
+    walk: [0.66, 0.56],
+    pair: 0.25,
+    ground: [0.94, 0.94, 0.94],
+    low: [0.016, 0.034, 0.034],
+    hips: [0.026, 0.040, 0.040],
+    withers: [0.026, 0.040, 0.040],
+    peel: [0.55, 0.80, 0.80],
+    lift: [1.9, 2.3, 2.3],
+    fold: [0.85, 1.05, 1.05],
+    sway: 0.0,
+    flex: 0.0,
+    shoulders: 0.012,
+    pelvis: 0.045,
+    blade: 0.0,
+    nod: [0.0, 0.0, 0.0],
+    neck: [0.03, 0.16, 0.16],
+    level: 0.85,
+    steady: [0.7, 0.7, 0.7],
+    tail: [0.0, 0.0, 0.0],
+    stream: [0.0, 0.0, 0.0],
+};
+
+/// A raptor's: quick and light, up on its toes, its head still in the air over a body
+/// that springs.
+/// Provenance: **the literature** on running birds of its build: an ostrich's and an
+/// emu's steps, whose hips rise and fall by about a twentieth of their height.
+pub(super) const RUNNER: Terms = Terms {
+    up: [0.50, 9.0, 14.0],
+    stride: 2.20,
+    walk: [0.64, 0.54],
+    ground: [0.98, 0.98, 0.98],
+    low: [0.012, 0.024, 0.024],
+    hips: [0.028, 0.060, 0.060],
+    withers: [0.028, 0.060, 0.060],
+    peel: [0.60, 0.95, 0.95],
+    lift: [2.0, 2.7, 2.7],
+    fold: [0.95, 1.20, 1.20],
+    pelvis: 0.035,
+    neck: [0.0, 0.20, 0.20],
+    steady: [0.9, 0.9, 0.9],
+    ..STRIDER
+};

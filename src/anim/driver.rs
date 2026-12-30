@@ -1096,6 +1096,9 @@ pub struct Driver {
     /// takeoff, the hand a Wing Stretch had spread was laid back onto a
     /// slope at once.
     let_go: Vec<(Limb, f32, f32)>,
+    /// Where a body on six or eight legs is in all it does
+    /// ([`super::crawl`]): on any other it is not asked.
+    crawler: super::crawl::Crawler,
 }
 
 /// How many blends [`Driver::drive`] eases `winged::ground::keep_clear` in
@@ -1316,6 +1319,7 @@ impl Driver {
             taken: Vec::new(),
             taken_from: None,
             let_go: Vec::new(),
+            crawler: super::crawl::Crawler::seeded(seed),
         }
     }
 
@@ -1397,6 +1401,9 @@ impl Driver {
     /// [`None`] when it was not flying (#424).
     #[must_use]
     pub fn flight(&self, rig: &Rig) -> Option<Flown> {
+        if let Some(crawl) = &rig.crawl {
+            return self.crawler.flown(crawl);
+        }
         let flying = self.aloft.as_ref().map(|aloft| aloft.flown(rig));
         flying.or(self.ran_on)
     }
@@ -1409,6 +1416,7 @@ impl Driver {
         self.gesture
             .as_ref()
             .map(|active| (active.name.as_str(), active.elapsed))
+            .or(self.crawler.doing())
     }
 
     /// Whether a frame of these `inputs` is moving the body as a beast's state
@@ -1427,6 +1435,7 @@ impl Driver {
             || self.airborne.is_some()
             || inputs.swimming
             || self.aloft.is_some()
+            || self.crawler.is_aloft()
             || matches!(inputs.showing, Some(Showing::Leap(_) | Showing::Swim(_)))
     }
 
@@ -1455,6 +1464,10 @@ impl Driver {
         self.transition = None;
         self.stepped = None;
         self.blend_asked = false;
+        if rig.crawl.is_some() {
+            self.gesture = None;
+            return self.crawler.seat(name, through);
+        }
         // Put where it is with no way down: no plane to go on from (#400).
         self.rests.unlay();
         // Nor is what keeps a body on four out of the ground eased (#441):
@@ -1528,6 +1541,7 @@ impl Driver {
     /// it landed.
     pub fn warped(&mut self) {
         self.footholds.reset();
+        self.crawler.warped();
         // Not in a leap's flight, which rides what it left and lands from it.
         if self.airborne.is_none_or(|air| air.landed) {
             self.ridden = None;
@@ -1591,7 +1605,7 @@ impl Driver {
         F: Fn(Vec3) -> Option<Ground> + Copy,
     {
         let delta = inputs.delta;
-        if delta <= 0.0 {
+        if delta <= 0.0 || !delta.is_finite() {
             return None;
         }
         self.elapsed += delta;
@@ -1601,6 +1615,9 @@ impl Driver {
             Hold::Pose => return None,
             Hold::Rest => return Some(self.hold_at_rest(rig, inputs, delta)),
             Hold::None => {}
+        }
+        if let Some(crawl) = &rig.crawl {
+            return Some(self.crawl(rig, crawl, inputs, &ground));
         }
         let config = self.config;
 
@@ -1886,7 +1903,7 @@ impl Driver {
             if let Some(rate) = super::winged::afloat::strokes(rig, through, sunk) {
                 return rate;
             }
-            let (length, per_stroke) = if rig.four_legged() {
+            let (length, per_stroke) = if rig.stands_as_beast() {
                 (super::speed::leg_of(rig).max(f32::EPSILON), PADDLE_STRIDE)
             } else {
                 (rig.extent().max(f32::EPSILON), config.lengths_per_stroke)
@@ -2448,7 +2465,16 @@ impl Driver {
             } else {
                 delta
             };
-            self.transition = Some(Inertializer::start(previous, current, &pose, over, blend));
+            // **And out of the air on two long legs with no speed of their own**: a
+            // push has them nearly straight, where the knee turns quickest, and
+            // one cut short there carried knee and thigh on each by itself,
+            // which threw a pteranodon's foot 17 mm in a frame.
+            let left = if self.source == Source::Fly && rig.strides() {
+                current
+            } else {
+                previous
+            };
+            self.transition = Some(Inertializer::start(left, current, &pose, over, blend));
             self.stepped = if repatterned && rig.build.is_some() {
                 super::person::Stepped::between(rig, [previous, current], &pose, delta / over)
             } else {
@@ -3106,6 +3132,76 @@ impl Driver {
     /// still kept up to date, so releasing the hold blends back out of rest
     /// normally. The blink rides along — an eyelid is not a socket, and a body
     /// that stops blinking reads as broken rather than as held.
+    /// A frame of a body on six or eight legs, which none of the rest here is for:
+    /// it has a way of its own to stand, to go, to fly and to swim, and eases from
+    /// the one to the other by itself.
+    fn crawl<F>(
+        &mut self,
+        rig: &Rig,
+        crawl: &super::crawl::Crawl,
+        inputs: &Inputs<'_>,
+        ground: &F,
+    ) -> Driven
+    where
+        F: Fn(Vec3) -> Option<Ground>,
+    {
+        use super::crawl::By;
+        let carriage = self.config.carriage;
+        let crawled = self.crawler.step(rig, crawl, inputs, carriage, ground);
+        let mut pose = crawled.pose;
+        let source = match crawled.by {
+            By::Rest => Source::Idle,
+            By::Feet => Source::Gait,
+            By::Air => Source::Leap,
+            By::Wings => Source::Fly,
+            By::Water => Source::Swim,
+            By::Gesture => Source::Gesture,
+        };
+        for layer in [inputs.over_locomotion, inputs.over_settled]
+            .into_iter()
+            .flatten()
+        {
+            layer(rig, &mut pose);
+        }
+        // Out of a hold it comes back over a blend: that is the only place it was
+        // put into and did not go to.
+        let from = std::mem::replace(&mut self.source, source);
+        if (from == Source::Rest && self.previous.is_some())
+            || std::mem::take(&mut self.blend_asked)
+        {
+            self.transition = match (&self.previous, &self.current) {
+                (Some(before), Some(last)) => {
+                    let (over, blend) = (self.drawn_over, self.config.blend);
+                    Some(Inertializer::start(before, last, &pose, over, blend))
+                }
+                _ => None,
+            };
+        }
+        if let Some(blend) = &mut self.transition {
+            blend.advance(inputs.delta);
+            if blend.finished() {
+                self.transition = None;
+            } else {
+                pose = blend.apply(&pose);
+            }
+        }
+        self.cycle = self.crawler.cycle();
+        self.gesture = None;
+        self.previous = self.current.take();
+        self.drawn_over = inputs.delta;
+        self.current = Some(pose.clone());
+        Driven {
+            pose,
+            closure: 0.0,
+            source,
+            strained: crawled.straining > 0,
+            straining: crawled.straining,
+            lift: 0.0,
+            aimed: false,
+            idled: None,
+        }
+    }
+
     fn hold_at_rest(&mut self, rig: &Rig, inputs: &Inputs<'_>, delta: f32) -> Driven {
         let mut posed = Pose::rest(rig);
         let closure = self.closure(inputs, delta);

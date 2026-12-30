@@ -105,7 +105,7 @@ fn spine(net: &mut Net, [front, rear]: [&Seat; 2], own: &Crest, high: f32, numbe
     let sunk = -(0.10 * foot + 0.006);
     let root = (front.at + rear.at) * 0.5 + out * sunk;
     let thick = 0.5 * own.thick * foot;
-    let chart = net::SHIELDS;
+    let chart = net.shields;
     const ROWS: [f32; 4] = [0.0, 0.34, 0.70, 1.0];
     // The two edges and the sides between them, the right one only off the middle.
     let around: &[f32] = if middle {
@@ -180,7 +180,7 @@ pub struct Frill {
 
 /// Puts one on the left half of a woven skin.
 pub(super) fn frill(net: &mut Net, woven: &Woven, own: &Frill, grown: f32) {
-    let chart = net::SHIELDS;
+    let chart = net.shields;
     let count = f32::from(own.many.max(2) - 1);
     for k in 0..own.many {
         let share = f32::from(k) / count;
@@ -269,7 +269,7 @@ pub(super) fn feeler(net: &mut Net, woven: &Woven, own: &Feeler, grown: f32) {
     let Some(seat) = woven.seat(net, own.at[0], own.at[1]) else {
         return;
     };
-    let chart = net::SHIELDS;
+    let chart = net.shields;
     let long = own.long * grown;
     let aside = (seat.out * Vec3::new(1.0, 0.3, 1.0)).normalize_or(Vec3::X);
     // Out and up, back past the cheek, and up again at its end.
@@ -479,7 +479,7 @@ pub(super) fn blade(net: &mut Net, woven: &Woven, size: f32) {
     let back = -tip.ahead;
     let up = back.cross(Vec3::X).normalize_or(Vec3::Y);
     let up = if up.y < 0.0 { -up } else { up };
-    let chart = net::SHIELDS;
+    let chart = net.shields;
     // How far along it is how wide: barbs that point forward, and a long point.
     // It begins in a point too, within the tail, so nobody looks into it.
     const ROWS: [[f32; 3]; 7] = [

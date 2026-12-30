@@ -5,6 +5,8 @@ use std::collections::BTreeMap;
 use glam::{Vec2, Vec3};
 
 use super::{Garment, HELD, Place, Shaped, Template, free, image, mirrored, mixed, strongest};
+use crate::human::HEAD;
+use crate::human::hat::Block;
 use crate::mesh::{PolyMesh, VertexSkin};
 use crate::rig::skin::{Influence, MAX_INFLUENCES};
 
@@ -168,8 +170,23 @@ fn scale(garment: &Garment, shaped: &Shaped) -> f32 {
     measure / garment.measure
 }
 
-/// Where the points of a garment hang on a person.
-pub(super) fn hang(garment: &Garment, shaped: &Shaped) -> Vec<Vec3> {
+/// Where the points of a garment hang on a person. A hat is as large as its
+/// `fit` says; everything else is fitted later.
+pub(super) fn hang(garment: &Garment, shaped: &Shaped, fit: f32) -> Vec<Vec3> {
+    if garment.hat {
+        let block = Block::of(shaped).expect("a person has a head");
+        let own = garment.points.iter().enumerate();
+        return own
+            .map(|(at, point)| {
+                let p = block.place(point.offset, fit);
+                if at < garment.middle {
+                    p.with_x(0.0)
+                } else {
+                    p
+                }
+            })
+            .collect();
+    }
     let scale = scale(garment, shaped);
     garment
         .points
@@ -198,8 +215,9 @@ impl Half {
     ) -> Self {
         let size = scale(garment, shaped);
         let cloak = garment.name == "cloak";
-        let lies = matches!(garment.name, "waistcoat" | "breastplate");
-        let points: Vec<Point> = hang(garment, shaped)
+        let lies = matches!(garment.name, "waistcoat" | "breastplate" | "plate");
+        let block = garment.hat.then(|| Block::of(shaped)).flatten();
+        let points: Vec<Point> = hang(garment, shaped, fit)
             .into_iter()
             .zip(&garment.points)
             .map(|(at, point)| {
@@ -208,8 +226,19 @@ impl Half {
                 if garment.free && (cloak || point.along.is_some() || free::is_low(&skin)) {
                     skin = free::held(skin, at, cloak, free::FOLD, shaped);
                 }
+                if garment.name == "tutu" {
+                    skin = free::firm(skin);
+                }
                 if at.x == 0.0 {
                     skin = even(skin);
+                }
+                if garment.hat {
+                    // No part of it goes anywhere but where the head goes.
+                    skin = [Influence::default(); MAX_INFLUENCES];
+                    skin[0] = Influence {
+                        joint: HEAD as u16,
+                        weight: 1.0,
+                    };
                 }
                 let mut out: Vec3 = hold
                     .iter()
@@ -222,6 +251,9 @@ impl Half {
                     // A skirt stands off the leg to the side, whatever way
                     // the skin that holds it looks.
                     out.y *= 1.0 - (point.along.unwrap_or(0.0) / 0.15).clamp(0.0, 1.0);
+                }
+                if let Some(block) = &block {
+                    out = at - block.middle;
                 }
                 let out = out.normalize_or_zero();
                 let mut gap = point.gap * size;
@@ -264,7 +296,7 @@ impl Half {
             scale: size,
             free: garment.free,
         };
-        if fit != 0.0 && !garment.foot {
+        if fit != 0.0 && !garment.foot && !garment.hat {
             half.fitted(fit, shaped);
         }
         half.shade();
@@ -274,10 +306,13 @@ impl Half {
             super::Goes::Skirt | super::Goes::Alone
         ) || matches!(
             garment.name,
-            "robe" | "coat" | "overcoat" | "trench" | "cardigan"
+            "robe" | "coat" | "overcoat" | "trench" | "cardigan" | "labcoat"
         ) {
             half.unline(None);
-            half.supple(shaped);
+            // The net of a tutu stands by itself and needs no bends to swing on.
+            if garment.name != "tutu" {
+                half.supple(shaped);
+            }
         } else if cloak {
             // Its lining is seen, but for the part that lies on the back.
             half.unline(Some(shaped.joints[free::LEGS[0][0]].y));

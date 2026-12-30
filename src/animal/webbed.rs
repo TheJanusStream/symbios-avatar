@@ -423,6 +423,7 @@ pub const FLYING_FOX: Species = Species {
     born: &[],
     bird: None,
     scaled: None,
+    bug: None,
     coats: &[GOLDEN_MANTLE, GREY_HEAD, STRAW],
 };
 

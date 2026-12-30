@@ -387,13 +387,15 @@ pub(crate) fn bend(extras: &[Extra], shaped: &mut super::Shaped) {
     ears::bend(extras, shaped);
 }
 
-/// The hair as it is worn with these pieces: none where a head burns.
+/// The hair as it is worn with these pieces: none where a head burns, and none
+/// that is seen where a scarf is wound round it.
 pub(crate) fn shorn<'a>(
     extras: &[Extra],
+    veiled: bool,
     hair: &'a crate::hair::style::HairRecord,
 ) -> std::borrow::Cow<'a, crate::hair::style::HairRecord> {
     let mut hair = std::borrow::Cow::Borrowed(hair);
-    if flames::burns(extras) {
+    if veiled || flames::burns(extras) {
         let scalp = &mut hair.to_mut().scalp;
         scalp.style = crate::hair::style::ScalpStyle::None;
         // Nor the shade of a shaved head around the fire.
@@ -402,8 +404,8 @@ pub(crate) fn shorn<'a>(
     hair
 }
 
-/// The outfit as it is worn with these pieces: no shoe fits a hoof, and
-/// nobody stands on the soles of one.
+/// The outfit as it is worn with these pieces: no shoe fits a hoof, nobody
+/// stands on the soles of one, and no hat goes over a crown.
 pub(crate) fn fitted(
     extras: &[Extra],
     outfit: &crate::dress::OutfitParams,
@@ -411,6 +413,14 @@ pub(crate) fn fitted(
     let mut fitted = outfit.clone();
     if feet::replaced(extras) {
         fitted.shoes.style = crate::dress::NONE.to_owned();
+    }
+    // One thing on a head: a crown is not worn on a hat, and nothing on a fire.
+    let known = |extra: &&Extra| {
+        let kind = &crown::MAKER.kind;
+        extra.kind == kind.name && (extra.style.is_empty() || kind.style(&extra.style).is_some())
+    };
+    if extras.iter().take(MOST).any(|extra| known(&extra)) || flames::burns(extras) {
+        fitted.head.style = crate::dress::NONE.to_owned();
     }
     fitted
 }

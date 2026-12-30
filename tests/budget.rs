@@ -8,7 +8,7 @@
 //! is never a stale one: `cargo test --release --test integration budget:: --
 //! --nocapture`.
 
-use symbios_avatar::dress::{HANDS, NECKS, NONE, OVERS, SHOES, TOPS, TROUSERS};
+use symbios_avatar::dress::{HANDS, HEADS, NECKS, NONE, OVERS, SHOES, TOPS, TROUSERS};
 use symbios_avatar::hair::{
     BrowStyle, ChinStyle, Cut, FlankStyle, HairRecord, MoustacheStyle, ScalpStyle, Tress,
 };
@@ -270,12 +270,32 @@ fn dearest_hair(record: &AvatarRecord) -> (HairRecord, usize) {
     (best, most)
 }
 
+/// Every point of every mesh says which way it faces. Whoever draws a mesh that does
+/// not works it out alone, and may leave a triangle of a few millimetres without:
+/// an insect's eyes were drawn as grey discs for it.
+fn faces_out(who: &str, avatar: &Avatar) {
+    for part in avatar.drawn(0.0) {
+        let (points, normals) = (part.mesh.positions.len(), &part.mesh.normals);
+        assert_eq!(points, normals.len(), "{who}: {:?}", part.kind);
+        let unsaid = normals
+            .iter()
+            .filter(|normal| !(0.9..1.1).contains(&normal.length()))
+            .count();
+        assert!(
+            unsaid == 0,
+            "{who}: {unsaid} of {points} points of {:?} face nowhere",
+            part.kind
+        );
+    }
+}
+
 /// Builds every record and returns the dearest one's triangles, having held
 /// each to its draws.
 fn dearest(bodies: &[(String, AvatarRecord)]) -> (String, usize) {
     let costs = shared(bodies, |(who, record)| {
         let avatar =
             Avatar::build_for_shape(record).unwrap_or_else(|| panic!("{who} does not build"));
+        faces_out(who, &avatar);
         (avatar.budget.tris, avatar.budget.meshes)
     });
     for ((who, record), (_, draws)) in bodies.iter().zip(&costs) {
@@ -308,50 +328,73 @@ fn a_person_fits_the_budget_in_the_dearest_hair_and_clothes() {
         hair.chin.style,
         hair.flanks.style
     );
-    // Every outfit whole: a piece worn over another hides some of it.
-    let mut outfits = Vec::new();
+    let costed = |styles: &[Styles]| {
+        shared(styles, |styles| {
+            let mut record = base.clone();
+            wear(&mut record, *styles);
+            Avatar::build_for_shape(&record)
+                .expect("a person builds")
+                .budget
+                .tris
+        })
+    };
+    // Every outfit whole: a piece worn over another hides some of it. Trousers
+    // are over the one shoe and in the other, which is as much as the two have
+    // to do with each other, so the rest of the shoes are tried on the dearest
+    // outfits and not on every one: all of them on all would be a hundred and
+    // forty thousand people.
+    let mut outfits: Vec<Styles> = Vec::new();
     for top in TOPS {
         for over in OVERS {
             for trousers in TROUSERS {
-                for shoes in SHOES {
-                    let styles = [top, over, trousers, shoes, NONE, NONE];
-                    let mut record = base.clone();
-                    wear(&mut record, styles);
-                    outfits.push((styles, record));
-                }
+                outfits.push([top, over, trousers, "sandals", NONE, NONE, NONE]);
             }
         }
     }
-    let costs = shared(&outfits, |(_, record)| {
-        Avatar::build_for_shape(record)
-            .expect("a person builds")
-            .budget
-            .tris
-    });
+    let shod: Vec<Styles> = most_dear(&outfits, &costed(&outfits), 250)
+        .into_iter()
+        .flat_map(|[top, over, trousers, ..]| {
+            SHOES.map(|shoes| [top, over, trousers, shoes, NONE, NONE, NONE])
+        })
+        .collect();
     // What is worn on the hands and round the neck hides hardly any of the
-    // rest: it is tried on the dearest outfits, not on every one.
-    let mut order: Vec<usize> = (0..costs.len()).collect();
-    order.sort_by_key(|&at| std::cmp::Reverse(costs[at]));
-    let mut whole = Vec::new();
-    for &at in order.iter().take(40) {
-        for hands in HANDS {
-            for neck in NECKS {
-                let [top, over, trousers, shoes, ..] = outfits[at].0;
-                let styles = [top, over, trousers, shoes, hands, neck];
-                let mut record = base.clone();
-                wear(&mut record, styles);
-                whole.push((styles, record));
-            }
-        }
-    }
-    let costs = shared(&whole, |(_, record)| {
-        Avatar::build_for_shape(record)
+    // rest either.
+    let whole: Vec<Styles> = most_dear(&shod, &costed(&shod), 40)
+        .into_iter()
+        .flat_map(|[top, over, trousers, shoes, ..]| {
+            HANDS.into_iter().flat_map(move |hands| {
+                NECKS.map(|neck| [top, over, trousers, shoes, hands, neck, NONE])
+            })
+        })
+        .collect();
+    let bare = most_dear(&whole, &costed(&whole), 1)[0];
+    // A hat hides some of the hair, and of one head of hair more than of
+    // another: each is tried on every one, and on the dearest of all.
+    let hats: Vec<(&str, HairRecord)> = HEADS
+        .iter()
+        .flat_map(|hat| {
+            let every = scalp_catalogue().into_iter().map(|(_, style)| {
+                let mut hair = hair.clone();
+                hair.scalp.style = style;
+                (*hat, hair)
+            });
+            every.chain([(*hat, hair.clone())]).collect::<Vec<_>>()
+        })
+        .collect();
+    let costs = shared(&hats, |(hat, hair)| {
+        let mut record = base.clone();
+        record.hair = hair.clone();
+        let [top, over, trousers, shoes, hands, neck, _] = bare;
+        wear(&mut record, [top, over, trousers, shoes, hands, neck, hat]);
+        Avatar::build_for_shape(&record)
             .expect("a person builds")
             .budget
             .tris
     });
     let most = (0..costs.len()).max_by_key(|&at| costs[at]);
-    let dressed = whole[most.expect("an outfit")].0;
+    let (hat, hair) = &hats[most.expect("a hat")];
+    let [top, over, trousers, shoes, hands, neck, _] = bare;
+    let dressed = [top, over, trousers, shoes, hands, neck, hat];
     println!("the dearest clothes: {dressed:?}");
     let mut worn = bodies();
     for (_, record) in &mut worn {
@@ -364,9 +407,20 @@ fn a_person_fits_the_budget_in_the_dearest_hair_and_clothes() {
     assert!(most <= TRIANGLES, "{who} costs {most} triangles");
 }
 
+/// A top, what is over it, trousers, shoes, and what is on the hands, round the
+/// neck and on the head.
+type Styles = [&'static str; 7];
+
+/// The `count` dearest of `all`, the dearest first.
+fn most_dear(all: &[Styles], costs: &[usize], count: usize) -> Vec<Styles> {
+    let mut order: Vec<usize> = (0..costs.len()).collect();
+    order.sort_by_key(|&at| std::cmp::Reverse(costs[at]));
+    order.into_iter().take(count).map(|at| all[at]).collect()
+}
+
 /// Dresses `record` in a top, what is over it, trousers, shoes, and what is on
-/// the hands and round the neck, each at its full length.
-fn wear(record: &mut AvatarRecord, styles: [&str; 6]) {
+/// the hands, round the neck and on the head, each at its full length.
+fn wear(record: &mut AvatarRecord, styles: [&str; 7]) {
     let outfit = &mut record.outfit;
     for (garment, style) in [
         &mut outfit.top,
@@ -375,6 +429,7 @@ fn wear(record: &mut AvatarRecord, styles: [&str; 6]) {
         &mut outfit.shoes,
         &mut outfit.hands,
         &mut outfit.neck,
+        &mut outfit.head,
     ]
     .into_iter()
     .zip(styles)
@@ -389,8 +444,10 @@ fn every_animal_fits_the_webgl2_budget() {
     use symbios_avatar::AnimalParams;
     use symbios_avatar::animal::{HEADS, TAILS_MOST, species};
     let cost = |params: AnimalParams| {
+        let who = params.species.clone();
         let record = AvatarRecord::new("Beast", Archetype::Animal(params));
         let avatar = Avatar::build_with(&record, &AvatarConfig::default()).expect("it builds");
+        faces_out(&who, &avatar);
         let (tris, draws) = (avatar.budget.tris, avatar.budget.meshes);
         assert!(draws <= DRAWS, "{draws} draws");
         assert!(avatar.rig.joints.len() <= 256, "a joint is a byte");

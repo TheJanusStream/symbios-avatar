@@ -43,6 +43,7 @@ pub const HARE: Species = Species {
     born: &[Born::new("whiskers", "fan")],
     bird: None,
     scaled: None,
+    bug: None,
     coats: &[coats::BROWN_HARE, coats::SNOW_HARE],
 };
 
@@ -75,6 +76,7 @@ pub const RABBIT: Species = Species {
     born: &[Born::new("whiskers", "fan")],
     bird: None,
     scaled: None,
+    bug: None,
     coats: &[coats::WILD_RABBIT, coats::DUTCH_RABBIT, coats::WHITE_RABBIT],
 };
 
@@ -107,6 +109,7 @@ pub const SQUIRREL: Species = Species {
     born: &[Born::new("whiskers", "fan")],
     bird: None,
     scaled: None,
+    bug: None,
     coats: &[
         coats::RED_SQUIRREL,
         coats::GREY_SQUIRREL,
@@ -143,6 +146,7 @@ pub const MOUSE: Species = Species {
     born: &[Born::new("whiskers", "fan")],
     bird: None,
     scaled: None,
+    bug: None,
     coats: &[coats::WOOD_MOUSE, coats::GREY_MOUSE, coats::WHITE_MOUSE],
 };
 
@@ -179,6 +183,7 @@ pub const BEAVER: Species = Species {
     ],
     bird: None,
     scaled: None,
+    bug: None,
     coats: &[coats::BROWN_BEAVER, coats::BLACK_BEAVER],
 };
 
@@ -211,6 +216,7 @@ pub const OTTER: Species = Species {
     born: &[Born::new("whiskers", "fan")],
     bird: None,
     scaled: None,
+    bug: None,
     coats: &[coats::RIVER_OTTER, coats::SILVER_OTTER],
 };
 
@@ -243,6 +249,7 @@ pub const MARTEN: Species = Species {
     born: &[Born::new("whiskers", "fan")],
     bird: None,
     scaled: None,
+    bug: None,
     coats: &[coats::PINE_MARTEN, coats::SABLE],
 };
 
@@ -275,6 +282,7 @@ pub const WEASEL: Species = Species {
     born: &[Born::new("whiskers", "fan")],
     bird: None,
     scaled: None,
+    bug: None,
     coats: &[coats::WEASEL, coats::STOAT, coats::ERMINE],
 };
 
@@ -307,6 +315,7 @@ pub const BADGER: Species = Species {
     born: &[Born::new("whiskers", "fan")],
     bird: None,
     scaled: None,
+    bug: None,
     coats: &[coats::GREY_BADGER, coats::RED_BADGER],
 };
 
@@ -339,6 +348,7 @@ pub const RACCOON: Species = Species {
     born: &[Born::new("whiskers", "fan")],
     bird: None,
     scaled: None,
+    bug: None,
     coats: &[coats::GREY_RACCOON, coats::RED_RACCOON],
 };
 
@@ -371,6 +381,7 @@ pub const HEDGEHOG: Species = Species {
     born: &[Born::new("quills", "hedgehog")],
     bird: None,
     scaled: None,
+    bug: None,
     coats: &[coats::BROWN_HEDGEHOG, coats::WHITE_HEDGEHOG],
 };
 
@@ -407,6 +418,7 @@ pub const ELEPHANT: Species = Species {
     ],
     bird: None,
     scaled: None,
+    bug: None,
     coats: &[
         coats::GREY_ELEPHANT,
         coats::RED_ELEPHANT,
@@ -447,6 +459,7 @@ pub const MAMMOTH: Species = Species {
     ],
     bird: None,
     scaled: None,
+    bug: None,
     coats: &[coats::RUSSET_MAMMOTH, coats::BLACK_MAMMOTH],
 };
 
@@ -479,6 +492,7 @@ pub const RHINOCEROS: Species = Species {
     born: &[Born::new("nose horn", "two"), Born::new("brush", "tuft")],
     bird: None,
     scaled: None,
+    bug: None,
     coats: &[coats::GREY_RHINO, coats::BROWN_RHINO],
 };
 
@@ -511,6 +525,7 @@ pub const HIPPOPOTAMUS: Species = Species {
     born: &[],
     bird: None,
     scaled: None,
+    bug: None,
     coats: &[coats::SLATE_HIPPO, coats::ROSE_HIPPO],
 };
 
@@ -543,6 +558,7 @@ pub const CAMEL: Species = Species {
     born: &[Born::new("brush", "tuft")],
     bird: None,
     scaled: None,
+    bug: None,
     coats: &[coats::SAND_CAMEL, coats::WHITE_CAMEL, coats::BROWN_CAMEL],
 };
 
@@ -575,6 +591,7 @@ pub const LLAMA: Species = Species {
     born: &[],
     bird: None,
     scaled: None,
+    bug: None,
     coats: &[coats::WHITE_LLAMA, coats::BROWN_LLAMA, coats::PIED_LLAMA],
 };
 
@@ -607,6 +624,7 @@ pub const GIRAFFE: Species = Species {
     born: &[GIRAFFE_HORNS, GIRAFFE_MANE, Born::new("brush", "tuft")],
     bird: None,
     scaled: None,
+    bug: None,
     coats: &[coats::CHESTNUT_GIRAFFE, coats::DARK_GIRAFFE],
 };
 
@@ -653,6 +671,7 @@ pub const MOOSE: Species = Species {
     born: &[Born::new("antlers", "moose")],
     bird: None,
     scaled: None,
+    bug: None,
     coats: &[coats::BROWN_MOOSE, coats::WHITE_MOOSE],
 };
 
@@ -685,6 +704,7 @@ pub const BISON: Species = Species {
     born: &[BISON_HORNS, Born::new("brush", "tuft")],
     bird: None,
     scaled: None,
+    bug: None,
     coats: &[coats::BROWN_BISON, coats::WHITE_BISON],
 };
 

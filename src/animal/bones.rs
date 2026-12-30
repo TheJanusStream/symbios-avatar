@@ -38,6 +38,20 @@ pub(super) fn toes([y, z, x]: [f32; 3], foot: f32) -> Vec3 {
     Vec3::new(x, (y * 0.30).max(foot * 0.35), z + foot * 1.15)
 }
 
+/// How high the knuckle of a foreleg has to be that never comes to the ground.
+const CARRIED: f32 = 0.30;
+
+/// Where a foreleg ends: in toes on the ground, or, for an arm that is carried
+/// under the chest, on along the hand.
+fn fingers(fore: &[[f32; 3]; 5], foot: f32) -> Vec3 {
+    let [wrist, knuckle] = [fore[3], fore[4]];
+    if knuckle[0] < CARRIED {
+        return toes(knuckle, foot);
+    }
+    let (from, to) = (place(wrist), place(knuckle));
+    to + (to - from).normalize_or(Vec3::Z) * foot
+}
+
 /// A joint of a leg: where, its flesh's radius, its zone, and whether it lies
 /// inside the trunk.
 type Bone = (Vec3, f32, Zone, bool);
@@ -150,7 +164,7 @@ pub fn skeleton(page: &Page, tall: f32, hoofed: bool) -> Skeleton {
                     (fores[3], wrist, Zone::LowerLimb(fore), false),
                     (fores[4], cannon, Zone::Extremity(fore), false),
                     (
-                        toes(page.fore[4], page.foot),
+                        fingers(&page.fore, page.foot),
                         foot,
                         Zone::Extremity(fore),
                         false,

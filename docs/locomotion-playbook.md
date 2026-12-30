@@ -406,3 +406,22 @@ Craft: Williams, *The Animator's Survival Kit* ([walk-cycle positions](https://c
 Practice: [Rosen, GDC 2014](https://www.gdcvault.com/play/1020583/Animation-Bootcamp-An-Indie-Approach);
 [Clavet, GDC 2016 motion matching](https://archive.org/details/GDC2016Clavet);
 Bollo, "Inertialization" GDC 2018.
+
+### 7.2 On six or eight legs
+
+Insects, spiders and scorpions share the ground and the flight's inputs with the rest and nothing else
+(`anim/crawl/`). There is no pattern of footfalls to tune: the order comes out of three rules.
+
+- **A foot stands where it stands.** It is a place in the world, kept until the leg lifts, and the leg is solved to it
+  at every frame. Nothing slides because nothing asks it to follow the body.
+- **A leg lifts when its own reach ends** - when the way from its hip to its foot is nearly the leg's length, or it has
+  gone back further than its stride - and only while the legs beside it stand. Driven by one common phase, the hind legs
+  set off already at the end of their reach and dragged.
+- **Both ends of a swing are on the ground**: where it left and where it will stand, which is as far ahead of its place
+  under the body as half the time on the ground carries it. A swing that ends where the body was at its beginning lands
+  short in a curve.
+
+What changes its pace - feelers, the rowing of a swimmer - has a phase that is added up frame by frame. Time multiplied
+by the present rate jumps whenever the rate changes.
+
+A body rears against the slope as far as its hind part allows, which its page knows (`Crawl::rears`).

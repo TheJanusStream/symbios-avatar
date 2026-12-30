@@ -45,7 +45,14 @@ pub(crate) fn build(
     extras::bend(&record.extras, &mut shaped);
     let outfit = config
         .dressed
-        .then(|| extras::fitted(&record.extras, &record.outfit));
+        .then(|| extras::fitted(&record.extras, &record.outfit))
+        .map(|mut outfit| {
+            // What the application hangs on the head is worn instead.
+            if config.hat.is_some() {
+                outfit.head.style = crate::dress::NONE.to_owned();
+            }
+            outfit
+        });
     let outfit = outfit.as_ref();
     if let Some(outfit) = outfit {
         wear::stand(outfit, &mut shaped);
@@ -110,7 +117,8 @@ pub(crate) fn build(
     let mut surface = Surface::measure(&body, &rig);
     let zones = weights.zone_map(&body, &rig);
     let hair = config.hair.as_ref().unwrap_or(&record.hair);
-    let hair = &*extras::shorn(&record.extras, hair);
+    let veiled = outfit.is_some_and(|outfit| wear::veils(&outfit.head.style));
+    let hair = &*extras::shorn(&record.extras, veiled, hair);
     let skin = paint::paint(
         &complexion,
         &record.composites,
@@ -124,6 +132,7 @@ pub(crate) fn build(
         pieces: &more,
         over,
         hat: config.hat,
+        worn: dress.as_ref().and_then(|dress| dress.hat.as_ref()),
     };
     let mut locks = hair::grow(hair, &shaped, around, config.far_hair);
     locks.hang(&mut rig, &shaped, over);

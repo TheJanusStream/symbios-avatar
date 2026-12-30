@@ -47,6 +47,9 @@ pub(crate) struct Garment {
     pub hem: Hem,
     /// Whether it grows with the feet rather than with the body.
     pub foot: bool,
+    /// Whether it is a hat, which keeps its shape on every head: its offsets
+    /// are places about the hat line of the head it was cut for.
+    pub hat: bool,
     /// Whether what lies below the hips hangs free of the legs.
     pub free: bool,
     /// Whether the cloth's threads run along the sheet instead of down it.
@@ -88,6 +91,8 @@ pub(crate) struct Wardrobe {
     anchors: Vec<u16>,
     /// The points that hold what is worn on a hand.
     on_hand: Vec<u16>,
+    /// The points that hold a cloth laid over the head.
+    on_head: Vec<u16>,
     pub garments: Vec<Shelf>,
 }
 
@@ -130,6 +135,11 @@ const ANCHORS: usize = 1024;
 /// rule, in hundredths.
 const ON_HAND: f32 = 0.615;
 
+/// From how far above the hip on, in lengths of the leg, every point of the
+/// skin holds a cloth laid over the head. The common ones stop at the jaw. The
+/// tailor finds the same list by the same rule.
+const ON_HEAD: f32 = -0.575;
+
 /// What a squeezed part of the file ends in, if all of it was read as it was
 /// written.
 const END: i32 = 1905;
@@ -157,9 +167,11 @@ impl Wardrobe {
     pub fn garment(&self, name: &str) -> Option<&Garment> {
         let shelf = self.garments.iter().find(|shelf| shelf.name == name)?;
         Some(shelf.garment.get_or_init(|| {
-            // What it is worn on is its second mark: 2 is the hand.
+            // What it is worn on is its second mark: 1 is the foot, 2 the hand,
+            // 3 the head as a hat sits on it, and 4 the head as cloth lies on it.
             let anchors = match shelf.bytes[1] {
                 2 => &self.on_hand,
+                4 => &self.on_head,
                 _ => &self.anchors,
             };
             Garment::parse(shelf.name, shelf.bytes, anchors, self.along[0].len())
@@ -215,10 +227,17 @@ impl Wardrobe {
             .filter(|(_, at)| at.is_some_and(|at| at > ON_HAND))
             .filter_map(|(k, _)| u16::try_from(k).ok())
             .collect();
+        let on_head = along[1]
+            .iter()
+            .enumerate()
+            .filter(|(_, at)| at.is_some_and(|at| at < ON_HEAD))
+            .filter_map(|(k, _)| u16::try_from(k).ok())
+            .collect();
         Some(Self {
             along,
             anchors,
             on_hand,
+            on_head,
             garments,
         })
     }
@@ -237,7 +256,8 @@ impl Garment {
             1 => Hem::Sleeves,
             _ => Hem::Legs,
         };
-        let [foot, free, turned] = [from.u8()? == 1, from.u8()? == 1, from.u8()? == 1];
+        let on = from.u8()?;
+        let [free, turned] = [from.u8()? == 1, from.u8()? == 1];
         let (measure, density) = (from.f32()?, from.f32()?);
         let size = [usize::from(from.u16()?), usize::from(from.u16()?)];
         let (mesh, sheet) = (from.u32()?, from.u32()?);
@@ -280,7 +300,8 @@ impl Garment {
         Some(Self {
             name,
             hem,
-            foot,
+            foot: on == 1,
+            hat: on == 3,
             free,
             turned,
             measure,

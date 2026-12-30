@@ -47,7 +47,7 @@ const BEATS: f32 = 0.95;
 const STROKE: [(f32, f32); 3] = [(0.55, 0.5), (0.20, 0.38), (0.24, 0.28)];
 
 /// The turn that takes one way and the way out of it to another pair.
-fn turned(from: (Vec3, Vec3), to: (Vec3, Vec3)) -> Quat {
+pub(super) fn turned(from: (Vec3, Vec3), to: (Vec3, Vec3)) -> Quat {
     let frame = |(way, out): (Vec3, Vec3)| {
         let way = way.normalize_or(Vec3::Z);
         let out = (out - way * out.dot(way)).normalize_or(Vec3::Y);
@@ -58,7 +58,7 @@ fn turned(from: (Vec3, Vec3), to: (Vec3, Vec3)) -> Quat {
 }
 
 /// A turn of the left side, or the same on the right.
-fn across(turn: Quat, side: usize) -> Quat {
+pub(super) fn across(turn: Quat, side: usize) -> Quat {
     if side == 0 {
         turn
     } else {

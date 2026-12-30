@@ -383,7 +383,7 @@ where
             }
         }
     }
-    if holding != Foot::Carried && rig.four_legged() && rig.wings.is_none() {
+    if holding != Foot::Carried && rig.stands_as_beast() && rig.wings.is_none() {
         lay_toes(rig, pose, &footing.planted, &beneath);
     }
 

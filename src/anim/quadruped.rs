@@ -255,7 +255,11 @@ impl Kin {
         let Some((upper, lower, top)) = lengths else {
             return Self {
                 hoof: 0.0,
-                withers: leg_of(rig),
+                // On two legs what stands highest is the hips.
+                withers: match rig.strides() {
+                    true => hip_height(rig).unwrap_or_else(|| leg_of(rig)) / 0.86,
+                    false => leg_of(rig),
+                },
                 manner: rig.way.map(|way| way.manner),
             };
         };
@@ -323,7 +327,7 @@ pub(super) fn limb_stride(
     stride: &Stride,
     manner: Option<super::Manner>,
 ) -> Stride {
-    if gait.limbs.len() != 4 || gait.duty >= 1.0 {
+    if (gait.limbs.len() != 4 && manner.is_none()) || gait.duty >= 1.0 {
         return *stride;
     }
     let (share, hurry) = if limb.is_fore() {
@@ -1182,7 +1186,7 @@ pub(super) fn owned_swings(
     steps: &Steps,
     kept: f32,
 ) -> Vec<Limb> {
-    if gait.limbs.len() != 4 || gait.duty >= 1.0 || steps.placed.is_empty() {
+    if !super::gait::as_beast(rig, gait) || gait.duty >= 1.0 || steps.placed.is_empty() {
         return Vec::new();
     }
     let posed = pose.forward(rig);
@@ -1369,7 +1373,13 @@ fn lift_toes<F>(
     let dip = toes
         .iter()
         .map(|&toe| {
-            let tip = rig.joints[toe].position + Vec3::Z * rig.joints[toe].radius.min(over);
+            // A strider's claws hang below it as it steps, all the way to their tips.
+            let ahead = if rig.strides() {
+                over
+            } else {
+                rig.joints[toe].radius.min(over)
+            };
+            let tip = rig.joints[toe].position + Vec3::Z * ahead;
             let sole = Vec3::new(tip.x, 0.0, tip.z) - from;
             let sole = posed.positions[pad] + posed.rotations[pad] * sole;
             let floor = ground(sole).map_or(0.0, |ground| ground.position.y);

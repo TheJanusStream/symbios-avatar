@@ -15,16 +15,19 @@ again.** Every number below is printed by a test.
 | draws | 4: skin, hair, cloth, eyes | `DRAWS` in `tests/budget.rs`, each a material the others cannot provide |
 | draws for what else a person wears | 2 more: machines and horns, and what light passes through | `EXTRA_DRAWS` in `tests/budget.rs` |
 
-As measured on 2026-12-29:
+As measured on 2026-12-30:
 
 - the dearest person with their own hair and clothes: **18,564** (seed 23)
 - the dearest head of hair on that person: **3,328** (a bob, sculpted brows, a
   pencil moustache, a full chin and sideburns, all long, thick and dense)
-- the same person in the dearest hair and the dearest clothes: **25,449**, one
-  triangle under the limit: a cloak over a bare chest, a kilt, sandals and a scarf.
-  A garment hides the skin under it, so more clothes are not always dearer
+- the same person in the dearest hair and the dearest clothes: **25,450**, at the
+  limit: an apron over a bare chest, a tutu, sandals, fingerless gloves, a ruff and
+  a kabuto, on one born with tusks. Horns, tusks and machines give up triangles
+  until a person is at the limit (`src/human/extras/thin.rs`), hair and clothes do
+  not. A garment hides the skin under it, so more clothes are not always dearer
 - the dearest animal with one head and one tail: **26,664** (a pegasus). Most on
-  four legs cost about 17,000, a bird 19,000 to 23,000
+  four legs cost about 17,000, a bird 19,000 to 23,000, a dinosaur 14,000 to
+  19,000
 - five heads and nine tails on a wolf: **54,976**
 
 A person's body has the same triangles in every shape, so a slider never moves
@@ -33,7 +36,8 @@ animal's standing fur comes on top: it is drawn in shells of the skin it stands 
 as many as whoever draws it asks for.
 
 What the measurement above does not cover: horns, halos and machines are not in
-the combination of 25,449, and each body wears one hair cut at a time.
+the combination above but for those a seed brings along, and each body wears one
+hair cut at a time.
 
 ## How to measure
 

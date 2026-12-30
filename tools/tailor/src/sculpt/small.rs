@@ -16,19 +16,19 @@ const TRIM: usize = 2;
 /// The left hand of the resting figure: down the arm to the knuckles, across
 /// toward the thumb, and out of its back.
 #[derive(Clone)]
-struct Hand {
-    skin: Arc<Grid>,
+pub(super) struct Hand {
+    pub(super) skin: Arc<Grid>,
     wrist: Vec3,
     down: Vec3,
     across: Vec3,
-    out: Vec3,
+    pub(super) out: Vec3,
     /// Four fingers of four joints, the one beside the thumb first, and the
     /// thumb.
-    fingers: [[Vec3; 4]; 5],
+    pub(super) fingers: [[Vec3; 4]; 5],
 }
 
 impl Hand {
-    fn of(b: &Body) -> Self {
+    pub(super) fn of(b: &Body) -> Self {
         let fingers: [[Vec3; 4]; 5] =
             std::array::from_fn(|k| std::array::from_fn(|i| b.joint(37 + 4 * k + i)));
         let wrist = b.joint(34);
@@ -46,20 +46,20 @@ impl Hand {
         }
     }
     /// Down from the wrist, across toward the thumb, and out of the back.
-    fn to(&self, p: Vec3) -> Vec3 {
+    pub(super) fn to(&self, p: Vec3) -> Vec3 {
         let q = p - self.wrist;
         Vec3::new(q.dot(self.down), q.dot(self.across), q.dot(self.out))
     }
     /// A place by those three.
-    fn at(&self, down: f32, across: f32, out: f32) -> Vec3 {
+    pub(super) fn at(&self, down: f32, across: f32, out: f32) -> Vec3 {
         self.wrist + self.down * down + self.across * across + self.out * out
     }
     /// Which way round the wrist: nought out of the back of the hand.
-    fn round(&self, p: Vec3) -> f32 {
+    pub(super) fn round(&self, p: Vec3) -> f32 {
         let q = self.to(p);
         q.y.atan2(q.z)
     }
-    fn room(&self, up: f32) -> Form {
+    pub(super) fn room(&self, up: f32) -> Form {
         let ends = self.fingers.iter().flatten().copied();
         let (low, high) = ends
             .chain([self.wrist, self.at(-up, 0.0, 0.0)])
@@ -87,7 +87,7 @@ fn on_finger(chain: &[Vec3; 4], p: Vec3) -> (f32, Vec3) {
 }
 
 /// Cuts a hand's opening into what is solid so far, a finger's length deep.
-fn opened(f: &mut Form, hand: &Hand, wall: Field, end: f32, deep: f32) {
+pub(super) fn opened(f: &mut Form, hand: &Hand, wall: Field, end: f32, deep: f32) {
     let hand = hand.clone();
     f.cut(0.0012, move |p| {
         let t = hand.to(p).x;
@@ -342,7 +342,7 @@ pub fn gauntlets(b: &Body) -> Vec<Form> {
 }
 
 /// Cloth over a shirt and whatever else is worn on the shoulders.
-fn chest(b: &Body, off: f32) -> Field {
+pub(super) fn chest(b: &Body, off: f32) -> Field {
     hang(
         b,
         &Hang {

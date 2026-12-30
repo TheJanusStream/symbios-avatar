@@ -206,6 +206,7 @@ mod tests {
         };
         let wide = [
             "parka", "coat", "overcoat", "poncho", "cardigan", "denim", "cloak", "hoodie",
+            "raincoat", "plate",
         ];
         for (seed, style) in (0..).zip(wide) {
             let mut record = AvatarRecord::rolled("Laden", Archetype::default(), seed);

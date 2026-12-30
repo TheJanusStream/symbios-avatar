@@ -17,21 +17,21 @@ const TRIM: usize = 2;
 
 /// Trousers as cloth: over both hips above the crotch, round each leg below
 /// it, with folds that stand so high at a turn round the leg and a height.
-struct Legs {
-    hips: Wrap,
-    leg: Wrap,
+pub struct Legs {
+    pub hips: Wrap,
+    pub leg: Wrap,
     /// How far forward the crotch lies, and how high.
-    crotch: Vec2,
+    pub crotch: Vec2,
     /// The middle of a leg, across and along.
-    middle: Vec2,
+    pub middle: Vec2,
 }
 
 impl Legs {
     /// Which way out of the leg a place lies: nought outside, a quarter in front.
-    fn turn(&self, p: Vec3) -> f32 {
+    pub fn turn(&self, p: Vec3) -> f32 {
         (p.z - self.middle.y).atan2(p.x.abs() - self.middle.x)
     }
-    fn at(&self, p: Vec3) -> f32 {
+    pub fn at(&self, p: Vec3) -> f32 {
         let q = Vec3::new(p.x.abs(), p.y, p.z);
         let arch = self.crotch.y + 3.0 * (p.z - self.crotch.x).powi(2);
         let over = ss(-0.022, 0.026, p.y - arch);
@@ -50,7 +50,7 @@ impl Legs {
 
 /// Cloth drawn in to a waistband that ends at `top` and lies `off` the skin,
 /// over so much height below it.
-fn banded(b: &Body, w: Field, top: f32, off: f32, over: f32) -> Field {
+pub fn banded(b: &Body, w: Field, top: f32, off: f32, over: f32) -> Field {
     let near = b.skin.clone();
     field(move |p| {
         let d = w(p);
@@ -407,13 +407,13 @@ pub fn dungarees(b: &Body) -> Vec<Form> {
 }
 
 /// Where round an oval skirt a place lies: 0 in front, 1 behind.
-fn turned(p: Vec3, x: f32, z: f32) -> f32 {
+pub fn turned(p: Vec3, x: f32, z: f32) -> f32 {
     (p.x.abs() / x).atan2((p.z - 0.004) / z) / PI
 }
 
 /// How high the cloth stands across a pleat that is pressed to one side, from
 /// its hidden fold at 0 to its edge.
-fn knife(t: f32) -> f32 {
+pub fn knife(t: f32) -> f32 {
     if t < 0.74 {
         ss(-0.10, 0.80, t)
     } else {
@@ -424,7 +424,7 @@ fn knife(t: f32) -> f32 {
 /// Cloth `d` metres off that stands as high as `high` says at `s` round it:
 /// the distance to it, however steep a pleat's side is. A turn of one in `s`
 /// is so many metres `long`.
-fn raised(d: f32, s: f32, long: f32, high: impl Fn(f32) -> f32) -> f32 {
+pub fn raised(d: f32, s: f32, long: f32, high: impl Fn(f32) -> f32) -> f32 {
     const E: f32 = 0.01;
     let steep = (high(s + E) - high(s - E)) / (2.0 * E * long);
     (d - high(s)) / 1.0f32.hypot(steep)

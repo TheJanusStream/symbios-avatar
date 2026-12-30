@@ -66,6 +66,9 @@ mod tests {
                         _ => None,
                     }
                 };
+                // The hands of one on its hind legs are up where they belong.
+                let stood_on = avatar.rig.ground_contacts();
+                let stood_on: Vec<usize> = stood_on.into_iter().map(|own| own as usize).collect();
                 for gesture in ["Sit", "Lie Down"] {
                     let mut driver = Driver::seeded(3);
                     let mut held = None;
@@ -87,7 +90,7 @@ mod tests {
                     for (at, own) in skin.positions.iter().zip(&mesh.skin) {
                         let high = at.y / species.tall;
                         low = low.min(high);
-                        if let Some(limb) = paw(own) {
+                        if let Some(limb) = paw(own).filter(|limb| stood_on.contains(limb)) {
                             let own = paws.entry(limb).or_insert(f32::MAX);
                             *own = own.min(high);
                         }

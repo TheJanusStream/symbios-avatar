@@ -5,7 +5,7 @@ use glam::Vec3;
 use super::Wardrobe;
 use crate::anim::{Ground, Pose};
 use crate::avatar::{Avatar, AvatarConfig, MeshKind};
-use crate::dress::{HANDS, NECKS, NONE, OVERS, SHOES, TOPS, TROUSERS};
+use crate::dress::{HANDS, HEADS, NECKS, NONE, OVERS, SHOES, TOPS, TROUSERS};
 use crate::human::template::Template;
 use crate::mesh::PolyMesh;
 use crate::plan::Archetype;
@@ -44,6 +44,13 @@ fn person(femininity: f32, styles: [&str; 4], shape: impl Fn(&mut AvatarRecord))
 fn also(mut record: AvatarRecord, hands: &str, neck: &str) -> AvatarRecord {
     record.outfit.hands.style = hands.to_owned();
     record.outfit.neck.style = neck.to_owned();
+    record.sanitize();
+    record
+}
+
+/// The same, with something on the head.
+fn hatted(mut record: AvatarRecord, head: &str) -> AvatarRecord {
+    record.outfit.head.style = head.to_owned();
     record.sanitize();
     record
 }
@@ -180,6 +187,7 @@ fn the_wardrobe_holds_every_style_a_record_can_name() {
         .chain(&SHOES)
         .chain(&HANDS)
         .chain(&NECKS)
+        .chain(&HEADS)
         .filter(|s| **s != NONE)
     {
         let garment = wardrobe
@@ -217,6 +225,7 @@ fn no_garment_has_lost_its_shape() {
         .chain(&SHOES)
         .chain(&HANDS)
         .chain(&NECKS)
+        .chain(&HEADS)
         .filter(|s| **s != NONE)
     {
         let record = match *style {
@@ -225,6 +234,7 @@ fn no_garment_has_lost_its_shape() {
             s if TROUSERS.contains(&s) => person(1.0, [NONE, NONE, s, NONE], |_| {}),
             s if SHOES.contains(&s) => person(1.0, [NONE, NONE, NONE, s], |_| {}),
             s if HANDS.contains(&s) => also(person(1.0, [NONE; 4], |_| {}), s, NONE),
+            s if HEADS.contains(&s) => hatted(person(1.0, [NONE; 4], |_| {}), s),
             // A tie and a bow are worn with a tee, or not at all.
             s => also(person(1.0, ["tee", NONE, NONE, NONE], |_| {}), NONE, s),
         };
@@ -410,6 +420,34 @@ fn only_free_cloth_brings_joints_of_its_own() {
     // A coat over a skirt hangs on the same panels.
     assert_eq!(joints(["tee", "coat", "longskirt", "boots"]), plain + 16);
     assert_eq!(joints(["tee", "cloak", "jeans", "boots"]), plain + 10);
+}
+
+/// Its net stands out from the hips: whoever sits has it lying on the lap, and
+/// what is worn over it ends above it.
+#[test]
+fn no_leg_moves_a_tutu() {
+    let alone = person(1.0, ["none", "none", "tutu", "none"], |_| {});
+    let avatar = Avatar::build_with(&alone, &small()).unwrap();
+    assert!(avatar.rig.drapes.is_empty(), "nothing of it swings");
+    let net = cloth(&avatar).unwrap();
+    for own in net.skin.iter().flatten().filter(|own| own.weight > 0.0) {
+        assert!(
+            !super::free::of_a_leg(own.joint),
+            "joint {} holds {}",
+            own.joint,
+            own.weight
+        );
+    }
+    let low = |over: &str| {
+        let own = person(1.0, ["tank", over, "tutu", "none"], |_| {});
+        let avatar = Avatar::build_with(&own, &small()).unwrap();
+        let of = cloth(&avatar).unwrap().positions.iter();
+        of.fold(f32::MAX, |low, at| low.min(at.y))
+    };
+    let bare = low("none");
+    for over in ["coat", "raincoat", "cloak"] {
+        assert!(low(over) > bare - 0.01, "{over} hangs through it");
+    }
 }
 
 #[test]

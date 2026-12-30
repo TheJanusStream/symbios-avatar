@@ -2,9 +2,11 @@
 //! well: see [`super::coat`].
 
 use super::bird::coats as feathers;
+use super::bug::coats as bugs;
 use super::coat::{Coat, Ink, Place, Stroke};
 use super::mammals::coats as mammals;
 use super::scaled::coats as scales;
+use super::scaled::dino::coats as dino;
 use super::species::{self, Species};
 use super::webbed;
 
@@ -1395,10 +1397,14 @@ enum Sort {
     Hair,
     Feathers,
     Scales,
+    /// A dinosaur's, which has a frill, plates and a beak to paint besides.
+    Dinosaur,
     /// Bare skin in folds: an elephant's.
     Folds,
     /// Fur with bare skin between the limbs: a bat's.
     Webbed,
+    /// Plates with their bones in them: an insect's.
+    Shell,
 }
 
 impl Sort {
@@ -1406,8 +1412,12 @@ impl Sort {
         let folds = |stroke: &Stroke| stroke.place == Place::Folds;
         if species.bird.is_some() {
             Self::Feathers
+        } else if species.family.is_dinosaur() {
+            Self::Dinosaur
         } else if species.scaled.is_some() {
             Self::Scales
+        } else if species.bug.is_some() {
+            Self::Shell
         } else if species.family.webbed().is_some() {
             Self::Webbed
         } else if species.coats[0].strokes.iter().any(folds) {
@@ -1436,7 +1446,7 @@ pub fn fitting(species: &Species) -> Vec<&'static Coat> {
 }
 
 /// Every coat there is.
-pub static ALL: [Coat; 194] = [
+pub static ALL: [Coat; 280] = [
     GREY_WOLF,
     BLACK_WOLF,
     WHITE_WOLF,
@@ -1631,6 +1641,92 @@ pub static ALL: [Coat; 194] = [
     mammals::MANTICORE,
     mammals::JADE_QILIN,
     mammals::CRIMSON_QILIN,
+    dino::EARTH_TRICERATOPS,
+    dino::SUNSET_TRICERATOPS,
+    dino::LAGOON_TRICERATOPS,
+    dino::FERN_STEGOSAURUS,
+    dino::RUST_STEGOSAURUS,
+    dino::TWILIGHT_STEGOSAURUS,
+    dino::CLAY_ANKYLOSAURUS,
+    dino::GOLDEN_ANKYLOSAURUS,
+    dino::ROSE_ANKYLOSAURUS,
+    dino::RIVER_BRACHIOSAURUS,
+    dino::FOREST_BRACHIOSAURUS,
+    dino::DAWN_BRACHIOSAURUS,
+    dino::UMBER_TYRANNOSAURUS,
+    dino::TIGER_TYRANNOSAURUS,
+    dino::AURORA_TYRANNOSAURUS,
+    dino::HAWK_VELOCIRAPTOR,
+    dino::EMERALD_VELOCIRAPTOR,
+    dino::SAND_VELOCIRAPTOR,
+    dino::ORCHID_VELOCIRAPTOR,
+    dino::RUSSET_CARNOTAURUS,
+    dino::CRIMSON_CARNOTAURUS,
+    dino::MIDNIGHT_CARNOTAURUS,
+    dino::RIVER_SPINOSAURUS,
+    dino::EMBER_SPINOSAURUS,
+    dino::CORAL_SPINOSAURUS,
+    dino::MOSS_PARASAUROLOPHUS,
+    dino::SCARLET_PARASAUROLOPHUS,
+    dino::LILAC_PARASAUROLOPHUS,
+    dino::ACORN_PACHYCEPHALOSAURUS,
+    dino::COBALT_PACHYCEPHALOSAURUS,
+    dino::PEACH_PACHYCEPHALOSAURUS,
+    dino::GULL_PTERANODON,
+    dino::COBALT_PTERANODON,
+    dino::DAWN_PTERANODON,
+    bugs::SEVEN_SPOTS,
+    bugs::LEMON,
+    bugs::TWO_SPOTS,
+    bugs::CHESTNUT,
+    bugs::GOLDEN_STAG,
+    bugs::BLUE_STAG,
+    bugs::MAHOGANY,
+    bugs::HERCULES,
+    bugs::EMERALD,
+    bugs::LAPIS,
+    bugs::JET,
+    bugs::WHITE_TAIL,
+    bugs::CARDER,
+    bugs::HONEY,
+    bugs::HEATHER_BEE,
+    bugs::YELLOW_JACKET,
+    bugs::HORNET,
+    bugs::STEEL_WASP,
+    bugs::WOOD_ANT,
+    bugs::GARDEN_ANT,
+    bugs::AMBER_ANT,
+    bugs::LEAF_GREEN,
+    bugs::DRY_LEAF,
+    bugs::ORCHID,
+    bugs::MEADOW,
+    bugs::LOCUST,
+    bugs::RAINBOW,
+    bugs::MONARCH,
+    bugs::MORPHO,
+    bugs::PEACOCK_EYES,
+    bugs::BRIMSTONE,
+    bugs::MOON,
+    bugs::EMPEROR,
+    bugs::TIGER_MOTH,
+    bugs::BLUE_EMPEROR,
+    bugs::RED_DARTER,
+    bugs::EMERALD_DAMSEL,
+    bugs::BOLD,
+    bugs::ZEBRA_JUMPER,
+    bugs::PEACOCK_SPIDER,
+    bugs::RED_KNEE,
+    bugs::COBALT,
+    bugs::PINK_TOE,
+    bugs::CROSS,
+    bugs::WASP_SPIDER,
+    bugs::CUCUMBER,
+    bugs::HOURGLASS,
+    bugs::REDBACK,
+    bugs::FALSE_WIDOW,
+    bugs::EMPEROR_SCORPION,
+    bugs::DESERT,
+    bugs::MOONLIT,
 ];
 
 /// The griffin's: a golden eagle's before, a lion's behind.

@@ -32,6 +32,9 @@ const EYE_HALF: [usize; 2] = [2, 2];
 const DOME: [f32; 4] = [22.0, 44.0, 63.0, 79.0];
 /// How often the net is evened out on the flesh.
 const EVENED: usize = 9;
+/// How often at most a fold in it is drawn apart, and how often in vain.
+const DRAWN_APART: usize = 60;
+const IN_VAIN: usize = 15;
 
 /// How far the slit of the lids stands open from the middle of the gaze, in
 /// radians, and how far the upper and the lower lid swing to close it.
@@ -250,6 +253,11 @@ impl Leg {
             if shape.off_trunk(walked(&line, from)) > -0.10 * girth(from) {
                 break;
             }
+        }
+        // A slender chest lets an upright shoulder stand out whole, and an arm that
+        // left it right there would have to be drawn round it.
+        if fore && shape.upright {
+            from = from.max(first * 0.4);
         }
         let at = walked(&line, from);
         let s = shape.along(at);
@@ -470,6 +478,8 @@ struct Plan {
     /// The first rows of the holes of the hind leg, the fore leg and the eye.
     holes: [usize; 3],
     corner: usize,
+    /// Whether its fore legs are woven here. A flying reptile's are its wings.
+    arms: bool,
 }
 
 impl Plan {
@@ -593,6 +603,7 @@ impl Plan {
             rows,
             holes,
             corner,
+            arms: true,
         }
     }
 
@@ -603,7 +614,7 @@ impl Plan {
             i > first && i < first + 2 * half[0] && k > middle - half[1] && k < middle + half[1]
         };
         within(hind, LEG_HALF, LEG_AT)
-            || within(fore, LEG_HALF, LEG_AT)
+            || (self.arms && within(fore, LEG_HALF, LEG_AT))
             || within(eye, EYE_HALF, EYE_AT)
     }
 
@@ -632,6 +643,11 @@ pub(super) struct Loom<'a> {
     pub joints: Joints,
     pub holds: Holds,
     pub kin: Kin,
+    /// Whether the scales of a leg are laid out by its own skin, ring by ring: a
+    /// dinosaur's are too large to hide how a thigh draws them out.
+    pub measured: bool,
+    /// Whether it has fore legs of this skin at all.
+    pub arms: bool,
 }
 
 impl<'a> Loom<'a> {
@@ -644,16 +660,19 @@ impl<'a> Loom<'a> {
             joints,
             holds: Holds::of(page, shape, rig, &joints),
             kin: Kin::of(page, shape, rig, &joints),
+            measured: false,
+            arms: true,
         })
     }
 
     /// Weaves the left half of the skin with its eye, its mouth and its two legs
     /// down to the knuckles.
-    pub fn weave(&self, net: &mut Net) -> (Woven, [Ankle; 2]) {
+    pub fn weave(&self, net: &mut Net) -> (Woven, Vec<Ankle>) {
         let Self { page, shape, .. } = *self;
         let legs = [false, true].map(|fore| Leg::of(page, shape, fore));
         let eye = Eye::of(page, shape);
-        let plan = Plan::of(page, shape, &legs, &eye);
+        let mut plan = Plan::of(page, shape, &legs, &eye);
+        plan.arms = self.arms;
         let marks = shape.marks();
         let last = plan.rows.len() - 1;
         let tip = page.skull[SKULL - 1][0];
@@ -729,7 +748,7 @@ impl<'a> Loom<'a> {
         // Drawn onto the flesh, with the legs.
         self.cloth(net, &plan, &grid, &lower, poles);
         let mut ankles = Vec::new();
-        for (hole, leg) in legs.iter().enumerate() {
+        for (hole, leg) in legs.iter().enumerate().take(1 + usize::from(self.arms)) {
             let edge: Vec<u16> = plan
                 .edge(hole)
                 .into_iter()
@@ -818,7 +837,6 @@ impl<'a> Loom<'a> {
         let between = [plan.holes[1] - 1, plan.holes[0] + 2 * LEG_HALF[0] + 1];
         woven.flank = [on_sheet(between[0], 9), on_sheet(between[1], 15)];
         woven.lower.push(poles[1]);
-        let ankles: [Ankle; 2] = ankles.try_into().unwrap_or_else(|_| unreachable!());
         (woven, ankles)
     }
 
@@ -826,13 +844,15 @@ impl<'a> Loom<'a> {
     /// the lips' corner, and behind that ever less down the throat.
     fn jaw_holds(&self) -> impl Fn(&Held, Vec3, f32, usize) -> Held + '_ {
         let corner = mouth_corner(self.page);
+        // The neck hangs right under a flying reptile's long head and is no throat.
+        let throat = if self.arms { 0.34 } else { 0.08 };
         move |own: &Held, at: Vec3, lower: f32, column: usize| {
             if column <= LIP {
                 return *own;
             }
             let along = self.shape.head.local(at).z;
             let down = ease(LIP as f32, LIP as f32 + 5.0, column as f32);
-            let behind = ease(corner - 0.34, corner + 0.10, along) * down;
+            let behind = ease(corner - throat, corner + 0.10, along) * down;
             mixed(own, &by_one(JAW), behind.max(lower))
         }
     }
@@ -1020,6 +1040,27 @@ impl<'a> Loom<'a> {
                 net.points[k].at = at;
             }
         }
+        for hole in 0..1 + usize::from(self.arms) {
+            // The leg, and the body some way round where it leaves.
+            let fore = hole == 1;
+            let mut by: Vec<bool> = net
+                .points
+                .iter()
+                .map(|own| own.part == Part::Leg && (own.on.z > 0.5) == fore)
+                .collect();
+            for (i, k) in plan.edge(hole) {
+                if let Some(point) = grid[i][k] {
+                    by[usize::from(point)] = true;
+                }
+            }
+            for _ in 0..5 {
+                widen(&mut by, &round);
+            }
+            for (own, stays) in by.iter_mut().zip(&stays) {
+                *own &= !stays;
+            }
+            self.untangle(net, &by, &round);
+        }
         // The lower lip lies on the upper, both drawn in a little to a line.
         let lips: Vec<u16> = grid[plan.corner..]
             .iter()
@@ -1031,6 +1072,74 @@ impl<'a> Loom<'a> {
             let at = net.points[own].at - net.normals[own] * deep;
             net.points[own].at = at;
             net.points[usize::from(lower)].at = at;
+        }
+    }
+
+    /// Lays the net flat where it lies on the flesh the wrong way round, in the
+    /// part `by` names. A slender body leaves its thighs standing out so far that a
+    /// leg's first rows are drawn out past the edge they hang on, and evening alone
+    /// holds such a fold. Drawn to the middle of their neighbours again and again
+    /// its points come apart, whatever they were drawn over. What will not is left
+    /// as it was at its best.
+    fn untangle(&self, net: &mut Net, by: &[bool], round: &[Vec<u16>]) {
+        let own = |k: &usize| by[*k];
+        let near: Vec<[usize; 3]> = net
+            .triangles
+            .iter()
+            .map(|t| t.map(|corner| usize::from(net.corners[corner as usize].0)))
+            .filter(|t| t.iter().all(own))
+            .collect();
+        let mut out = vec![Vec3::ZERO; by.len()];
+        for k in (0..by.len()).filter(own) {
+            out[k] = self.shape.facing(net.points[k].at);
+        }
+        // Whose triangles do not face as the flesh does, and how many those are.
+        let folded = |net: &Net, out: &[Vec3]| {
+            let mut wrong = vec![false; by.len()];
+            let mut many = 0;
+            for t in &near {
+                let [a, b, c] = t.map(|k| net.points[k].at);
+                let facing = (b - a).cross(c - a).normalize_or_zero();
+                let flesh = t.iter().map(|&k| out[k]).sum::<Vec3>();
+                if facing != Vec3::ZERO && facing.dot(flesh.normalize_or_zero()) < 0.2 {
+                    many += 1;
+                    t.iter().for_each(|&k| wrong[k] = true);
+                }
+            }
+            (many, wrong)
+        };
+        let places = |net: &Net| net.points.iter().map(|own| own.at).collect::<Vec<Vec3>>();
+        let (mut many, mut wrong) = folded(net, &out);
+        let mut best = (many, places(net));
+        let (mut turns, mut in_vain) = (0, 0);
+        while many > 0 && turns < DRAWN_APART && in_vain < IN_VAIN {
+            widen(&mut wrong, round);
+            widen(&mut wrong, round);
+            let old = places(net);
+            for k in (0..by.len()).filter(own).filter(|&k| wrong[k]) {
+                let sum: Vec3 = round[k].iter().map(|&other| old[usize::from(other)]).sum();
+                let mut at = sum / round[k].len() as f32;
+                let middle = old[k].x == 0.0;
+                if middle {
+                    at.x = 0.0;
+                }
+                at -= self.shape.facing(at) * self.shape.off(at).clamp(-0.05, 0.05);
+                at.x = if middle { 0.0 } else { at.x.max(0.0) };
+                net.points[k].at = at;
+                out[k] = self.shape.facing(at);
+            }
+            (many, wrong) = folded(net, &out);
+            (turns, in_vain) = (turns + 1, in_vain + 1);
+            if many < best.0 {
+                best = (many, places(net));
+                in_vain = 0;
+            }
+        }
+        if turns > 0 {
+            for (own, at) in net.points.iter_mut().zip(best.1) {
+                own.at = at;
+            }
+            net.shade();
         }
     }
 
@@ -1224,11 +1333,25 @@ impl<'a> Loom<'a> {
             )
         };
         // The leg's paint begins at the hole's own points, seen a second time.
+        let perimeter = |ring: &[Vec3]| -> f32 {
+            (0..many)
+                .map(|i| ring[i].distance(ring[(i + 1) % many]))
+                .sum()
+        };
+        let mut last: Vec<Vec3> = points.iter().map(|own| own.at).collect();
+        let mut run_down = from;
+        // Counted from the middle of the outside both ways, where it is measured.
+        let half = if self.measured { 0.5 } else { 0.0 };
+        let whole_round = if self.measured {
+            perimeter(&last)
+        } else {
+            radius(from) * std::f32::consts::TAU
+        };
         let mut before: Vec<u32> = (0..=many)
             .map(|i| {
                 let turn = i as f32 / many as f32;
                 let corner = net.corner(edge[i % many], chart.at(0.0, turn));
-                let round = radius(from) * std::f32::consts::TAU * turn;
+                let round = whole_round * (turn - half);
                 net.seen
                     .push((corner, Vec3::new(0.0, turn, fore), Vec2::new(from, round)));
                 corner
@@ -1247,12 +1370,34 @@ impl<'a> Loom<'a> {
             let even = ease(0.0, 4.0, row as f32 + 1.0);
             let r = radius(along);
             let at = walked(&leg.line, along);
-            ring = (0..many)
+            let mut places: Vec<Vec3> = (0..many)
                 .map(|i| {
                     let own = mean + evenly(i);
                     let turn = turns[i] + (own - turns[i]) * even;
                     let (sin, cos) = det::sin_cos(turn);
-                    let place = at + (side * cos + over * sin) * r;
+                    at + (side * cos + over * sin) * r
+                })
+                .collect();
+            let mut round = r * std::f32::consts::TAU;
+            let mut down_to = along;
+            if self.measured {
+                // Within the bend of a thick knee the rows would run into each other
+                // and turn their inner side out.
+                if row > 0 {
+                    let least = 0.12 * (along - stations[row - 1]);
+                    for (place, above) in places.iter_mut().zip(&last) {
+                        *place += next * (least - (*place - *above).dot(next)).max(0.0);
+                    }
+                }
+                round = perimeter(&places);
+                let far = places.iter().zip(&last).map(|(a, b)| a.distance(*b));
+                run_down += far.sum::<f32>() / many as f32;
+                down_to = run_down;
+                last.clone_from(&places);
+            }
+            ring = (0..many)
+                .map(|i| {
+                    let place = places[i];
                     // The first rows still go a little with the body.
                     let still = [0.34, 0.14].get(row).copied().unwrap_or(0.0);
                     net.point(Point {
@@ -1260,7 +1405,8 @@ impl<'a> Loom<'a> {
                         hold: mixed(&hold(along), &points[i].hold, still),
                         part: Part::Leg,
                         on: Vec3::new(on(along), i as f32 / many as f32, fore),
-                        lay: Vec2::new(along, r * std::f32::consts::TAU * i as f32 / many as f32),
+                        // In this order: the paint of every lizard hangs on how it rounds.
+                        lay: Vec2::new(down_to, round * i as f32 / many as f32 - round * half),
                         kin: kin(along, place),
                     })
                 })
@@ -1268,11 +1414,10 @@ impl<'a> Loom<'a> {
             let row: Vec<u32> = (0..=many)
                 .map(|i| net.corner(ring[i % many], uv(along, i)))
                 .collect();
-            let round = r * std::f32::consts::TAU;
             net.seen.push((
                 row[many],
                 Vec3::new(on(along), 1.0, fore),
-                Vec2::new(along, round),
+                Vec2::new(down_to, round * (1.0 - half)),
             ));
             net.strip(&before, &row);
             before = row;
@@ -1284,7 +1429,17 @@ impl<'a> Loom<'a> {
             radius: radii[3],
             joint: joints[3],
             fore: leg.fore,
-            lay: whole,
+            lay: if self.measured { run_down } else { whole },
+        }
+    }
+}
+
+/// Takes in the neighbours of all that is in `some`.
+fn widen(some: &mut [bool], round: &[Vec<u16>]) {
+    let own: Vec<usize> = (0..some.len()).filter(|&k| some[k]).collect();
+    for k in own {
+        for &other in &round[k] {
+            some[usize::from(other)] = true;
         }
     }
 }
@@ -1311,7 +1466,7 @@ impl Plan {
                 && (middle - half[1]..middle + half[1]).contains(&k)
         };
         within(self.holes[0], LEG_HALF, LEG_AT)
-            || within(self.holes[1], LEG_HALF, LEG_AT)
+            || (self.arms && within(self.holes[1], LEG_HALF, LEG_AT))
             || within(self.holes[2], EYE_HALF, EYE_AT)
     }
 }
