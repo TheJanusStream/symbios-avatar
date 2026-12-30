@@ -20,9 +20,9 @@
 //!
 //! The module path is part of every test's name here (`budget::the_ceiling_…`),
 //! so a filter on the module name with its `::` still selects exactly one
-//! file's tests. `tests/golden/` is a directory of fixtures, never a target,
-//! and the instrument that writes it (`examples/render --golden`) addresses it
-//! through `CARGO_MANIFEST_DIR` — nothing here moved it.
+//! file's tests. `tests/fixtures/` holds what these tests read. `tests/golden/`
+//! is neither that nor a target: git ignores it, and the instrument that writes
+//! it (`examples/render --golden`) addresses it through `CARGO_MANIFEST_DIR`.
 //!
 //! ## Why one process is safe here, and where the line is
 //!

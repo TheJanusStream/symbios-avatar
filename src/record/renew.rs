@@ -670,7 +670,7 @@ mod tests {
     fn every_older_body_becomes_an_animal_of_its_kind_that_stays_what_it_became() {
         // Ninety an older engine rolled, thirty on four legs and sixty with wings;
         // what each became is `tests/older.rs`'s to say.
-        for line in include_str!("../../tests/golden/older_bodies.jsonl").lines() {
+        for line in include_str!("../../tests/fixtures/older_bodies.jsonl").lines() {
             let own: serde_json::Value = serde_json::from_str(line).expect("a line is JSON");
             let was = &own["record"];
             let body = was["archetype"].as_object().expect("a body");
@@ -867,7 +867,7 @@ mod tests {
 
     #[test]
     fn an_old_share_code_gives_the_same_animal_and_other_bodies_are_left_alone() {
-        for line in include_str!("../../tests/golden/older_bodies.jsonl").lines() {
+        for line in include_str!("../../tests/fixtures/older_bodies.jsonl").lines() {
             let own: serde_json::Value = serde_json::from_str(line).expect("a line is JSON");
             let code = own["code"].as_str().expect("a code");
             let read = AvatarRecord::from_share_code("New", code).expect("it is read");

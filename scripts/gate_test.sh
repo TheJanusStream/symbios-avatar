@@ -111,6 +111,15 @@ case_a_failed_step_fails() {
     code_is 0
     [ "$(count 'clippy --all-targets --features builtin-clips -- -D warnings')" = 2 ] || wrong "the failed step left a record"
 }
+case_a_file_the_sources_read_and_git_ignores_fails() {
+    mkdir -p "$w/repo/tests/golden"
+    echo '/tests/golden' >> "$w/repo/.gitignore"
+    echo picture > "$w/repo/tests/golden/head.png"
+    gate; code_is 0
+    echo old > "$w/repo/tests/golden/old.jsonl"
+    echo 'const OLD: &str = include_str!("../tests/golden/old.jsonl");' >> "$w/repo/src/lib.rs"
+    gate; code_is 1; said 'ingit: FAILED'
+}
 case_a_dead_lane_fails() {
     STUB_RULE='[ "$args" = "clippy --all-targets -- -D warnings" ] && kill -9 "$(awk "{print \$4}" /proc/$PPID/stat)"' gate
     code_is 1; said 'docprivate: did not report'; not_said '^gate: passed'

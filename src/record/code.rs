@@ -552,7 +552,7 @@ mod tests {
         // summed anew: the sum is right, so it is the body's own reader that
         // runs out. A coat, a set of horns or a plumage half read says so.
         let mut cuts = 0;
-        for line in include_str!("../../tests/golden/older_bodies.jsonl").lines() {
+        for line in include_str!("../../tests/fixtures/older_bodies.jsonl").lines() {
             let own: serde_json::Value = serde_json::from_str(line).expect("a line is JSON");
             let code = own["code"].as_str().expect("a code");
             let bytes = base32_decode(code).expect("a code");

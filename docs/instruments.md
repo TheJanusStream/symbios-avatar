@@ -11,7 +11,8 @@ instruments disagreed. This file is the fleet and the distilled rules.
 `scripts/gate.sh` runs fmt, the suite with every feature on, clippy on each entry of
 CI's feature matrix, both doc gates, the wasm check and the no-default-features check,
 side by side where they share no build lock, and skips a step that passed while
-everything that can decide it is the same. It says `gate: passed` only when every step
+everything that can decide it is the same. A file the sources name and git ignores fails
+it: nothing that reads one builds on a fresh clone. It says `gate: passed` only when every step
 it owes has reported a pass and nothing it read moved under it. CI also runs the suite
 with no features; no test is cut by a feature's absence, so that run proves nothing the
 all-features one does not, unless a test leans on a feature without gating it.

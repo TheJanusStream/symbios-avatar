@@ -144,7 +144,7 @@ fi
 
 # Every step this run owes: a lane that dies takes its steps with it, and a step that
 # never reported reads as a failure.
-owed=(fmt tests clippy clippyserde clippyclips clippyall docprivate docpublic nofeat wasm)
+owed=(fmt ingit tests clippy clippyserde clippyclips clippyall docprivate docpublic nofeat wasm)
 [ "$viewer" = 1 ] && owed+=(viewertests viewerclippy)
 [ "$libm" = 1 ] && owed+=(libm)
 [ -f scripts/gate_test.sh ] && owed+=(selftest)
@@ -256,6 +256,18 @@ nudge() {
 }
 
 step fmt cargo fmt --all -- --check
+
+# A file the sources read and git ignores is on this machine only: nothing that reads it
+# builds on a fresh clone, CI's among them (#599).
+step ingit bash -c '
+    bad=0
+    while IFS= read -r -d "" file; do
+        name=${file##*/}
+        readers=$(git grep --untracked -lF -e "/$name\"" -e "\"$name\"" -- "*.rs") || continue
+        echo "git ignores $file, which is read by:" $readers
+        bad=1
+    done < <(git ls-files -z --others --ignored --exclude-standard -- src tests assets lexicons examples)
+    exit $bad'
 
 if [ -f scripts/gate_test.sh ]; then
     (   # What this script itself must do, on stubs, whenever a script has changed.

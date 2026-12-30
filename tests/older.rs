@@ -6,7 +6,7 @@ use symbios_avatar::AvatarRecord;
 
 const FIXTURE: &str = concat!(
     env!("CARGO_MANIFEST_DIR"),
-    "/tests/golden/older_bodies.jsonl"
+    "/tests/fixtures/older_bodies.jsonl"
 );
 
 /// Ninety such records as the last engine that wrote them did, thirty on four legs
