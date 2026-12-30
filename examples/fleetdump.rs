@@ -5,7 +5,9 @@
 //! animal's rig and body. The legs a rig declares (#419) are read by the contacts they
 //! decide, as a tree from before them has none to compare.
 use std::fmt::Write as _;
-use symbios_avatar::{AnimalParams, Archetype, Avatar, AvatarRecord, Rig, TextureMap};
+use symbios_avatar::{
+    AnimalParams, Archetype, Avatar, AvatarRecord, Category, LockSet, Rig, TextureMap,
+};
 
 /// FNV-1a over what is written to it, so that a whole mesh costs one line.
 struct Fnv(u64);
@@ -124,6 +126,8 @@ fn main() {
         let _ = writeln!(out, "albedo {h:x}");
         for name in ["wolf", "raven", "fruit bat"] {
             let mut r = AvatarRecord::new("B", animal(name));
+            // A roll picks the species anew unless its frame is locked (#595).
+            r.locks = LockSet::default().with(Category::Frame);
             r.reroll(seed);
             let _ = writeln!(out, "{name} {seed} code {}", r.share_code());
             let _ = writeln!(

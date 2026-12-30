@@ -593,7 +593,7 @@ fn tribal(pen: &mut Pen, [size, wide, share]: [f32; 3], set: u32) {
 /// Stars, each joined to one or two of its neighbours.
 fn constellations(pen: &mut Pen, ground: &Ground, [size, wide, share]: [f32; 3], set: u32) {
     let apart = |_: Vec3, lie: &Lie| (0.062 + (0.026 - 0.062) * lie.head - 0.018 * lie.arm) * size;
-    let strewn = Strewn::over(ground, apart, 100 + set);
+    let strewn = Strewn::over(ground, apart, set.wrapping_add(100));
     let stars: Vec<_> = strewn
         .all()
         .iter()

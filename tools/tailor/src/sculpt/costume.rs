@@ -8,7 +8,7 @@ use super::body::{Body, bell, keyed, ss};
 use super::cloth::{
     Armhole, Folds, Hang, Neck, belt, buttons, cord, flutes, front, hang, on_arm, shell, skirt,
 };
-use super::form::{Field, Form, edge, field, meet};
+use super::form::{Field, Form, edge, field, join, meet};
 use super::overs::{METAL, hood, over_belt};
 
 /// The broad border along an edge.
@@ -198,8 +198,8 @@ pub fn cloak(b: &Body) -> Vec<Form> {
     let keys = [
         (low, 0.330),
         (hip, 0.275),
-        (arm.y - 0.20, 0.235),
-        (arm.y - 0.06, 0.225),
+        (arm.y - 0.20, 0.262),
+        (arm.y - 0.06, 0.262),
     ];
     let deep = [
         (low, 0.215),
@@ -241,26 +241,36 @@ pub fn cloak(b: &Body) -> Vec<Form> {
         }
         d
     });
-    let line = b.arm.clone();
     // How far in from its edge a place is: the throat, over the shoulder, and
     // down behind the arm.
     let inside = move |p: Vec3| {
         let x = p.x.abs();
         let front = keyed(
             &[
-                (arm.y - 0.12, z0(arm.y - 0.12) + 0.012),
-                (arm.y - 0.02, 0.020),
+                (arm.y - 0.35, z0(arm.y - 0.35) + 0.012),
+                (arm.y - 0.18, -0.060),
+                (arm.y - 0.09, -0.060),
+                (arm.y - 0.05, -0.050),
+                (arm.y - 0.02, -0.015),
+                (arm.y + 0.01, 0.030),
                 (arm.y + 0.03, 0.060),
                 (neck.y + 0.03, 0.130),
             ],
             p.y,
         );
-        let end = if x > arm.x - 0.01 {
-            0.070 + 0.6 * (arm.y - 0.02 - p.y).max(0.0) - line.find(p).down
-        } else {
-            0.5
-        };
-        let below = if p.y < arm.y - 0.12 {
+        // Over the shoulder and down behind the arm in one line, into the side
+        // of the back.
+        let end = keyed(
+            &[
+                (arm.y - 0.30, 0.420),
+                (arm.y - 0.20, 0.300),
+                (arm.y - 0.12, 0.262),
+                (arm.y - 0.04, arm.x + 0.054),
+                (arm.y + 0.06, arm.x + 0.048),
+            ],
+            p.y,
+        ) - x;
+        let below = if p.y < arm.y - 0.35 {
             z0(p.y) + 0.012
         } else {
             front
@@ -271,9 +281,7 @@ pub fn cloak(b: &Body) -> Vec<Form> {
         } else {
             -0.5
         };
-        (below - p.z)
-            .max(throat)
-            .min(if p.y > arm.y - 0.10 { end } else { 0.5 })
+        join((below - p.z).max(throat), end, 0.055)
     };
     let n = Neck::new(b, 0.0, [0.090, 0.100], 0.034);
     let hem = move |p: Vec3| low + 0.010 * (p.x.atan2(-p.z) * 2.0).cos();

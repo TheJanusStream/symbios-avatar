@@ -485,6 +485,72 @@ fn legs_stay_inside_a_skirt_in_motion() {
 }
 
 #[test]
+fn a_skirt_stays_under_a_cloak_in_motion() {
+    // The back of the cloth at each place across and up, one for a cloak and
+    // one for what is under it.
+    let backs = |mesh: &PolyMesh, kept: &[usize]| {
+        let mut cells: std::collections::BTreeMap<(i32, i32), f32> = Default::default();
+        for &k in kept {
+            let at = mesh.positions[k] / 0.04;
+            let cell = (at.x.round() as i32, at.y.round() as i32);
+            let back = cells.entry(cell).or_insert(f32::MAX);
+            *back = back.min(mesh.positions[k].z);
+        }
+        cells
+    };
+    for styles in [
+        ["tee", "cloak", "longskirt", "boots"],
+        ["dress", "cloak", "none", "sandals"],
+        ["tee", "cloak", "pleated", "sneakers"],
+    ] {
+        let avatar = Avatar::build_with(&person(-1.0, styles, |_| {}), &small()).unwrap();
+        let [skirt, cloak] = &avatar.rig.drapes[..] else {
+            panic!("a skirt and a cloak");
+        };
+        // What hangs on the panels of either.
+        let hung = |drape: &crate::rig::Drape, mesh: &PolyMesh| -> Vec<usize> {
+            let own = |joint: u16| {
+                let joints = drape.panels.iter().flat_map(|panel| panel.joints);
+                joints.into_iter().any(|one| one == usize::from(joint))
+            };
+            let held = |skin: &crate::mesh::VertexSkin| -> f32 {
+                skin.iter()
+                    .filter(|on| own(on.joint))
+                    .map(|on| on.weight)
+                    .sum()
+            };
+            (0..mesh.positions.len())
+                .filter(|&k| held(&mesh.skin[k]) > 0.9)
+                .collect()
+        };
+        let drawn = cloth(&avatar).unwrap();
+        let [skirt, cloak] = [skirt, cloak].map(|drape| hung(drape, drawn));
+        for speed in [1.4, 3.5] {
+            let (mut out, mut all) = (0, 0);
+            for pose in striding(&avatar, speed) {
+                let posed = avatar.posed(&pose, 0.0);
+                let mesh = &posed
+                    .iter()
+                    .find(|d| d.kind == MeshKind::Cloth)
+                    .unwrap()
+                    .mesh;
+                let over = backs(mesh, &cloak);
+                for (cell, back) in backs(mesh, &skirt) {
+                    if let Some(cloak) = over.get(&cell) {
+                        all += 1;
+                        out += usize::from(back < cloak - 0.01);
+                    }
+                }
+            }
+            assert!(
+                all > 100 && out * 50 <= all,
+                "{styles:?} at {speed}: {out} of {all} places of the skirt are outside"
+            );
+        }
+    }
+}
+
+#[test]
 fn a_doll_is_dressed_as_a_grown_person_is() {
     // Against its height: the longest side of a triangle, and how far the
     // cloth reaches down and to the sides.

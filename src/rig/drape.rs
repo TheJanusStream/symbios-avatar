@@ -14,11 +14,13 @@
 //! Whoever sits, both thighs lifted, has the front of a skirt lying in the lap
 //! and sits on its back: that goes along under the thighs and hangs down at the
 //! knees. Whoever lies down has the side that looks up lying on the legs.
+//!
+//! A cloak is hung last: arms, legs and the back of a skirt under it push it back.
 
 use glam::{Quat, Vec3};
 
 use super::Rig;
-use crate::anim::Pose;
+use crate::anim::{Pose, Posed};
 use crate::det::{DetMath, Rot};
 
 /// Free cloth on a body: which joints carry it, and what pushes them.
@@ -113,6 +115,8 @@ struct Seen<'a> {
     /// is up.
     high: f32,
     up: Vec3,
+    /// Where the back of a skirt under it hangs, at the knees and at its hem.
+    skirt: Vec<Vec3>,
 }
 
 impl Seen<'_> {
@@ -356,9 +360,11 @@ impl Drape {
 
     /// A cloak's panel: behind the arms, the seat and the legs.
     fn behind(&self, panel: &Panel, seen: &Seen) -> [[f32; 2]; 2] {
-        /// How thick an arm and a leg are there, in metres.
+        /// How thick an arm and a leg are there, in metres, and a skirt with
+        /// its folds.
         const ARM: f32 = 0.050;
         const LEG: f32 = 0.070;
+        const SKIRT: f32 = 0.030;
         /// How far apart a cloak's first panels hang on a grown person.
         const APART: f32 = 0.14;
         let top = seen.rest(self.from, panel.joints[0]);
@@ -399,7 +405,36 @@ impl Drape {
             let push = turned(low, self.below, [line[1], line[2]], seen.at(arm[2]), ARM);
             lower = beyond(-1.0, lower, push);
         }
+        for &cloth in &seen.skirt {
+            let push = turned(low, self.below, [line[1], line[2]], cloth, SKIRT);
+            lower = beyond(-1.0, lower, push);
+        }
         [[upper, seen.down[1] * 0.5], [lower, seen.down[1]]]
+    }
+
+    /// Where the back of a skirt hangs in a pose that has it hung already: at the
+    /// knees and at its hem, or at the hem alone where that is above them.
+    fn back(&self, posed: &Posed) -> Vec<Vec3> {
+        let panels = self.panels.iter().filter(|panel| panel.face < 0.0);
+        let mut all = Vec::new();
+        for panel in panels {
+            let [one, two] = panel.joints;
+            let (Some(&at), Some(&upper), Some(&lower)) = (
+                posed.positions.get(two),
+                posed.rotations.get(one),
+                posed.rotations.get(two),
+            ) else {
+                continue;
+            };
+            let [_, knee, hem] = panel.behind;
+            if self.below > 0.0 {
+                all.push(at + lower * (Vec3::NEG_Z * knee));
+                all.push(at + lower * Vec3::new(0.0, -self.below, -hem));
+            } else {
+                all.push(at + upper * Vec3::new(0.0, -self.below, -knee));
+            }
+        }
+        all
     }
 }
 
@@ -425,7 +460,10 @@ impl Rig {
         if (self.drapes.is_empty() && self.tresses.is_empty()) || !pose.fits(self) {
             return;
         }
-        let posed = pose.forward(self);
+        let mut posed = pose.forward(self);
+        // What hangs under a cloak has to be hung before it.
+        let cloak = self.drapes.iter().any(|drape| drape.arms.is_some());
+        let mut skirt = Vec::new();
         for drape in &self.drapes {
             let (Some(&at), Some(&turned)) = (
                 posed.positions.get(drape.from),
@@ -452,6 +490,7 @@ impl Rig {
                 pressed: streams,
                 high: at.y,
                 up,
+                skirt: skirt.iter().map(|&to: &Vec3| back * (to - at)).collect(),
             };
             for (turns, panel) in drape.hang(&seen).into_iter().zip(&drape.panels) {
                 let [upper, lower] = turns.map(swung);
@@ -460,6 +499,10 @@ impl Rig {
                     pose.rotations[one] = upper;
                     pose.rotations[two] = upper.conjugate() * lower;
                 }
+            }
+            if cloak && drape.arms.is_none() {
+                posed = pose.forward(self);
+                skirt.extend(drape.back(&posed));
             }
         }
         for tress in &self.tresses {

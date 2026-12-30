@@ -279,7 +279,6 @@ impl Half {
             half.unline(None);
             half.supple(shaped);
         } else if cloak {
-            half.round_slits(shaped);
             // Its lining is seen, but for the part that lies on the back.
             half.unline(Some(shaped.joints[free::LEGS[0][0]].y));
         }
@@ -613,33 +612,6 @@ impl Half {
         }
         self.triangles = kept;
         self.paired = paired;
-    }
-
-    /// Rounds the corner of a cloak under the slit an arm comes out of, which
-    /// stood on the arm of the sculpted body and would stick out as a thorn.
-    fn round_slits(&mut self, shaped: &Shaped) {
-        /// How far above and below the end of the slit, in metres.
-        const NEAR: f32 = 0.13;
-        let [shoulder, elbow] = [17, 29].map(|joint| shaped.joints[joint]);
-        let end = shoulder + (elbow - shoulder) * 0.62;
-        let sides = self.sides(&|_| true);
-        for _ in 0..4 {
-            let mut sums = vec![(Vec3::ZERO, 0.0f32); self.points.len()];
-            for &[a, b] in &sides {
-                for (one, two) in [(a, b), (b, a)] {
-                    sums[one].0 += self.points[two].at;
-                    sums[one].1 += 1.0;
-                }
-            }
-            for (point, (sum, count)) in self.points.iter_mut().zip(sums) {
-                let off = point.at - end;
-                let share = 1.0 - Vec2::new(off.x * 0.7, off.y).length() / NEAR;
-                if share > 0.0 && count > 0.0 {
-                    point.at = point.at.lerp(sum / count, share.min(0.5));
-                }
-            }
-        }
-        self.shade();
     }
 
     /// Leaves out the inside of a skirt above its hem. The cloth is drawn from
