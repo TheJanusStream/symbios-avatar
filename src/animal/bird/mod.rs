@@ -215,6 +215,7 @@ pub(super) fn stand(animal: &Animal, bird: &Bird, config: &AvatarConfig) -> Opti
         finish: None,
         budget: Budget::default(),
         far_hair: None,
+        far_body: None,
         pelt: None,
         parts: Parts {
             body,

@@ -99,6 +99,7 @@ pub mod foothold;
 pub mod gait;
 pub mod gaze;
 pub mod gesture;
+pub mod graze;
 pub mod ground;
 mod hands;
 pub mod heading;
@@ -113,6 +114,7 @@ pub mod pose;
 pub mod pose_clip;
 mod quadruped;
 pub(crate) mod rest;
+pub mod seat;
 pub mod speed;
 pub mod spring;
 mod stand;
@@ -133,6 +135,7 @@ pub(crate) use gait::ARM_DROP;
 pub use gait::{Gait, Phase, Steps, Stride, Walk, Walked};
 pub use gaze::{Gaze, GazeConfig, look_at};
 pub use gesture::{reject, wave};
+pub use graze::Graze;
 pub use ground::{
     CONTACT_SLACK, CONTACT_SPEED, Footing, FootingConfig, Ground, contacts_during, contacts_in,
     level_feet, plant_feet, plant_feet_of,
@@ -147,6 +150,7 @@ pub use pattern::{Lead, Pattern};
 pub use pose::{Pose, Posed};
 pub use pose_clip::{Continuity, Curve, JointTrack, Play, PoseClip, Slot};
 pub(crate) use quadruped::animal::way as way_of;
+pub use seat::{Lie, Sit};
 pub use speed::Speed;
 pub use spring::{SpringConfig, Springs};
 pub use swim::{Swim, Swum};

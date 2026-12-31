@@ -8,6 +8,7 @@
 //! every clip and every solver of this crate already drives.
 
 pub(crate) mod extras;
+pub(crate) use extras::whole as thin_whole;
 pub(crate) mod hair;
 pub(crate) mod hat;
 pub(crate) mod marks;
@@ -159,6 +160,7 @@ pub(crate) fn build(
         finish,
         budget: Budget::default(),
         far_hair: locks.far,
+        far_body: None,
         pelt: None,
         parts: Parts {
             body,

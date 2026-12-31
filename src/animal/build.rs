@@ -504,6 +504,7 @@ fn stand(animal: &Animal, extras: &[Extra], config: &AvatarConfig) -> Option<Ava
         finish,
         budget: Budget::default(),
         far_hair: None,
+        far_body: None,
         pelt: Some(pelt),
         parts: Parts {
             body,

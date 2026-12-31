@@ -297,6 +297,7 @@ pub(super) fn stand(animal: &Animal, bug: &Bug, config: &AvatarConfig) -> Option
         finish,
         budget: Budget::default(),
         far_hair: None,
+        far_body: None,
         pelt,
         parts: Parts {
             body,

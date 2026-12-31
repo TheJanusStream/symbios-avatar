@@ -305,6 +305,7 @@ pub(super) fn stand(
         finish,
         budget: Budget::default(),
         far_hair: None,
+        far_body: None,
         pelt: None,
         parts: Parts {
             body,

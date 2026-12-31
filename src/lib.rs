@@ -116,6 +116,7 @@ pub(crate) mod det;
 pub mod dress;
 pub mod extras;
 pub mod face;
+pub mod far;
 pub mod gltf;
 pub mod hair;
 pub mod hull;

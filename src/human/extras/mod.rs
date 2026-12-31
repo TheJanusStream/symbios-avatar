@@ -55,7 +55,7 @@ use crate::extras::{Extra, Kind, MOST, Slider, Style};
 use crate::mesh::{PolyMesh, VertexSkin};
 use crate::rig::{Moving, Rig};
 use seat::Body;
-pub(crate) use thin::{CEILING, thin};
+pub(crate) use thin::{CEILING, thin, whole};
 
 /// One kind of piece and how it is built.
 pub(crate) struct Maker {

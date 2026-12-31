@@ -187,6 +187,13 @@ pub struct AvatarConfig {
     /// moves nothing an owner sees. Off, the build does no extra work and is
     /// what it always was; on, the near tier is the same bytes either way.
     pub far_hair: bool,
+    /// Whether the build also makes the one light mesh that is all a body is
+    /// from a stone's throw off, handed back as [`Avatar::far_body`], and of how
+    /// many triangles: [`crate::far::TRIANGLES`] does for most.
+    ///
+    /// A build setting as [`Self::far_hair`] is, and wants that beside it for a
+    /// person: their far hair is solid where the near one is single locks.
+    pub far_body: Option<usize>,
     /// A hat the record knows nothing of, worn on the finished body: a person's
     /// hair is grown to lie flat under it.
     pub hat: Option<crate::Hat>,
@@ -204,6 +211,7 @@ impl Default for AvatarConfig {
             complexion: None,
             dressed: true,
             far_hair: false,
+            far_body: None,
             hat: None,
         }
     }
@@ -306,6 +314,18 @@ pub struct Avatar {
     /// **An animal has none**: a mane is drawn as it is at every distance.
     #[cfg_attr(feature = "serde-avatar", serde(default))]
     pub far_hair: Option<AvatarMesh>,
+    /// All of the body in one mesh of few triangles, if the build asked for it
+    /// ([`AvatarConfig::far_body`], [`crate::far`]): what a renderer draws INSTEAD
+    /// of [`Self::meshes`], the eyes and the fur where the body is far away. It
+    /// hangs on the same rig, and its colours are on its vertices (sRGB as
+    /// theirs are): it has no texture.
+    ///
+    /// Beside the meshes for the reason [`Self::far_hair`] is.
+    #[cfg_attr(
+        feature = "serde-avatar",
+        serde(default, skip_serializing_if = "Option::is_none")
+    )]
+    pub far_body: Option<AvatarMesh>,
     /// The fur that stands on the [`MeshKind::Skin`] entry of [`Self::meshes`],
     /// a vertex of it each, if this is an animal with any: what a renderer
     /// draws over the painted coat where the body is near
@@ -360,13 +380,17 @@ impl Avatar {
     /// produced it is the thing to look at.
     #[must_use]
     pub fn build_with(record: &AvatarRecord, config: &AvatarConfig) -> Option<Self> {
-        match &record.archetype {
+        let mut built = match &record.archetype {
             Archetype::Humanoid(params) => crate::human::build(record, params, config),
             Archetype::Unknown { .. } => {
                 crate::human::build(record, &HumanoidParams::default(), config)
             }
             Archetype::Animal(params) => params.animal().build_with(&record.extras, config),
+        }?;
+        if let Some(triangles) = config.far_body {
+            built.far_body = Some(crate::far::body_of(&built, triangles));
         }
+        Some(built)
     }
 
     /// The image this body's hair is drawn through: the single hairs every lock's

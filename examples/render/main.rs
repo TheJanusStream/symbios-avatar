@@ -56,6 +56,7 @@
 //! cargo run --release --example render -- --expression happy # or sad, angry, surprised, neutral
 //! cargo run --release --example render -- --viseme aa # an Oculus-15 mouth shape; try SS, oh, ou
 //! cargo run --release --example render -- --quadruped --upper-legs # how the legs' outsides sit over the trunk; --at C mid-stride, --gesture NAME --at T a pose
+//! cargo run --release --example render -- --far-body 1600 # what is drawn of it from far away, near by
 //! cargo run --release --example render -- --clip Punch_Cross            # a CC0 clip, retargeted
 //! cargo run --release --example render -- --clip Wave --clipframes 12   # more frames of it
 //! cargo run --release --example render -- --linear     # matrix skinning, to compare
@@ -260,6 +261,7 @@ fn run() {
     // Which hair tier to draw (#350): `near` builds the far tier too and draws
     // the near one - the control that asking for a far tier moves no byte of
     // the near - and `far` draws the far tier in the hair's place.
+    let far_body = value("--far-body").and_then(|most| most.parse::<usize>().ok());
     let tier = match value("--tier").map(String::as_str) {
         None => None,
         Some("near") => Some(false),
@@ -917,14 +919,29 @@ fn run() {
         // missing — which is what this flag did until the body it was pointed
         // at stopped drawing that skin.
         dressed: !bare,
-        far_hair: tier.is_some(),
+        far_hair: tier.is_some() || far_body.is_some(),
+        far_body,
         ..Default::default()
     };
 
-    let Some(avatar) = Avatar::build_with(&record, &config) else {
+    let Some(mut avatar) = Avatar::build_with(&record, &config) else {
         eprintln!("the body could not be built");
         std::process::exit(1);
     };
+    // The body from far away (`symbios_avatar::far`), looked at from near by.
+    if let Some(far) = avatar.far_body.clone() {
+        println!(
+            "far body {:>7} tris  {:>6} verts",
+            far.mesh.faces.len(),
+            far.mesh.vertex_count()
+        );
+        avatar.meshes = vec![AvatarMesh {
+            kind: MeshKind::Hair,
+            mesh: far.mesh,
+        }];
+        avatar.parts.eyes = None;
+        avatar.parts.beside = None;
+    }
     if args.iter().any(|arg| arg == "--budget") {
         report(&avatar);
     }
@@ -1276,7 +1293,9 @@ fn run() {
             .and_then(|grade| grade.parse::<f32>().ok())
             .map_or(0.0, f32::abs);
         let frame = Frame {
-            turn: std::f32::consts::FRAC_PI_2,
+            turn: value("--turned")
+                .and_then(|turn| turn.parse().ok())
+                .unwrap_or(std::f32::consts::FRAC_PI_2),
             pitch: 0.0,
             centre: Vec3::new(
                 subject.middle.x,
@@ -1382,6 +1401,26 @@ fn run() {
         let ledge = value("--drop").and_then(|metres| metres.parse::<f32>().ok());
         let jump = value("--jump").and_then(|launch| launch.parse::<f32>().ok());
         let from = value("--from").and_then(|frame| frame.parse::<usize>().ok());
+        // `--graze` has the driven beast put its muzzle in the grass from the
+        // first second on, over whatever it is driven at.
+        let grazes = args
+            .iter()
+            .any(|arg| arg == "--graze")
+            .then(|| symbios_avatar::anim::Graze::of(rig))
+            .flatten();
+        if let Some(graze) = &grazes {
+            println!("grazes: {graze:?}");
+        }
+        // `--lie HEIGHT` lays them down on a bed that high, a metre wide.
+        let lie = value("--lie")
+            .and_then(|height| height.parse::<f32>().ok())
+            .and_then(|height| symbios_avatar::anim::Lie::on(rig, height, 0.7, true));
+        // `--sit HEIGHT` sits a driven person down on a board that high, behind
+        // them, from standing to sat across the strip.
+        let sits = value("--sit").and_then(|height| height.parse::<f32>().ok());
+        let sit = sits.and_then(|height| {
+            symbios_avatar::anim::Sit::on(rig, height, symbios_avatar::anim::Sit::BEFORE)
+        });
         let driven: Option<Vec<Pose>> = grade.map(|grade| {
             use symbios_avatar::anim::driver::{Driver, Inputs};
             let step = 1.0 / 60.0;
@@ -1425,15 +1464,39 @@ fn run() {
                         normal,
                     })
                 };
+                let down = (index as f32 * step).min(1.0);
+                let graze = |rig: &symbios_avatar::Rig, pose: &mut Pose| {
+                    if let Some(graze) = &grazes {
+                        graze.lay(rig, pose, down, 0.0);
+                    }
+                };
+                let through = (index as f32 - 60.0) / 110.0;
+                let seat = |rig: &symbios_avatar::Rig, pose: &mut Pose| {
+                    if let Some(sit) = &sit {
+                        sit.lay(rig, pose, through);
+                    }
+                    if let Some(lie) = &lie {
+                        lie.lay(rig, pose, through);
+                    }
+                };
                 let inputs = Inputs {
                     delta: step,
                     velocity,
                     at,
+                    over_settled: grazes.is_some().then_some(&graze),
+                    over_locomotion: (sit.is_some() || lie.is_some()).then_some(&seat),
                     ..Inputs::default()
                 };
                 let shown = match from {
                     Some(from) => (from..from + frames).contains(&index),
-                    None => index >= 180,
+                    None => {
+                        index
+                            >= if sit.is_some() || lie.is_some() {
+                                60
+                            } else {
+                                180
+                            }
+                    }
                 };
                 if let Some(mut driven) = driver.drive(rig, &inputs, ground)
                     && shown
@@ -1497,6 +1560,9 @@ fn run() {
             match grade {
                 Some(grade) => slope_line(&mut view, &frame, grade),
                 None => ground_line(&mut view, &frame),
+            }
+            if let Some(height) = sits {
+                board_line(&mut view, &frame, height);
             }
             strip.blit(&view, index * VIEW, 0);
             let line = if let [Some(hips), Some(loin), Some(withers)] = trunk {
@@ -3031,6 +3097,20 @@ fn ground_line(view: &mut Image, frame: &Frame) {
         // Dashed, so the body behind the line still reads through it.
         if column % 6 < 4 {
             view.colour[row * view.width + column] = Vec3::new(0.9, 0.25, 0.05);
+        }
+    }
+}
+
+/// The board of a seat `height` over the ground, seen from the side.
+fn board_line(view: &mut Image, frame: &Frame, height: f32) {
+    let camera = frame.camera();
+    for step in 0..200 {
+        let along = (step as f32 / 199.0 - 0.5) * 0.45 - symbios_avatar::anim::Sit::BEFORE;
+        let at = camera.project_point3(Vec3::new(frame.centre.x, height, along));
+        let column = (at.x + 1.0) * 0.5 * view.width as f32;
+        let row = (1.0 - at.y) * 0.5 * view.height as f32;
+        if (0.0..view.width as f32).contains(&column) && (0.0..view.height as f32).contains(&row) {
+            view.colour[row as usize * view.width + column as usize] = Vec3::new(0.05, 0.8, 0.9);
         }
     }
 }

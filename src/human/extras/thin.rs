@@ -7,6 +7,9 @@
 //! and a feather is a feather to the last. Should even that not do, the
 //! smallest of what a piece has many of go - scales, locks - and never a piece
 //! altogether.
+//!
+//! [`whole`] does the same to a body altogether, colours and all: what is left
+//! of one that is only seen from far away ([`crate::far`]).
 
 use std::cmp::Reverse;
 use std::collections::{BTreeMap, BinaryHeap};
@@ -66,6 +69,11 @@ impl Planes {
     }
 }
 
+/// How many metres of shape a whole step of colour between two points weighs as
+/// much as, where a body is thinned with its colours on: a cow keeps its patches
+/// and gives up a little of its outline for them.
+const TINT: f64 = 0.05;
+
 /// All pieces as one surface: corners that lie together and are carried alike
 /// are one point of it.
 struct Surface {
@@ -86,6 +94,9 @@ struct Surface {
     bit: Vec<usize>,
     left: Vec<usize>,
     least: Vec<usize>,
+    /// Every point's colour and how much surface has it, where that counts:
+    /// none of the pieces of a person's.
+    tints: Vec<(DVec3, f64)>,
 }
 
 /// A bid to draw one point into another: what it costs, the two, and how often
@@ -131,6 +142,7 @@ impl Surface {
             bit: (0..count).collect(),
             left: vec![0; count],
             least: vec![LEAST[0]; count],
+            tints: Vec::new(),
         };
         surface.join();
         surface
@@ -216,8 +228,12 @@ impl Surface {
             planes.join(&self.planes[to]);
             // Between two that change nothing the shorter goes first.
             let far = self.at[from].distance_squared(self.at[to]);
+            let tint = match (self.tints.get(from), self.tints.get(to)) {
+                (Some(one), Some(other)) => TINT * TINT * far * one.0.distance_squared(other.0),
+                _ => 0.0,
+            };
             for (one, other) in [(from, to), (to, from)] {
-                let cost = planes.at(self.at[other]).max(0.0) + 1.0e-6 * far * far;
+                let cost = planes.at(self.at[other]).max(0.0) + 1.0e-6 * far * far + tint;
                 bids.push(Reverse((
                     cost.to_bits(),
                     one,
@@ -269,10 +285,92 @@ impl Surface {
         }
         let planes = self.planes[from];
         self.planes[to].join(&planes);
+        if let Some(&(own, wide)) = self.tints.get(from) {
+            let (other, broad) = self.tints[to];
+            let all = (wide + broad).max(f64::MIN_POSITIVE);
+            self.tints[to] = ((own * wide + other * broad) / all, wide + broad);
+        }
         self.turn[from] += 1;
         self.turn[to] += 1;
         shared.len()
     }
+
+    /// Draws points together, the cheapest first, until `over` triangles are
+    /// gone or none can go: what is left of `over` is how many could not. Says
+    /// which point every point went into.
+    fn narrow(&mut self, over: &mut usize) -> Vec<usize> {
+        let mut bids = BinaryHeap::new();
+        // Every point starts with its own corners; who else joined it later.
+        let mut into: Vec<usize> = (0..self.at.len()).collect();
+        for at in 0..self.at.len() {
+            self.bids(at, Some(at), &mut bids);
+        }
+        while *over > 0 {
+            let Some(Reverse((_, from, to, one, other))) = bids.pop() else {
+                break;
+            };
+            if self.turn[from] != one || self.turn[to] != other || into[from] != from {
+                continue;
+            }
+            let went = self.draw(from, to);
+            if went > 0 {
+                into[from] = to;
+                *over = over.saturating_sub(went);
+                self.bids(to, None, &mut bids);
+            }
+        }
+        into
+    }
+}
+
+/// `mesh` in `most` triangles or fewer, its colours with it and no more its
+/// texture: a point where many corners were, facing as they did on average.
+pub(crate) fn whole(mesh: &PolyMesh, most: usize) -> PolyMesh {
+    let mut surface = Surface::of(&[mesh]);
+    let mut over = surface.faces.len().saturating_sub(most);
+    let mut faces: Vec<Vec3> = vec![Vec3::ZERO; surface.at.len()];
+    let mut skins = vec![mesh.skin[0]; surface.at.len()];
+    let mut tints = vec![(DVec3::ZERO, 0.0); surface.at.len()];
+    for (vertex, &point) in surface.point.iter().enumerate() {
+        faces[point] += mesh.normals[vertex];
+        skins[point] = mesh.skin[vertex];
+        tints[point].0 += mesh.colours[vertex].as_dvec3();
+        tints[point].1 += 1.0;
+    }
+    for (tint, count) in &mut tints {
+        *tint /= f64::max(*count, 1.0);
+        *count = 0.0;
+    }
+    for &face in &surface.faces {
+        let area = surface.normal(face).length();
+        for point in face {
+            tints[point].1 += area;
+        }
+    }
+    surface.tints = tints;
+    surface.narrow(&mut over);
+    if over > 0 {
+        drop_least(&mut surface, |_| 0, over);
+    }
+
+    let mut named: Vec<Option<u32>> = vec![None; surface.at.len()];
+    let mut made = PolyMesh::new();
+    for (which, face) in surface.faces.iter().enumerate() {
+        if surface.gone[which] {
+            continue;
+        }
+        let corners = face.map(|point| {
+            *named[point].get_or_insert_with(|| {
+                made.positions.push(surface.at[point].as_vec3());
+                made.skin.push(skins[point]);
+                made.colours.push(surface.tints[point].0.as_vec3());
+                made.normals.push(faces[point].normalize_or(Vec3::Y));
+                made.positions.len() as u32 - 1
+            })
+        });
+        made.faces.push(corners.to_vec());
+    }
+    made
 }
 
 /// Takes `over` triangles out of a person's pieces. `starts` says at which
@@ -288,26 +386,7 @@ pub(crate) fn thin(meshes: &mut [AvatarMesh], starts: &[[usize; 2]], mut over: u
         .collect();
     let all: Vec<&PolyMesh> = drawn.iter().map(|(_, mesh)| &**mesh).collect();
     let mut surface = Surface::of(&all);
-    let mut bids = BinaryHeap::new();
-    // Every point starts with its own corners; who else joined it later.
-    let mut into: Vec<usize> = (0..surface.at.len()).collect();
-    for at in 0..surface.at.len() {
-        surface.bids(at, Some(at), &mut bids);
-    }
-    while over > 0 {
-        let Some(Reverse((_, from, to, one, other))) = bids.pop() else {
-            break;
-        };
-        if surface.turn[from] != one || surface.turn[to] != other || into[from] != from {
-            continue;
-        }
-        let went = surface.draw(from, to);
-        if went > 0 {
-            into[from] = to;
-            over = over.saturating_sub(went);
-            surface.bids(to, None, &mut bids);
-        }
-    }
+    let into = surface.narrow(&mut over);
     if over > 0 {
         let owner = |vertex: usize| -> usize {
             let (mut first, mut own) = (0, 0);

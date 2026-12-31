@@ -12,6 +12,7 @@ again.** Every number below is printed by a test.
 | an animal as its family has it | 17,000 triangles | `ANIMAL_TRIANGLES` in `tests/budget.rs` |
 | one born with whiskers, a mane, horns or wings, a bird, or one with scales | 27,000 triangles | `DRESSED_TRIANGLES` in `tests/budget.rs` |
 | one with several heads or tails | 55,000 triangles | `MANY_HEADED_TRIANGLES` in `tests/budget.rs` |
+| the light body for afar, where one is asked for | 1,600 triangles, one draw | `TRIANGLES` in `src/far.rs`; `AvatarConfig::far_body` |
 | draws | 4: skin, hair, cloth, eyes | `DRAWS` in `tests/budget.rs`, each a material the others cannot provide |
 | draws for what else a person wears | 2 more: machines and horns, and what light passes through | `EXTRA_DRAWS` in `tests/budget.rs` |
 
